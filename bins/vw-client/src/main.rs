@@ -52,6 +52,20 @@ pub struct VoxelPlugin {
 }
 
 impl VoxelPlugin {
+    /// 从 Camera global rotation 提取水平面 forward 方向（投影到 XZ，忽略 pitch）
+    fn get_forward_xz(&self, graph: &Graph) -> Vector3<f32> {
+        let rotation = graph.global_rotation(self.camera);
+        let world_forward = rotation * Vector3::new(0.0, 0.0, -1.0);
+        Vector3::new(world_forward.x, 0.0, world_forward.z).normalize()
+    }
+
+    /// 从 Camera global rotation 提取水平面 right 方向
+    fn get_right_xz(&self, graph: &Graph) -> Vector3<f32> {
+        let rotation = graph.global_rotation(self.camera);
+        let world_right = rotation * Vector3::new(1.0, 0.0, 0.0);
+        Vector3::new(world_right.x, 0.0, world_right.z).normalize()
+    }
+
     /// 更新 Camera 的全局位置和朝向
     fn update_camera_transform(&self, graph: &mut Graph) {
         graph.set_global_position(self.camera, self.position);
@@ -77,7 +91,7 @@ impl Plugin for VoxelPlugin {
         let mut scene = Scene::new();
 
         // --- Camera — 初始站在测试方块上方，俯视脚底 ---
-        self.position = Vector3::new(8.0, 18.0, 8.0);
+        self.position = Vector3::new(7.0, 17.5, 7.0);
         self.yaw = 0.0;
         self.pitch = -60.0f32.to_radians();
 
@@ -194,22 +208,26 @@ impl Plugin for VoxelPlugin {
 
         // ---- WASD + Space/Ctrl 移动（地面模式）----
         let speed = 5.0 * dt;
-        // forward/right 在水平面（XZ），忽略 pitch —— 标准 FPS 地面移动
-        let forward = Vector3::new(self.yaw.sin(), 0.0, -self.yaw.cos());
-        let right = Vector3::new(self.yaw.cos(), 0.0, self.yaw.sin());
 
-        if input.is_key_down(KeyCode::KeyW) {
-            self.position += forward * speed;
+        if let Ok(scene) = context.scenes.try_get(self.scene) {
+            // 从 Camera 实际 rotation 提取 forward/right，确保和视角完全一致
+            let forward = self.get_forward_xz(&scene.graph);
+            let right = self.get_right_xz(&scene.graph);
+
+            if input.is_key_down(KeyCode::KeyW) {
+                self.position += forward * speed;
+            }
+            if input.is_key_down(KeyCode::KeyS) {
+                self.position -= forward * speed;
+            }
+            if input.is_key_down(KeyCode::KeyA) {
+                self.position -= right * speed;
+            }
+            if input.is_key_down(KeyCode::KeyD) {
+                self.position += right * speed;
+            }
         }
-        if input.is_key_down(KeyCode::KeyS) {
-            self.position -= forward * speed;
-        }
-        if input.is_key_down(KeyCode::KeyA) {
-            self.position -= right * speed;
-        }
-        if input.is_key_down(KeyCode::KeyD) {
-            self.position += right * speed;
-        }
+
         if input.is_key_down(KeyCode::Space) {
             self.position.y += speed;
         }

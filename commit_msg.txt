@@ -1,6 +1,0 @@
-feat(vw-client): mouse cursor edge wrapping for infinite look
-
-- Check mouse position against window bounds in update()
-- Wrap cursor to opposite edge when it exits (x>=width->x-=width, etc)
-- Use winit window.set_cursor_position to reset cursor
-- Add winit = "0.30" to vw-client Cargo.toml
