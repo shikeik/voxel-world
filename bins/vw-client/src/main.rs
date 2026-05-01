@@ -33,6 +33,7 @@ use fyrox_impl::scene::mesh::surface::{SurfaceBuilder, SurfaceData, SurfaceResou
 use fyrox_impl::scene::mesh::vertex::StaticVertex;
 use fyrox_resource::untyped::ResourceKind;
 
+use winit::dpi::PhysicalPosition;
 use vw_core::{BlockId, Chunk};
 use vw_mesh::greedy_mesh;
 
@@ -219,6 +220,26 @@ impl Plugin for VoxelPlugin {
         // ---- 应用到 Camera ----
         if let Ok(scene) = context.scenes.try_get_mut(self.scene) {
             self.update_camera_transform(&mut scene.graph);
+        }
+
+        // ---- 鼠标光标循环（移出边缘从对面进入）----
+        let ctx = context.graphics_context.as_initialized_ref();
+        let window = &ctx.window;
+        let size = window.inner_size();
+        let mouse_pos = &input.mouse.position;
+
+        let w = size.width as f32;
+        let h = size.height as f32;
+        let mut new_x = mouse_pos.x;
+        let mut new_y = mouse_pos.y;
+
+        if new_x >= w { new_x -= w; }
+        if new_x < 0.0 { new_x += w; }
+        if new_y >= h { new_y -= h; }
+        if new_y < 0.0 { new_y += h; }
+
+        if (new_x - mouse_pos.x).abs() > 0.1 || (new_y - mouse_pos.y).abs() > 0.1 {
+            let _ = window.set_cursor_position(PhysicalPosition::new(new_x as i32, new_y as i32));
         }
 
         Ok(())

@@ -5115,6 +5115,7 @@ dependencies = [
  "vw-core",
  "vw-mesh",
  "vw-render",
+ "winit",
 ]
 
 [[package]]

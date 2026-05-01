@@ -19,6 +19,7 @@ vw-mesh = { path = "../../crates/vw-mesh" }
 fyrox = { workspace = true }
 fyrox-impl = "1.0"
 fyrox-resource = "1.0"
+winit = "0.30"
 
 # TODO: Add logging and CLI argument parsing
 # tracing = { workspace = true }
