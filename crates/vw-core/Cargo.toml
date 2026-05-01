@@ -1,5 +1,5 @@
 [package]
-name = "voxel-core"
+name = "vw-core"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true

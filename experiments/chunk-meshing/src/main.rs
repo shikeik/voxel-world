@@ -11,8 +11,8 @@
 
 use std::time::Instant;
 
-use voxel_core::{BlockId, Chunk};
-use voxel_mesh::greedy_mesh;
+use vw_core::{BlockId, Chunk};
+use vw_mesh::greedy_mesh;
 
 fn main() {
     println!("============================================");

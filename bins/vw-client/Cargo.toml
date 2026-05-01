@@ -16,8 +16,9 @@ vw-core = { path = "../../crates/vw-core" }
 vw-render = { path = "../../crates/vw-render" }
 vw-mesh = { path = "../../crates/vw-mesh" }
 
-# TODO: Add Fyrox engine for the game loop and windowing
-# fyrox = { workspace = true }
+fyrox = { workspace = true }
+fyrox-impl = "1.0"
+fyrox-resource = "1.0"
 
 # TODO: Add logging and CLI argument parsing
 # tracing = { workspace = true }

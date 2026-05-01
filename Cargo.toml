@@ -18,7 +18,7 @@ rust-version = "1.75"
 
 [workspace.dependencies]
 # TODO: Fyrox engine dependency will be added after chunk-meshing validation
-# fyrox = "0.34"
+fyrox = "1.0"
 
 # Shared math/geometry utilities
 # nalgebra = "0.33"
