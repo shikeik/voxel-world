@@ -14,3 +14,14 @@ flamegraph.svg
 # Debug logs
 run*.log
 *.log
+
+# Playwright screenshots and CLI artifacts
+.playwright/
+.playwright-cli/
+
+# Claude skill files
+.claude/
+
+# Node.js dependencies for scripts
+scripts/node_modules/
+scripts/package-lock.json

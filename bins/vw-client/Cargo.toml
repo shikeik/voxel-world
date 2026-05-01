@@ -12,14 +12,9 @@ name = "vw-client"
 path = "src/main.rs"
 
 [dependencies]
-vw-core = { path = "../../crates/vw-core" }
-vw-render = { path = "../../crates/vw-render" }
-vw-mesh = { path = "../../crates/vw-mesh" }
+vw-game = { path = "../../crates/vw-game" }
 
 fyrox = { workspace = true }
-fyrox-impl = "1.0"
-fyrox-resource = "1.0"
-winit = "0.30"
 
 # TODO: Add logging and CLI argument parsing
 # tracing = { workspace = true }

@@ -4,7 +4,9 @@ members = [
     "crates/vw-core",
     "crates/vw-render",
     "crates/vw-mesh",
+    "crates/vw-game",
     "bins/vw-client",
+    "bins/vw-web",
     "experiments/chunk-meshing",
 ]
 

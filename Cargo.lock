@@ -5110,17 +5110,24 @@ name = "vw-client"
 version = "0.1.0"
 dependencies = [
  "fyrox",
- "fyrox-impl",
- "fyrox-resource",
- "vw-core",
- "vw-mesh",
- "vw-render",
- "winit",
+ "vw-game",
 ]
 
 [[package]]
 name = "vw-core"
 version = "0.1.0"
+
+[[package]]
+name = "vw-game"
+version = "0.1.0"
+dependencies = [
+ "fyrox",
+ "fyrox-impl",
+ "fyrox-resource",
+ "vw-core",
+ "vw-mesh",
+ "winit",
+]
 
 [[package]]
 name = "vw-mesh"
@@ -5135,6 +5142,14 @@ version = "0.1.0"
 dependencies = [
  "vw-core",
  "vw-mesh",
+]
+
+[[package]]
+name = "vw-web"
+version = "0.1.0"
+dependencies = [
+ "fyrox",
+ "vw-game",
 ]
 
 [[package]]
