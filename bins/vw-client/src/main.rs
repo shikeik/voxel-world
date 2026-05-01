@@ -84,20 +84,18 @@ impl Plugin for VoxelPlugin {
         chunk.fill(BlockId::STONE);
         let mesh = greedy_mesh(&chunk);
 
-        // Convert vw_mesh::Mesh vertices to Fyrox SurfaceData
         let vertices: Vec<StaticVertex> = mesh
             .vertices
             .iter()
             .map(|v| StaticVertex {
                 position: Vector3::new(v.position[0], v.position[1], v.position[2]),
-                normal: Vector3::new(0.0, 1.0, 0.0), // TODO: proper normals per face
-                tex_coord: Vector2::new(0.0, 0.0),   // TODO: atlas UV mapping
+                normal: Vector3::new(0.0, 1.0, 0.0),
+                tex_coord: Vector2::new(0.0, 0.0),
                 tangent: Vector4::new(0.0, 0.0, 0.0, 0.0),
             })
             .collect();
 
         let vertex_buffer = VertexBuffer::new(vertices.len(), vertices).unwrap();
-
         let triangles: Vec<TriangleDefinition> = (0..mesh.vertices.len() / 3)
             .map(|i| TriangleDefinition([
                 (i * 3) as u32,
@@ -105,11 +103,9 @@ impl Plugin for VoxelPlugin {
                 (i * 3 + 2) as u32,
             ]))
             .collect();
-
         let triangle_buffer = TriangleBuffer::new(triangles);
         let surface_data = SurfaceData::new(vertex_buffer, triangle_buffer);
 
-        // Create standard material
         let material = Material::standard();
         let material_res = MaterialResource::new_ok(
             Uuid::new_v4(),
@@ -155,7 +151,22 @@ impl Plugin for VoxelPlugin {
 
 fn main() {
     let event_loop = fyrox::event_loop::EventLoop::new().unwrap();
-    let mut executor = fyrox::engine::executor::Executor::new(Some(event_loop));
+    let mut executor = fyrox::engine::executor::Executor::from_params(
+        Some(event_loop),
+        fyrox::engine::GraphicsContextParams {
+            window_attributes: {
+                let mut attrs = fyrox::window::WindowAttributes::default();
+                attrs.title = "Voxel World — Fyrox".to_string();
+                attrs.resizable = true;
+                attrs
+            },
+            vsync: true,
+            msaa_sample_count: None,
+            graphics_server_constructor: Default::default(),
+            named_objects: false,
+        },
+    );
     executor.add_plugin(VoxelPlugin::default());
     executor.run();
+
 }
