@@ -10,3 +10,7 @@ perf.data
 flamegraph.svg
 
 /saves
+
+# Debug logs
+run*.log
+*.log
