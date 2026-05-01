@@ -55,14 +55,14 @@ impl VoxelPlugin {
     /// 从 Camera global rotation 提取水平面 forward 方向（投影到 XZ，忽略 pitch）
     fn get_forward_xz(&self, graph: &Graph) -> Vector3<f32> {
         let rotation = graph.global_rotation(self.camera);
-        let world_forward = rotation * Vector3::new(0.0, 0.0, -1.0);
+        let world_forward = rotation * Vector3::new(0.0, 0.0, 1.0);
         Vector3::new(world_forward.x, 0.0, world_forward.z).normalize()
     }
 
     /// 从 Camera global rotation 提取水平面 right 方向
     fn get_right_xz(&self, graph: &Graph) -> Vector3<f32> {
         let rotation = graph.global_rotation(self.camera);
-        let world_right = rotation * Vector3::new(1.0, 0.0, 0.0);
+        let world_right = rotation * Vector3::new(-1.0, 0.0, 0.0);
         Vector3::new(world_right.x, 0.0, world_right.z).normalize()
     }
 
@@ -206,6 +206,11 @@ impl Plugin for VoxelPlugin {
         let max_pitch = 89.0f32.to_radians();
         self.pitch = self.pitch.clamp(-max_pitch, max_pitch);
 
+        // ---- 先应用转向到 Camera，再读方向做移动 ----
+        if let Ok(scene) = context.scenes.try_get_mut(self.scene) {
+            self.update_camera_transform(&mut scene.graph);
+        }
+
         // ---- WASD + Space/Ctrl 移动（地面模式）----
         let speed = 5.0 * dt;
 
@@ -233,11 +238,6 @@ impl Plugin for VoxelPlugin {
         }
         if input.is_key_down(KeyCode::ControlLeft) || input.is_key_down(KeyCode::ControlRight) {
             self.position.y -= speed;
-        }
-
-        // ---- 应用到 Camera ----
-        if let Ok(scene) = context.scenes.try_get_mut(self.scene) {
-            self.update_camera_transform(&mut scene.graph);
         }
 
         // ---- 鼠标光标循环（移出边缘从对面进入）----
