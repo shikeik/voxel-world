@@ -191,13 +191,10 @@ impl Plugin for VoxelPlugin {
         let max_pitch = 89.0f32.to_radians();
         self.pitch = self.pitch.clamp(-max_pitch, max_pitch);
 
-        // ---- WASD + Space/Ctrl 移动（飞行模式）----
+        // ---- WASD + Space/Ctrl 移动（地面模式）----
         let speed = 5.0 * dt;
-        let cp = self.pitch.cos();
-        let sp = self.pitch.sin();
-        // forward 包含 pitch：Camera 看向哪里就往哪里飞
-        let forward = Vector3::new(self.yaw.sin() * cp, sp, -self.yaw.cos() * cp);
-        // right 保持水平（垂直于世界 Y 轴）
+        // forward/right 在水平面（XZ），忽略 pitch —— 标准 FPS 地面移动
+        let forward = Vector3::new(self.yaw.sin(), 0.0, -self.yaw.cos());
         let right = Vector3::new(self.yaw.cos(), 0.0, self.yaw.sin());
 
         if input.is_key_down(KeyCode::KeyW) {
