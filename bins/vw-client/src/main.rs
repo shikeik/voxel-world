@@ -1,24 +1,29 @@
 //! vw-client — PC 入口，Fyrox 引擎集成。
 //!
-//! 显示第一个体素 chunk（16³ 实心方块）。
+//! FPS 相机控制器 + 测试方块 + chunk mesh。
 
 use fyrox::{
     core::{
-        algebra::{Vector2, Vector3, Vector4},
+        algebra::{Matrix4, UnitQuaternion, Vector2, Vector3, Vector4},
         color::Color,
         math::TriangleDefinition,
+        pool::Handle,
         reflect::prelude::*,
         uuid::Uuid,
         visitor::prelude::*,
     },
-    event::Event,
+    event::{Event, WindowEvent},
+    graph::SceneGraph,
+    keyboard::KeyCode,
     material::{Material, MaterialResource},
     plugin::{error::GameResult, Plugin, PluginContext, PluginRegistrationContext},
     scene::{
         base::BaseBuilder,
         camera::CameraBuilder,
+        graph::Graph,
         light::{directional::DirectionalLightBuilder, BaseLightBuilder},
         mesh::MeshBuilder,
+        node::Node,
         transform::TransformBuilder,
         Scene,
     },
@@ -37,7 +42,23 @@ use vw_mesh::greedy_mesh;
 
 #[derive(Default, Visit, Reflect, Debug)]
 #[reflect(non_cloneable)]
-pub struct VoxelPlugin;
+pub struct VoxelPlugin {
+    scene: Handle<Scene>,
+    camera: Handle<Node>,
+    yaw: f32,
+    pitch: f32,
+    position: Vector3<f32>,
+}
+
+impl VoxelPlugin {
+    /// 更新 Camera 的全局位置和朝向
+    fn update_camera_transform(&self, graph: &mut Graph) {
+        graph.set_global_position(self.camera, self.position);
+        let yaw_q = UnitQuaternion::from_axis_angle(&Vector3::y_axis(), self.yaw);
+        let pitch_q = UnitQuaternion::from_axis_angle(&Vector3::x_axis(), self.pitch);
+        graph.set_global_rotation(self.camera, yaw_q * pitch_q);
+    }
+}
 
 impl Plugin for VoxelPlugin {
     fn register(
@@ -54,17 +75,22 @@ impl Plugin for VoxelPlugin {
     ) -> GameResult {
         let mut scene = Scene::new();
 
-        // --- Camera ---
-        CameraBuilder::new(
+        // --- Camera — 初始站在测试方块上方，俯视脚底 ---
+        self.position = Vector3::new(8.0, 18.0, 8.0);
+        self.yaw = 0.0;
+        self.pitch = -60.0f32.to_radians();
+
+        let camera_node = CameraBuilder::new(
             BaseBuilder::new().with_local_transform(
                 TransformBuilder::new()
-                    .with_local_position(Vector3::new(8.0, 8.0, 32.0))
+                    .with_local_position(self.position)
                     .build(),
             ),
         )
         .with_fov(75.0_f32.to_radians())
         .with_z_far(256.0)
-        .build(&mut scene.graph);
+        .build_node();
+        self.camera = scene.graph.add_node(camera_node);
 
         // --- Light ---
         DirectionalLightBuilder::new(
@@ -78,6 +104,29 @@ impl Plugin for VoxelPlugin {
             .with_color(Color::WHITE),
         )
         .build(&mut scene.graph);
+
+        // --- 测试方块 (2×2×2，亮红色，放在脚底) ---
+        let cube_transform =
+            Matrix4::new_translation(&Vector3::new(7.0, 16.0, 7.0)) // 左下角在 (7,16,7)
+                * Matrix4::new_nonuniform_scaling(&Vector3::new(2.0, 2.0, 2.0)); // 放大到 2×2×2
+        let cube_data = SurfaceData::make_cube(cube_transform);
+        let cube_material = Material::standard();
+        let cube_material_res = MaterialResource::new_ok(
+            Uuid::new_v4(),
+            ResourceKind::Embedded,
+            cube_material,
+        );
+        MeshBuilder::new(BaseBuilder::new())
+            .with_surfaces(vec![
+                SurfaceBuilder::new(SurfaceResource::new_ok(
+                    Uuid::new_v4(),
+                    ResourceKind::Embedded,
+                    cube_data,
+                ))
+                .with_material(cube_material_res)
+                .build(),
+            ])
+            .build(&mut scene.graph);
 
         // --- Chunk Mesh ---
         let mut chunk = Chunk::new(0, 0, 0);
@@ -125,22 +174,68 @@ impl Plugin for VoxelPlugin {
             ])
             .build(&mut scene.graph);
 
-        context.scenes.add(scene);
+        self.scene = context.scenes.add(scene);
         Ok(())
     }
 
-    fn update(
-        &mut self,
-        #[allow(unused_variables)] _context: &mut PluginContext,
-    ) -> GameResult {
+    fn update(&mut self, context: &mut PluginContext) -> GameResult {
+        let dt = context.dt;
+        let input = context.input_state;
+        let mouse = &input.mouse;
+
+        // ---- 鼠标转向 ----
+        let sensitivity = 0.005;
+        self.yaw -= mouse.speed.x * sensitivity;
+        self.pitch -= mouse.speed.y * sensitivity;
+        // 限制 pitch 防止翻转
+        let max_pitch = 89.0f32.to_radians();
+        self.pitch = self.pitch.clamp(-max_pitch, max_pitch);
+
+        // ---- WASD + Space/Ctrl 移动 ----
+        let speed = 5.0 * dt;
+        let forward = Vector3::new(self.yaw.sin(), 0.0, self.yaw.cos());
+        let right = Vector3::new(self.yaw.cos(), 0.0, -self.yaw.sin());
+
+        if input.is_key_down(KeyCode::KeyW) {
+            self.position += forward * speed;
+        }
+        if input.is_key_down(KeyCode::KeyS) {
+            self.position -= forward * speed;
+        }
+        if input.is_key_down(KeyCode::KeyA) {
+            self.position -= right * speed;
+        }
+        if input.is_key_down(KeyCode::KeyD) {
+            self.position += right * speed;
+        }
+        if input.is_key_down(KeyCode::Space) {
+            self.position.y += speed;
+        }
+        if input.is_key_down(KeyCode::ControlLeft) || input.is_key_down(KeyCode::ControlRight) {
+            self.position.y -= speed;
+        }
+
+        // ---- 应用到 Camera ----
+        if let Ok(scene) = context.scenes.try_get_mut(self.scene) {
+            self.update_camera_transform(&mut scene.graph);
+        }
+
         Ok(())
     }
 
     fn on_os_event(
         &mut self,
-        #[allow(unused_variables)] _event: &Event<()>,
+        event: &Event<()>,
         #[allow(unused_variables)] _context: PluginContext,
     ) -> GameResult {
+        // 窗口 resize 时更新渲染尺寸
+        if let Event::WindowEvent {
+            event: WindowEvent::Resized(size),
+            ..
+        } = event
+        {
+            println!("[vw-client] Window resized to {}x{}", size.width, size.height);
+        }
         Ok(())
     }
 }
@@ -156,7 +251,7 @@ fn main() {
         fyrox::engine::GraphicsContextParams {
             window_attributes: {
                 let mut attrs = fyrox::window::WindowAttributes::default();
-                attrs.title = "Voxel World — Fyrox".to_string();
+                attrs.title = "Voxel World — FPS Camera".to_string();
                 attrs.resizable = true;
                 attrs
             },
@@ -168,5 +263,4 @@ fn main() {
     );
     executor.add_plugin(VoxelPlugin::default());
     executor.run();
-
 }
