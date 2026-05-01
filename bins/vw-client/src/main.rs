@@ -186,15 +186,16 @@ impl Plugin for VoxelPlugin {
         // ---- 鼠标转向 ----
         let sensitivity = 0.005;
         self.yaw -= mouse.speed.x * sensitivity;
-        self.pitch -= mouse.speed.y * sensitivity;
+        self.pitch += mouse.speed.y * sensitivity;
         // 限制 pitch 防止翻转
         let max_pitch = 89.0f32.to_radians();
         self.pitch = self.pitch.clamp(-max_pitch, max_pitch);
 
         // ---- WASD + Space/Ctrl 移动 ----
         let speed = 5.0 * dt;
-        let forward = Vector3::new(self.yaw.sin(), 0.0, self.yaw.cos());
-        let right = Vector3::new(self.yaw.cos(), 0.0, -self.yaw.sin());
+        // Camera 默认看向局部 -Z，所以世界坐标系前向 = (sin(yaw), 0, -cos(yaw))
+        let forward = Vector3::new(self.yaw.sin(), 0.0, -self.yaw.cos());
+        let right = Vector3::new(self.yaw.cos(), 0.0, self.yaw.sin());
 
         if input.is_key_down(KeyCode::KeyW) {
             self.position += forward * speed;
