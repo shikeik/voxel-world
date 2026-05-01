@@ -12,8 +12,8 @@ name = "chunk-meshing"
 path = "src/main.rs"
 
 [dependencies]
-voxel-core = { path = "../../crates/voxel-core" }
-voxel-mesh = { path = "../../crates/voxel-mesh" }
+vw-core = { path = "../../crates/vw-core" }
+vw-mesh = { path = "../../crates/vw-mesh" }
 
 # TODO: Add criterion for structured benchmarking
 # criterion = "0.5"

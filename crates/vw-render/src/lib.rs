@@ -10,8 +10,8 @@
 //! - Add chunk manager for async loading/unloading
 //! - Support instanced rendering for identical blocks
 
-use voxel_core::Chunk;
-use voxel_mesh::{Mesh, greedy_mesh};
+use vw_core::Chunk;
+use vw_mesh::{Mesh, greedy_mesh};
 
 /// A renderable chunk on the GPU.
 ///

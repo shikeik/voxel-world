@@ -1,5 +1,5 @@
 [package]
-name = "voxel-mesh"
+name = "vw-mesh"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
@@ -8,7 +8,7 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-voxel-core = { path = "../voxel-core" }
+vw-core = { path = "../vw-core" }
 
 # TODO: Add math library for vertex positions
 # glam = { workspace = true }

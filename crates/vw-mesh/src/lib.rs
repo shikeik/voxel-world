@@ -9,7 +9,7 @@
 //! - Implement quad-based output (currently triangle-only)
 //! - Add ambient occlusion vertex coloring
 
-use voxel_core::{BlockId, Chunk, CHUNK_SIZE, Face};
+use vw_core::{BlockId, Chunk, CHUNK_SIZE, Face};
 
 /// A single vertex in the mesh.
 ///

@@ -1,10 +1,10 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/voxel-core",
-    "crates/voxel-render",
-    "crates/voxel-mesh",
-    "bins/pc",
+    "crates/vw-core",
+    "crates/vw-render",
+    "crates/vw-mesh",
+    "bins/vw-client",
     "experiments/chunk-meshing",
 ]
 
