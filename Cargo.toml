@@ -1,0 +1,31 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/voxel-core",
+    "crates/voxel-render",
+    "crates/voxel-mesh",
+    "bins/pc",
+    "experiments/chunk-meshing",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+authors = ["Voxel World Team"]
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/voxel-world/voxel-world"
+rust-version = "1.75"
+
+[workspace.dependencies]
+# TODO: Fyrox engine dependency will be added after chunk-meshing validation
+# fyrox = "0.34"
+
+# Shared math/geometry utilities
+# nalgebra = "0.33"
+# glam = "0.29"
+
+# Async runtime (for future networking)
+# tokio = { version = "1", features = ["full"] }
+
+# Logging
+# tracing = "0.1"

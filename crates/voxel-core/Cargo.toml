@@ -1,0 +1,17 @@
+[package]
+name = "voxel-core"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+# TODO: Add serialization support for save/load and networking
+# serde = { version = "1", features = ["derive"] }
+
+# TODO: Add bitflags for block state flags
+# bitflags = "2"
+
+[dev-dependencies]

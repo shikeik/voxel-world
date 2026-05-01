@@ -1,0 +1,12 @@
+/result
+/target
+**/*.rs.bk
+/bin/
+wasm-pack.log
+./resource/.xdp-icon.ico-5bKR00
+dist
+
+perf.data
+flamegraph.svg
+
+/saves

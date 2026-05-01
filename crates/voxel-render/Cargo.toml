@@ -1,0 +1,20 @@
+[package]
+name = "voxel-render"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+voxel-core = { path = "../voxel-core" }
+voxel-mesh = { path = "../voxel-mesh" }
+
+# TODO: Add Fyrox engine dependency after chunk-meshing validation
+# fyrox = { workspace = true }
+
+# TODO: Add GPU compute dependencies for compute-shader-based meshing
+# wgpu = "0.20"
+
+[dev-dependencies]

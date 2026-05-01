@@ -1,0 +1,16 @@
+[package]
+name = "voxel-mesh"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+voxel-core = { path = "../voxel-core" }
+
+# TODO: Add math library for vertex positions
+# glam = { workspace = true }
+
+[dev-dependencies]

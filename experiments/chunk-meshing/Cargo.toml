@@ -1,0 +1,21 @@
+[package]
+name = "chunk-meshing"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "chunk-meshing"
+path = "src/main.rs"
+
+[dependencies]
+voxel-core = { path = "../../crates/voxel-core" }
+voxel-mesh = { path = "../../crates/voxel-mesh" }
+
+# TODO: Add criterion for structured benchmarking
+# criterion = "0.5"
+
+[dev-dependencies]
