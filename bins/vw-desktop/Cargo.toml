@@ -13,3 +13,4 @@ path = "src/main.rs"
 
 [dependencies]
 vw-app = { path = "../../crates/vw-app" }
+env_logger = "0.11"
