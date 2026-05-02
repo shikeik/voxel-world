@@ -88,6 +88,13 @@ pub fn desktop_main() {
     }
 }
 
+/// Android onCreate 回调：在 UI 线程上设置沉浸模式。
+#[cfg(target_os = "android")]
+#[no_mangle]
+fn android_on_create(state: &android_activity::OnCreateState) {
+    set_immersive_mode_on_create(state);
+}
+
 /// Android 入口：延迟初始化（resumed 时创建 window/renderer）。
 #[cfg(target_os = "android")]
 pub fn android_main(android_app: android_activity::AndroidApp) {
@@ -97,11 +104,135 @@ pub fn android_main(android_app: android_activity::AndroidApp) {
     );
     use winit::platform::android::EventLoopBuilderExtAndroid;
     let mut builder = EventLoopBuilder::default();
-    builder.with_android_app(android_app);
+    builder.with_android_app(android_app.clone());
     let event_loop = builder.build().unwrap();
     event_loop.set_control_flow(winit::event_loop::ControlFlow::Poll);
-    let mut app = App::new();
+    let mut app = App::new_android(android_app);
     event_loop.run_app(&mut app).unwrap();
+}
+
+/// 设置 Android 沉浸模式：隐藏状态栏、导航栏、刘海。
+/// 在 android_on_create 中调用（UI 线程）。
+#[cfg(target_os = "android")]
+fn set_immersive_mode_on_create(state: &android_activity::OnCreateState) {
+    use jni::objects::JObject;
+
+    let vm = match unsafe { jni::JavaVM::from_raw(state.vm_as_ptr() as *mut jni::sys::JavaVM) } {
+        Ok(v) => v,
+        Err(e) => {
+            log::warn!("Failed to create JavaVM: {:?}", e);
+            return;
+        }
+    };
+
+    let mut env = match vm.attach_current_thread_permanently() {
+        Ok(e) => e,
+        Err(e) => {
+            log::warn!("Failed to attach JNI thread: {:?}", e);
+            return;
+        }
+    };
+
+    let activity = unsafe { JObject::from_raw(state.activity_as_ptr() as jni::sys::jobject) };
+
+    // 1. 获取 Window: activity.getWindow()
+    let window = match env.call_method(
+        &activity,
+        "getWindow",
+        "()Landroid/view/Window;",
+        &[],
+    ) {
+        Ok(w) => match w.l() { Ok(obj) => obj, Err(e) => { log::warn!("getWindow return not object: {:?}", e); return; } },
+        Err(e) => {
+            log::warn!("getWindow failed: {:?}", e);
+            return;
+        }
+    };
+
+    // 2. 获取 DecorView: window.getDecorView()
+    let decor_view = match env.call_method(
+        &window,
+        "getDecorView",
+        "()Landroid/view/View;",
+        &[],
+    ) {
+        Ok(v) => match v.l() { Ok(obj) => obj, Err(e) => { log::warn!("getDecorView return not object: {:?}", e); return; } },
+        Err(e) => {
+            log::warn!("getDecorView failed: {:?}", e);
+            return;
+        }
+    };
+
+    // 3. 设置 SystemUiVisibility（旧版 API，兼容性好）
+    // SYSTEM_UI_FLAG_IMMERSIVE_STICKY = 0x00001000
+    // SYSTEM_UI_FLAG_FULLSCREEN       = 0x00000004
+    // SYSTEM_UI_FLAG_HIDE_NAVIGATION  = 0x00000002
+    // SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN = 0x00000400
+    // SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION = 0x00000200
+    // SYSTEM_UI_FLAG_LAYOUT_STABLE    = 0x00000100
+    let flags = 0x00001000 // IMMERSIVE_STICKY
+        | 0x00000004       // FULLSCREEN
+        | 0x00000002       // HIDE_NAVIGATION
+        | 0x00000400       // LAYOUT_FULLSCREEN
+        | 0x00000200       // LAYOUT_HIDE_NAVIGATION
+        | 0x00000100;      // LAYOUT_STABLE
+
+    if let Err(e) = env.call_method(
+        &decor_view,
+        "setSystemUiVisibility",
+        "(I)V",
+        &[jni::objects::JValue::Int(flags)],
+    ) {
+        log::warn!("setSystemUiVisibility failed: {:?}", e);
+        return;
+    }
+
+    // 4. 设置刘海模式（Android P+，API 28+）
+    // LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES = 1
+    let sdk_int = env.get_static_field(
+        "android/os/Build$VERSION",
+        "SDK_INT",
+        "I",
+    ).ok().and_then(|v| v.i().ok()).unwrap_or(0);
+
+    if sdk_int >= 28 {
+        let lp = match env.call_method(
+            &window,
+            "getAttributes",
+            "()Landroid/view/WindowManager$LayoutParams;",
+            &[],
+        ) {
+            Ok(a) => match a.l() { Ok(obj) => obj, Err(e) => { log::warn!("getAttributes return not object: {:?}", e); return; } },
+            Err(e) => {
+                log::warn!("getAttributes failed: {:?}", e);
+                return;
+            }
+        };
+
+        // layoutInDisplayCutoutMode = 1 (SHORT_EDGES)
+        if let Err(e) = env.set_field(
+            &lp,
+            "layoutInDisplayCutoutMode",
+            "I",
+            jni::objects::JValue::Int(1),
+        ) {
+            log::warn!("set layoutInDisplayCutoutMode failed: {:?}", e);
+            return;
+        }
+
+        // window.setAttributes(lp)
+        if let Err(e) = env.call_method(
+            &window,
+            "setAttributes",
+            "(Landroid/view/WindowManager$LayoutParams;)V",
+            &[jni::objects::JValue::Object(&lp)],
+        ) {
+            log::warn!("setAttributes failed: {:?}", e);
+            return;
+        }
+    }
+
+    log::info!("Immersive mode set in onCreate (SDK_INT={})", sdk_int);
 }
 
 // ------------------------------------------------------------------
@@ -112,7 +243,7 @@ pub fn android_main(android_app: android_activity::AndroidApp) {
 #[derive(Debug, Clone)]
 struct TouchTracker {
     id: u64,
-    #[allow(dead_code)]
+    /// 摇杆中心位置（仅摇杆触摸用）
     start_pos: PhysicalPosition<f64>,
     last_pos: PhysicalPosition<f64>,
     /// true = 左半屏（摇杆），false = 右半屏（视角）
@@ -123,8 +254,6 @@ struct TouchTracker {
 #[derive(Debug, Default)]
 struct TouchState {
     touches: Vec<TouchTracker>,
-    /// 摇杆输出 [-1, 1]（x=左右, y=前后）
-    joystick: [f32; 2],
     /// 视角滑动输出（每帧 delta）
     look_delta: [f32; 2],
 }
@@ -147,10 +276,14 @@ pub struct App {
 
     // 触摸输入（Android/iOS）
     touch_state: TouchState,
+
+    // Android 应用句柄（用于 JNI 调用）
+    #[cfg(target_os = "android")]
+    android_app: Option<android_activity::AndroidApp>,
 }
 
 impl App {
-    /// Android 用：空初始化，延迟在 resumed 里创建资源。
+    /// 通用初始化。
     pub fn new() -> Self {
         Self {
             window: None,
@@ -166,7 +299,17 @@ impl App {
             egui_winit: None,
             egui_renderer: None,
             touch_state: TouchState::default(),
+            #[cfg(target_os = "android")]
+            android_app: None,
         }
+    }
+
+    /// Android 用：带 android_app 句柄的初始化。
+    #[cfg(target_os = "android")]
+    pub fn new_android(android_app: android_activity::AndroidApp) -> Self {
+        let mut app = Self::new();
+        app.android_app = Some(android_app);
+        app
     }
 
     pub async fn new_async(window: Window) -> Self {
@@ -338,12 +481,8 @@ impl ApplicationHandler for App {
                         if let Some(t) = self.touch_state.touches.iter_mut().find(|t| t.id == touch.id) {
                             let dx = (touch.location.x - t.last_pos.x) as f32;
                             let dy = (touch.location.y - t.last_pos.y) as f32;
-                            if t.is_joystick {
-                                // 左半屏：摇杆（累积偏移，后续归一化）
-                                self.touch_state.joystick[0] += dx;
-                                self.touch_state.joystick[1] += dy;
-                            } else {
-                                // 右半屏：视角滑动
+                            if !t.is_joystick {
+                                // 右半屏：视角滑动（增量 delta，每帧累积）
                                 self.touch_state.look_delta[0] += dx;
                                 self.touch_state.look_delta[1] += dy;
                             }
@@ -352,10 +491,7 @@ impl ApplicationHandler for App {
                     }
                     TouchPhase::Ended | TouchPhase::Cancelled => {
                         if let Some(idx) = self.touch_state.touches.iter().position(|t| t.id == touch.id) {
-                            let t = self.touch_state.touches.remove(idx);
-                            if t.is_joystick {
-                                self.touch_state.joystick = [0.0; 2];
-                            }
+                            self.touch_state.touches.remove(idx);
                         }
                     }
                 }
@@ -469,7 +605,8 @@ impl App {
         {
             let raw_input = egui_winit.take_egui_input(window);
             let full_output = self.egui_ctx.run(raw_input, |ctx| {
-                world_type_change = draw_ui(ctx, game_state, renderer, self.real_fps_display);
+                let screen_size = window.inner_size();
+                world_type_change = draw_ui(ctx, game_state, renderer, self.real_fps_display, &self.touch_state, screen_size);
             });
             egui_winit.handle_platform_output(window, full_output.platform_output);
 
@@ -564,48 +701,50 @@ impl App {
 
 impl App {
     /// 将触摸输入映射到 InputState（摇杆 → WASD，视角滑动 → mouse_delta）。
+    /// 只在有活跃摇杆触摸时覆盖键盘 WASD，避免干扰桌面端键盘输入。
     fn apply_touch_input(&mut self) {
-        // 视角滑动
-        self.input_state.mouse_delta[0] += self.touch_state.look_delta[0];
-        self.input_state.mouse_delta[1] += self.touch_state.look_delta[1];
+        // 视角滑动（右半屏触摸）—— 直接映射到 mouse_delta
+        // 乘灵敏度系数使触摸和鼠标手感一致
+        const TOUCH_LOOK_SENSITIVITY: f32 = 0.008;
+        self.input_state.mouse_delta[0] += self.touch_state.look_delta[0] * TOUCH_LOOK_SENSITIVITY / 0.005;
+        self.input_state.mouse_delta[1] += self.touch_state.look_delta[1] * TOUCH_LOOK_SENSITIVITY / 0.005;
 
-        // 摇杆归一化并映射到 WASD
-        let joy = self.touch_state.joystick;
-        let max_r = 120.0f32; // 摇杆最大有效半径（像素）
-        let dx = joy[0].clamp(-max_r, max_r) / max_r;
-        let dy = joy[1].clamp(-max_r, max_r) / max_r;
+        // 检查是否有活跃的摇杆触摸
+        let joystick_touch = self.touch_state.touches.iter().find(|t| t.is_joystick);
+        if let Some(t) = joystick_touch {
+            // 摇杆：当前偏移相对于摇杆中心，归一化到 [-1, 1]
+            const JOYSTICK_MAX_R: f32 = 80.0; // 像素，摇杆有效半径
+            let mut dx = (t.last_pos.x - t.start_pos.x) as f32;
+            let mut dy = (t.last_pos.y - t.start_pos.y) as f32;
+            let dist = (dx * dx + dy * dy).sqrt();
+            if dist > JOYSTICK_MAX_R {
+                dx = (dx / dist) * JOYSTICK_MAX_R;
+                dy = (dy / dist) * JOYSTICK_MAX_R;
+            }
+            let nx = dx / JOYSTICK_MAX_R;
+            let ny = dy / JOYSTICK_MAX_R;
 
-        const DEADZONE: f32 = 0.15;
-        if dx.abs() > DEADZONE || dy.abs() > DEADZONE {
-            // dy < 0 = 向上拖动 = 前进 (W)
-            // dy > 0 = 向下拖动 = 后退 (S)
-            // dx < 0 = 向左拖动 = 左移 (A)
-            // dx > 0 = 向右拖动 = 右移 (D)
-            if dy < -DEADZONE {
+            const DEADZONE: f32 = 0.15;
+            if ny < -DEADZONE {
                 self.input_state.keys_down.insert(KeyCode::W);
             } else {
                 self.input_state.keys_down.remove(&KeyCode::W);
             }
-            if dy > DEADZONE {
+            if ny > DEADZONE {
                 self.input_state.keys_down.insert(KeyCode::S);
             } else {
                 self.input_state.keys_down.remove(&KeyCode::S);
             }
-            if dx < -DEADZONE {
+            if nx < -DEADZONE {
                 self.input_state.keys_down.insert(KeyCode::A);
             } else {
                 self.input_state.keys_down.remove(&KeyCode::A);
             }
-            if dx > DEADZONE {
+            if nx > DEADZONE {
                 self.input_state.keys_down.insert(KeyCode::D);
             } else {
                 self.input_state.keys_down.remove(&KeyCode::D);
             }
-        } else {
-            self.input_state.keys_down.remove(&KeyCode::W);
-            self.input_state.keys_down.remove(&KeyCode::S);
-            self.input_state.keys_down.remove(&KeyCode::A);
-            self.input_state.keys_down.remove(&KeyCode::D);
         }
     }
 }
@@ -619,6 +758,8 @@ fn draw_ui(
     game_state: &GameState,
     renderer: &mut WgpuRenderer,
     real_fps: usize,
+    touch_state: &TouchState,
+    screen_size: PhysicalSize<u32>,
 ) -> Option<WorldType> {
     let mut world_type_change = None;
 
@@ -714,6 +855,43 @@ fn draw_ui(
                     }
                 });
         });
+
+    // 虚拟摇杆可视化（仅在 Android 平台显示）
+    #[cfg(target_os = "android")]
+    {
+        const JOYSTICK_BASE_R: f32 = 80.0;
+        const JOYSTICK_KNOB_R: f32 = 30.0;
+        // 左下角摇杆底板中心（固定）
+        let base_center = egui::pos2(JOYSTICK_BASE_R + 24.0, screen_size.height as f32 - JOYSTICK_BASE_R - 24.0);
+
+        // 摇杆底板（半透明圆）
+        egui::Area::new("joystick_base".into())
+            .fixed_pos(base_center)
+            .show(ctx, |ui| {
+                let painter = ui.painter();
+                // 使用局部坐标：Area 原点在 base_center，所以圆心在 (0,0)
+                painter.circle_filled(egui::pos2(0.0, 0.0), JOYSTICK_BASE_R, egui::Color32::from_rgba_premultiplied(255, 255, 255, 40));
+                painter.circle_stroke(egui::pos2(0.0, 0.0), JOYSTICK_BASE_R, egui::Stroke::new(2.0, egui::Color32::from_rgba_premultiplied(255, 255, 255, 80)));
+            });
+
+        // 摇杆头（跟随触摸位置，相对底板中心）
+        if let Some(t) = touch_state.touches.iter().find(|t| t.is_joystick) {
+            let mut dx = (t.last_pos.x - t.start_pos.x) as f32;
+            let mut dy = (t.last_pos.y - t.start_pos.y) as f32;
+            let dist = (dx * dx + dy * dy).sqrt();
+            if dist > JOYSTICK_BASE_R {
+                dx = (dx / dist) * JOYSTICK_BASE_R;
+                dy = (dy / dist) * JOYSTICK_BASE_R;
+            }
+            let knob_center = egui::pos2(base_center.x + dx, base_center.y + dy);
+            egui::Area::new("joystick_knob".into())
+                .fixed_pos(knob_center)
+                .show(ctx, |ui| {
+                    let painter = ui.painter();
+                    painter.circle_filled(egui::pos2(0.0, 0.0), JOYSTICK_KNOB_R, egui::Color32::from_rgba_premultiplied(220, 220, 220, 200));
+                });
+        }
+    }
 
     world_type_change
 }
