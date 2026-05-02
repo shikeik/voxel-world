@@ -9,7 +9,8 @@ members = [
     "crates/vw-mesh",
     "crates/vw-game",
     "bins/vw-client",
-    # "bins/vw-web",  // TODO: 适配 wgpu 后端后恢复
+    "bins/vw-web",
+    "bins/vw-android",
     "experiments/chunk-meshing",
 ]
 

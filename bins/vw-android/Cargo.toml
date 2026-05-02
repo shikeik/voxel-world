@@ -1,0 +1,34 @@
+[package]
+name = "vw-android"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[package.metadata.android]
+assets = "../../data"
+strip = "strip"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+vw-game = { path = "../../crates/vw-game" }
+vw-render-wgpu = { path = "../../crates/vw-render-wgpu" }
+vw-render-api = { path = "../../crates/vw-render-api" }
+
+winit = "0.30"
+wgpu = "24"
+glam = "0.29"
+log = "0.4"
+web-time = "1.1"
+pollster = "0.4"
+
+egui = "0.31"
+egui-wgpu = "0.31"
+egui-winit = "0.31"
+
+[target.'cfg(target_os = "android")'.dependencies]
+android-activity = { version = "0.6", features = ["native-activity"] }

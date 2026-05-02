@@ -12,9 +12,24 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 vw-game = { path = "../../crates/vw-game" }
+vw-render-wgpu = { path = "../../crates/vw-render-wgpu" }
+vw-render-api = { path = "../../crates/vw-render-api" }
 
-fyrox = { workspace = true }
+winit = "0.30"
+wgpu = "24"
+glam = "0.29"
+log = "0.4"
+web-time = "1.1"
+
+egui = "0.31"
+egui-wgpu = "0.31"
+egui-winit = { version = "0.31", default-features = false, features = ["links"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = "0.2"
-web-sys = { version = "0.3", features = ["Document", "Element", "HtmlCanvasElement", "Window", "PointerEvent"] }
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = ["Document", "Element", "HtmlCanvasElement", "Window", "console"] }
+console_error_panic_hook = "0.1"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+pollster = "0.4"

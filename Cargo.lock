@@ -864,6 +864,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "console_error_panic_hook"
+version = "0.1.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a06aeb73f470f66dcdbf7223caeebb85984942f22f1adb2a088cf9668146bbbc"
+dependencies = [
+ "cfg-if",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "convert_case"
 version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5544,6 +5554,25 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
+name = "vw-android"
+version = "0.1.0"
+dependencies = [
+ "android-activity",
+ "egui",
+ "egui-wgpu",
+ "egui-winit",
+ "glam 0.29.3",
+ "log",
+ "pollster",
+ "vw-game",
+ "vw-render-api",
+ "vw-render-wgpu",
+ "web-time",
+ "wgpu",
+ "winit",
+]
+
+[[package]]
 name = "vw-client"
 version = "0.1.0"
 dependencies = [
@@ -5617,6 +5646,28 @@ dependencies = [
  "vw-core",
  "vw-mesh",
  "vw-render-api",
+ "wgpu",
+ "winit",
+]
+
+[[package]]
+name = "vw-web"
+version = "0.1.0"
+dependencies = [
+ "console_error_panic_hook",
+ "egui",
+ "egui-wgpu",
+ "egui-winit",
+ "glam 0.29.3",
+ "log",
+ "pollster",
+ "vw-game",
+ "vw-render-api",
+ "vw-render-wgpu",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "web-time",
  "wgpu",
  "winit",
 ]
