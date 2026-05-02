@@ -498,6 +498,12 @@ impl GameState {
         }
 
         let forward = forward_from_yaw_pitch(self.yaw, self.pitch);
+        // 水平 forward（只看 yaw，忽略 pitch），避免看地下时 WASD 速度为 0
+        let forward_xz = {
+            let f = [self.yaw.sin(), 0.0, self.yaw.cos()];
+            let len = (f[0] * f[0] + f[2] * f[2]).sqrt();
+            if len > 0.001 { [f[0] / len, 0.0, f[2] / len] } else { [0.0, 0.0, 1.0] }
+        };
         let right = right_vector_xz(forward);
 
         // ---- WASD move (with Shift sprint) ----
@@ -506,12 +512,12 @@ impl GameState {
             speed *= 2.5;
         }
         if input.is_key_down(KeyCode::W) {
-            self.position[0] += forward[0] * speed;
-            self.position[2] += forward[2] * speed;
+            self.position[0] += forward_xz[0] * speed;
+            self.position[2] += forward_xz[2] * speed;
         }
         if input.is_key_down(KeyCode::S) {
-            self.position[0] -= forward[0] * speed;
-            self.position[2] -= forward[2] * speed;
+            self.position[0] -= forward_xz[0] * speed;
+            self.position[2] -= forward_xz[2] * speed;
         }
         if input.is_key_down(KeyCode::A) {
             self.position[0] -= right[0] * speed;
