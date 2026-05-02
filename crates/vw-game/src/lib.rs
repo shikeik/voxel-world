@@ -405,7 +405,8 @@ fn forward_from_yaw_pitch(yaw: f32, pitch: f32) -> [f32; 3] {
 }
 
 fn right_vector_xz(forward: [f32; 3]) -> [f32; 3] {
-    let right = [forward[2], 0.0, -forward[0]];
+    // 与 Fyrox 保持一致: rotation * (-1, 0, 0)
+    let right = [-forward[2], 0.0, forward[0]];
     let len = (right[0] * right[0] + right[2] * right[2]).sqrt();
     if len > 0.001 {
         [right[0] / len, 0.0, right[2] / len]
