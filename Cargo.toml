@@ -5,10 +5,11 @@ members = [
     "crates/vw-render",
     "crates/vw-render-api",
     "crates/vw-render-fyrox",
+    "crates/vw-render-wgpu",
     "crates/vw-mesh",
     "crates/vw-game",
     "bins/vw-client",
-    "bins/vw-web",
+    # "bins/vw-web",  // TODO: 适配 wgpu 后端后恢复
     "experiments/chunk-meshing",
 ]
 
@@ -34,5 +35,5 @@ fyrox = "1.0"
 # Logging
 # tracing = "0.1"
 
-[patch.crates-io]
-fyrox-graphics-gl = { path = ".vendor/fyrox-graphics-gl-1.0.1" }
+# [patch.crates-io]
+# fyrox-graphics-gl = { path = ".vendor/fyrox-graphics-gl-1.0.1" }

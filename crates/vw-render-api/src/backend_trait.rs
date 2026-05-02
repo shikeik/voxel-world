@@ -1,19 +1,14 @@
-//! RenderBackend Trait — 引擎无关的渲染抽象层。
+//! 渲染数据协议 —— 纯数据结构，不含任何渲染引擎依赖。
 //!
-//! 所有渲染后端（Fyrox、wgpu 等）都必须实现这个 trait。
-//! 上层游戏逻辑只与 `RenderBackend` 交互，不直接依赖任何引擎。
+//! wgpu、Fyrox 或任何未来的后端都消费这些数据。
 
-/// 引擎无关的 mesh 数据。
-///
-/// TODO:
-/// - 把 Vertex 结构从 vw-mesh 映射过来
-/// - 添加 per-vertex normal / UV
+use vw_mesh::Vertex;
+
+/// 引擎无关的 mesh 数据，可直接上传 GPU。
+#[derive(Debug, Clone)]
 pub struct MeshData {
-    pub vertices: Vec<f32>, // 每 3 个 float 一个顶点位置
+    pub vertices: Vec<Vertex>,
     pub indices: Vec<u32>,
-    // TODO: normals
-    // TODO: uvs
-    // TODO: per-vertex block_id / color
 }
 
 impl MeshData {
@@ -22,7 +17,7 @@ impl MeshData {
     }
 
     pub fn vertex_count(&self) -> usize {
-        self.vertices.len() / 3
+        self.vertices.len()
     }
 
     pub fn triangle_count(&self) -> usize {
@@ -31,6 +26,7 @@ impl MeshData {
 }
 
 /// 世界空间变换。
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Transform {
     pub position: [f32; 3],
     pub rotation: [f32; 4], // quaternion (x, y, z, w)
@@ -48,6 +44,7 @@ impl Default for Transform {
 }
 
 /// 相机参数。
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Camera {
     pub position: [f32; 3],
     pub forward: [f32; 3],
@@ -71,6 +68,7 @@ impl Default for Camera {
 }
 
 /// 轴对齐包围盒，用于视锥体裁剪。
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct AABB {
     pub min: [f32; 3],
     pub max: [f32; 3],
@@ -98,28 +96,19 @@ impl AABB {
     }
 }
 
-/// Mesh 在 GPU 侧的句柄。
-///
-/// TODO: 实际实现中应包装引擎特定的 mesh 资源 ID。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct MeshHandle(pub u64);
+/// 渲染命令 —— 游戏逻辑每帧输出给渲染器的数据。
+#[derive(Debug, Clone)]
+pub struct RenderFrame {
+    /// 相机参数。
+    pub camera: Camera,
+    /// 需要绘制的 chunk mesh 列表（世界空间位置已包含在 vertex position 中）。
+    pub chunks: Vec<ChunkRenderData>,
+    /// 窗口是否需要重绘（false 时可跳过渲染节省电量）。
+    pub should_render: bool,
+}
 
-/// 渲染后端 trait。
-///
-/// 实现者：FyroxBackend、WgpuBackend 等。
-pub trait RenderBackend {
-    /// 提交 mesh 数据到 GPU，返回句柄。
-    fn submit_mesh(&mut self, mesh: &MeshData, transform: &Transform) -> MeshHandle;
-
-    /// 移除 mesh，释放 GPU 资源。
-    fn remove_mesh(&mut self, handle: MeshHandle);
-
-    /// 设置相机。
-    fn set_camera(&mut self, camera: &Camera);
-
-    /// 视锥体裁剪：判断 AABB 是否在视野内。
-    fn cull_frustum(&self, bounds: &AABB) -> bool;
-
-    /// 呈现一帧。
-    fn present(&mut self);
+/// 单个 chunk 的渲染数据。
+#[derive(Debug, Clone)]
+pub struct ChunkRenderData {
+    pub mesh: MeshData,
 }

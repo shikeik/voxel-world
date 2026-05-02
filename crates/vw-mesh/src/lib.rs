@@ -16,11 +16,13 @@ use vw_core::{BlockId, Chunk, CHUNK_SIZE, Face};
 /// - Add `normal: [f32; 3]` for lighting calculations
 /// - Add `uv: [f32; 2]` for texture mapping
 /// - Add `ao: f32` for ambient occlusion
+#[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Vertex {
     pub position: [f32; 3],
+    pub normal: [f32; 3],
     /// TODO: Block ID for texture atlas lookup.
-    pub block_id: u16,
+    pub block_id: u32,
 }
 
 /// A triangle mesh produced from a chunk.
@@ -294,9 +296,12 @@ fn emit_indexed_quad(
     face: Face,
     block: BlockId,
 ) {
-    let bid = block.0;
+    let bid = block.0 as u32;
     let base = mesh.vertices.len() as u32;
     mesh.indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+
+    let n = face.normal();
+    let normal = [n[0] as f32, n[1] as f32, n[2] as f32];
 
     match face {
         Face::North => {
@@ -306,10 +311,10 @@ fn emit_indexed_quad(
             let y1 = (y + h) as f32;
             let zf = (z + 1) as f32;
             mesh.vertices.extend_from_slice(&[
-                Vertex { position: [x0, y0, zf], block_id: bid },
-                Vertex { position: [x1, y0, zf], block_id: bid },
-                Vertex { position: [x1, y1, zf], block_id: bid },
-                Vertex { position: [x0, y1, zf], block_id: bid },
+                Vertex { position: [x0, y0, zf], normal, block_id: bid },
+                Vertex { position: [x1, y0, zf], normal, block_id: bid },
+                Vertex { position: [x1, y1, zf], normal, block_id: bid },
+                Vertex { position: [x0, y1, zf], normal, block_id: bid },
             ]);
         }
         Face::South => {
@@ -319,10 +324,10 @@ fn emit_indexed_quad(
             let y1 = (y + h) as f32;
             let zf = z as f32;
             mesh.vertices.extend_from_slice(&[
-                Vertex { position: [x1, y0, zf], block_id: bid },
-                Vertex { position: [x0, y0, zf], block_id: bid },
-                Vertex { position: [x0, y1, zf], block_id: bid },
-                Vertex { position: [x1, y1, zf], block_id: bid },
+                Vertex { position: [x1, y0, zf], normal, block_id: bid },
+                Vertex { position: [x0, y0, zf], normal, block_id: bid },
+                Vertex { position: [x0, y1, zf], normal, block_id: bid },
+                Vertex { position: [x1, y1, zf], normal, block_id: bid },
             ]);
         }
         Face::East => {
@@ -332,10 +337,10 @@ fn emit_indexed_quad(
             let z1 = (z + w) as f32;
             let xf = (x + 1) as f32;
             mesh.vertices.extend_from_slice(&[
-                Vertex { position: [xf, y0, z0], block_id: bid },
-                Vertex { position: [xf, y1, z0], block_id: bid },
-                Vertex { position: [xf, y1, z1], block_id: bid },
-                Vertex { position: [xf, y0, z1], block_id: bid },
+                Vertex { position: [xf, y0, z0], normal, block_id: bid },
+                Vertex { position: [xf, y1, z0], normal, block_id: bid },
+                Vertex { position: [xf, y1, z1], normal, block_id: bid },
+                Vertex { position: [xf, y0, z1], normal, block_id: bid },
             ]);
         }
         Face::West => {
@@ -345,10 +350,10 @@ fn emit_indexed_quad(
             let z1 = (z + w) as f32;
             let xf = x as f32;
             mesh.vertices.extend_from_slice(&[
-                Vertex { position: [xf, y0, z1], block_id: bid },
-                Vertex { position: [xf, y1, z1], block_id: bid },
-                Vertex { position: [xf, y1, z0], block_id: bid },
-                Vertex { position: [xf, y0, z0], block_id: bid },
+                Vertex { position: [xf, y0, z1], normal, block_id: bid },
+                Vertex { position: [xf, y1, z1], normal, block_id: bid },
+                Vertex { position: [xf, y1, z0], normal, block_id: bid },
+                Vertex { position: [xf, y0, z0], normal, block_id: bid },
             ]);
         }
         Face::Up => {
@@ -358,10 +363,10 @@ fn emit_indexed_quad(
             let z1 = (z + h) as f32;
             let yf = (y + 1) as f32;
             mesh.vertices.extend_from_slice(&[
-                Vertex { position: [x0, yf, z0], block_id: bid },
-                Vertex { position: [x0, yf, z1], block_id: bid },
-                Vertex { position: [x1, yf, z1], block_id: bid },
-                Vertex { position: [x1, yf, z0], block_id: bid },
+                Vertex { position: [x0, yf, z0], normal, block_id: bid },
+                Vertex { position: [x0, yf, z1], normal, block_id: bid },
+                Vertex { position: [x1, yf, z1], normal, block_id: bid },
+                Vertex { position: [x1, yf, z0], normal, block_id: bid },
             ]);
         }
         Face::Down => {
@@ -371,10 +376,10 @@ fn emit_indexed_quad(
             let z1 = (z + h) as f32;
             let yf = y as f32;
             mesh.vertices.extend_from_slice(&[
-                Vertex { position: [x0, yf, z1], block_id: bid },
-                Vertex { position: [x0, yf, z0], block_id: bid },
-                Vertex { position: [x1, yf, z0], block_id: bid },
-                Vertex { position: [x1, yf, z1], block_id: bid },
+                Vertex { position: [x0, yf, z1], normal, block_id: bid },
+                Vertex { position: [x0, yf, z0], normal, block_id: bid },
+                Vertex { position: [x1, yf, z0], normal, block_id: bid },
+                Vertex { position: [x1, yf, z1], normal, block_id: bid },
             ]);
         }
     }

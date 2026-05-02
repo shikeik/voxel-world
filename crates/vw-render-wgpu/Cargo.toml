@@ -1,0 +1,20 @@
+[package]
+name = "vw-render-wgpu"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+vw-render-api = { path = "../vw-render-api" }
+vw-core = { path = "../vw-core" }
+vw-mesh = { path = "../vw-mesh" }
+
+wgpu = "24"
+winit = "0.30"
+glam = "0.29"
+bytemuck = { version = "1", features = ["derive"] }
+pollster = "0.4"
+log = "0.4"

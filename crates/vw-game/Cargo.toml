@@ -10,12 +10,8 @@ rust-version.workspace = true
 [dependencies]
 vw-core = { path = "../vw-core" }
 vw-mesh = { path = "../vw-mesh" }
-vw-render-fyrox = { path = "../vw-render-fyrox" }
-
-fyrox = { workspace = true }
-fyrox-impl = "1.0"
-fyrox-resource = "1.0"
-fyrox-ui = "1.0"
+vw-render-api = { path = "../vw-render-api" }
+glam = "0.29"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 winit = "0.30"

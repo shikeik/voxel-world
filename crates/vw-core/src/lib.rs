@@ -42,6 +42,7 @@ impl fmt::Display for BlockId {
 /// - Explore sparse representations (e.g. palette + RLE) for mostly-air chunks
 /// - Add heightmap caching for surface queries
 /// - Add per-block light levels
+#[derive(Clone)]
 pub struct Chunk {
     data: [BlockId; CHUNK_VOLUME],
     /// Chunk world-space origin (in chunk coordinates, not block coordinates).
