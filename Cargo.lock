@@ -2154,15 +2154,15 @@ dependencies = [
 ]
 
 [[package]]
-name = "vw-client"
+name = "vw-core"
+version = "0.1.0"
+
+[[package]]
+name = "vw-desktop"
 version = "0.1.0"
 dependencies = [
  "vw-app",
 ]
-
-[[package]]
-name = "vw-core"
-version = "0.1.0"
 
 [[package]]
 name = "vw-game"
