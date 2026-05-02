@@ -802,30 +802,38 @@ impl App {
         self.input_state.mouse_delta[0] += self.touch_state.look_delta[0] * TOUCH_LOOK_SENSITIVITY / 0.005;
         self.input_state.mouse_delta[1] += self.touch_state.look_delta[1] * TOUCH_LOOK_SENSITIVITY / 0.005;
 
-        // 只在摇杆活跃时才覆盖 WASD，否则保留键盘输入
+        // Android：摇杆覆盖 WASD；摇杆不活跃时清除之前设置的 WASD
         #[cfg(target_os = "android")]
-        if self.touch_state.joystick.is_active() {
-            let joy = self.touch_state.joystick.output();
-            let dz = self.touch_state.joystick.deadzone();
-            // 注意：屏幕坐标系 y 向下，所以 ny < 0 是向上（W），ny > 0 是向下（S）
-            if joy.y < -dz {
-                self.input_state.keys_down.insert(KeyCode::W);
+        {
+            if self.touch_state.joystick.is_active() {
+                let joy = self.touch_state.joystick.output();
+                let dz = self.touch_state.joystick.deadzone();
+                // 注意：屏幕坐标系 y 向下，所以 ny < 0 是向上（W），ny > 0 是向下（S）
+                if joy.y < -dz {
+                    self.input_state.keys_down.insert(KeyCode::W);
+                } else {
+                    self.input_state.keys_down.remove(&KeyCode::W);
+                }
+                if joy.y > dz {
+                    self.input_state.keys_down.insert(KeyCode::S);
+                } else {
+                    self.input_state.keys_down.remove(&KeyCode::S);
+                }
+                if joy.x < -dz {
+                    self.input_state.keys_down.insert(KeyCode::A);
+                } else {
+                    self.input_state.keys_down.remove(&KeyCode::A);
+                }
+                if joy.x > dz {
+                    self.input_state.keys_down.insert(KeyCode::D);
+                } else {
+                    self.input_state.keys_down.remove(&KeyCode::D);
+                }
             } else {
+                // 摇杆未激活：清除之前由摇杆设置的 WASD
                 self.input_state.keys_down.remove(&KeyCode::W);
-            }
-            if joy.y > dz {
-                self.input_state.keys_down.insert(KeyCode::S);
-            } else {
                 self.input_state.keys_down.remove(&KeyCode::S);
-            }
-            if joy.x < -dz {
-                self.input_state.keys_down.insert(KeyCode::A);
-            } else {
                 self.input_state.keys_down.remove(&KeyCode::A);
-            }
-            if joy.x > dz {
-                self.input_state.keys_down.insert(KeyCode::D);
-            } else {
                 self.input_state.keys_down.remove(&KeyCode::D);
             }
         }
