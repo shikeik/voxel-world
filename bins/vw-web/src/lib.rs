@@ -17,6 +17,8 @@ use vw_render_wgpu::WgpuRenderer;
 
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::prelude::*;
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen::JsCast;
 
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen(start)]
@@ -38,6 +40,10 @@ async fn run() {
         let canvas = window.canvas().unwrap();
         let document = web_sys::window().unwrap().document().unwrap();
         let body = document.body().unwrap();
+        let style = canvas.style();
+        style.set_property("width", "100%").unwrap();
+        style.set_property("height", "100%").unwrap();
+        style.set_property("display", "block").unwrap();
         body.append_child(&canvas).unwrap();
     }
 
@@ -212,7 +218,18 @@ impl ApplicationHandler for App {
 
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
-            WindowEvent::Resized(size) => {
+            WindowEvent::Resized(_) => {
+                // winit 0.30 web 后端在 DPR > 1 时，Resized 事件参数可能导致
+                // surface.configure() 与 winit 内部自动缩放形成无限循环。
+                // 使用 window.inner_size() 获取当前 canvas 实际像素尺寸来打破循环。
+                #[cfg(target_arch = "wasm32")]
+                if let (Some(renderer), Some(window)) = (&mut self.renderer, &self.window) {
+                    let size = window.inner_size();
+                    if size.width > 0 && size.height > 0 {
+                        renderer.resize(size);
+                    }
+                }
+                #[cfg(not(target_arch = "wasm32"))]
                 if let Some(renderer) = &mut self.renderer {
                     renderer.resize(size);
                 }
@@ -484,4 +501,37 @@ fn map_key(code: WinitKeyCode) -> Option<KeyCode> {
         W::KeyG => Some(KeyCode::G),
         _ => None,
     }
+}
+
+// ------------------------------------------------------------------
+// Pointer Lock API — JS 调用
+// ------------------------------------------------------------------
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+pub fn request_pointer_lock() {
+    let document = web_sys::window().unwrap().document().unwrap();
+    let canvas = match document.query_selector("canvas") {
+        Ok(Some(el)) => el.dyn_into::<web_sys::HtmlCanvasElement>().ok(),
+        _ => None,
+    };
+    if let Some(canvas) = canvas {
+        canvas.request_pointer_lock();
+    } else {
+        web_sys::console::warn_1(&"[vw-web] request_pointer_lock: canvas not found".into());
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+pub fn exit_pointer_lock() {
+    let document = web_sys::window().unwrap().document().unwrap();
+    document.exit_pointer_lock();
+}
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+pub fn is_pointer_locked() -> bool {
+    let document = web_sys::window().unwrap().document().unwrap();
+    document.pointer_lock_element().is_some()
 }

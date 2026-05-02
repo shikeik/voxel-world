@@ -28,9 +28,6 @@ const run = async () => {
     module_or_path: new Request('./pkg/vw_web_bg.wasm', { cache: 'no-store' }),
   })
 
-  // 启动游戏主循环（会创建 canvas）
-  main()
-
   // 等待 canvas 出现后再请求 pointer lock
   const tryLock = () => {
     const canvas = document.querySelector('canvas')

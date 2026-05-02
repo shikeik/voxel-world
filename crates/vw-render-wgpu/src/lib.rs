@@ -161,33 +161,71 @@ fn vs_main(in: VertexInput) -> VertexOutput {
     return out;
 }
 
-fn block_color(block_id: u32, world_pos: vec3<f32>) -> vec3<f32> {
-    var base: vec3<f32>;
+fn hash_seed(x: i32, y: i32, z: i32) -> u32 {
+    var h = u32(x) * 374761393u + u32(y) * 668265263u + u32(z) * 1277312951u;
+    h = (h ^ (h >> 13u)) * 1274126177u;
+    h = h ^ (h >> 16u);
+    return h;
+}
+
+fn block_color(block_id: u32, world_pos: vec3<f32>, world_normal: vec3<f32>) -> vec3<f32> {
+    let block_coord = floor(world_pos - 0.5 * world_normal);
+    let bx = i32(block_coord.x);
+    let by = i32(block_coord.y);
+    let bz = i32(block_coord.z);
+    let h = hash_seed(bx, by, bz);
     switch(block_id) {
-        case 3u:  { base = vec3<f32>(0.545, 0.271, 0.075); } // SOIL   #8B4513
-        case 4u:  { base = vec3<f32>(0.498, 0.549, 0.553); } // STONE  #7F8C8D
-        case 9u:  { base = vec3<f32>(0.180, 0.800, 0.443); } // PLANT  #2ECC71
-        case 13u: { base = vec3<f32>(0.200, 0.200, 0.200); } // BEDROCK #333333
-        default:  { base = vec3<f32>(0.47, 0.70, 0.31); }
+        case 3u: {
+            let colors = array<vec3<f32>, 3>(
+                vec3<f32>(0.545098, 0.270588, 0.074510), // #8B4513
+                vec3<f32>(0.627451, 0.321569, 0.176471), // #A0522D
+                vec3<f32>(0.435294, 0.227451, 0.070588)  // #6F3A12
+            );
+            return colors[h % 3u];
+        }
+        case 4u: {
+            let colors = array<vec3<f32>, 3>(
+                vec3<f32>(0.498039, 0.549020, 0.552941), // #7F8C8D
+                vec3<f32>(0.337255, 0.396078, 0.450980), // #566573
+                vec3<f32>(0.423529, 0.478431, 0.482353)  // #6C7A7B
+            );
+            return colors[h % 3u];
+        }
+        case 9u: {
+            let colors = array<vec3<f32>, 3>(
+                vec3<f32>(0.180392, 0.800000, 0.443137), // #2ECC71
+                vec3<f32>(0.152941, 0.682353, 0.376471), // #27AE60
+                vec3<f32>(0.117647, 0.517647, 0.286275)  // #1E8449
+            );
+            return colors[h % 3u];
+        }
+        case 13u: {
+            let colors = array<vec3<f32>, 4>(
+                vec3<f32>(0.200000, 0.200000, 0.200000), // #333333
+                vec3<f32>(0.133333, 0.133333, 0.133333), // #222222
+                vec3<f32>(0.266667, 0.266667, 0.266667), // #444444
+                vec3<f32>(0.164706, 0.164706, 0.164706)  // #2a2a2a
+            );
+            return colors[h % 4u];
+        }
+        default: {
+            return vec3<f32>(0.470588, 0.701961, 0.309804);
+        }
     }
-    // vox-sandbox style per-block color variation
-    let h = fract(sin(dot(floor(world_pos), vec3<f32>(127.1, 311.7, 74.7))) * 43758.5453);
-    let v = (h - 0.5) * 0.08;
-    return base * (1.0 + v);
 }
 
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
-    let base_color = block_color(in.block_id, in.world_pos);
+    let base_color = block_color(in.block_id, in.world_pos, in.world_normal);
 
     // Shadow map lookup
     let coord = in.light_position;
     let uv = coord.xy * vec2<f32>(0.5, -0.5) + vec2<f32>(0.5, 0.5);
     let depth = coord.z;
     var shadow = 1.0;
+    let sampled = textureSample(shadow_map, shadow_sampler, uv);
+    let bias = 0.005;
     if (uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0 && depth <= 1.0) {
-        let sampled = textureSample(shadow_map, shadow_sampler, uv);
-        let bias = 0.005;
         if (sampled < depth - bias) {
             shadow = 0.0;
         }
@@ -273,18 +311,21 @@ impl WgpuRenderer {
 
         let adapter = instance
             .request_adapter(&wgpu::RequestAdapterOptions {
-                power_preference: wgpu::PowerPreference::HighPerformance,
                 compatible_surface: Some(&surface),
                 force_fallback_adapter: false,
+                ..Default::default()
             })
             .await
             .expect("Failed to find suitable GPU adapter");
+
+        let mut limits = wgpu::Limits::default();
+        limits.max_texture_dimension_2d = adapter.limits().max_texture_dimension_2d;
 
         let (device, queue) = adapter
             .request_device(
                 &wgpu::DeviceDescriptor {
                     required_features: wgpu::Features::empty(),
-                    required_limits: wgpu::Limits::default(),
+                    required_limits: limits,
                     label: Some("vw-render-wgpu device"),
                     memory_hints: Default::default(),
                 },
@@ -628,8 +669,8 @@ impl WgpuRenderer {
         queue.write_buffer(&light_buffer, 0, bytemuck::cast_slice(&[light]));
 
         let (depth_texture, depth_view) = Self::create_depth_texture(&device, &config);
-        let line_pipeline = Self::create_line_pipeline(&device, &camera_bind_group_layout, [1.0, 1.0, 0.2]);
-        let focus_pipeline = Self::create_line_pipeline(&device, &camera_bind_group_layout, [1.0, 1.0, 1.0]);
+        let line_pipeline = Self::create_line_pipeline(&device, &camera_bind_group_layout, surface_format, [1.0, 1.0, 0.2]);
+        let focus_pipeline = Self::create_line_pipeline(&device, &camera_bind_group_layout, surface_format, [1.0, 1.0, 1.0]);
 
         Self {
             surface,
@@ -1002,6 +1043,7 @@ impl WgpuRenderer {
     fn create_line_pipeline(
         device: &wgpu::Device,
         camera_bind_group_layout: &wgpu::BindGroupLayout,
+        format: wgpu::TextureFormat,
         color: [f32; 3],
     ) -> wgpu::RenderPipeline {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -1034,7 +1076,7 @@ impl WgpuRenderer {
                 module: &shader,
                 entry_point: Some("fs_main"),
                 targets: &[Some(wgpu::ColorTargetState {
-                    format: wgpu::TextureFormat::Bgra8UnormSrgb,
+                    format,
                     blend: Some(wgpu::BlendState::REPLACE),
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
