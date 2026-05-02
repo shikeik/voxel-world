@@ -104,6 +104,24 @@ struct LightUniform {
     _pad1: [f32; 2],
 }
 
+impl LightUniform {
+    const FOG_COLOR: [f32; 3] = [0.53, 0.81, 0.92];
+    const FOG_NEAR: f32 = 80.0;
+    const FOG_FAR: f32 = 400.0;
+
+    fn new(direction: [f32; 3], color: [f32; 3]) -> Self {
+        Self {
+            direction: [direction[0], direction[1], direction[2], 0.0],
+            color: [color[0], color[1], color[2], 1.0],
+            fog_color: Self::FOG_COLOR,
+            _pad0: 0.0,
+            fog_near: Self::FOG_NEAR,
+            fog_far: Self::FOG_FAR,
+            _pad1: [0.0, 0.0],
+        }
+    }
+}
+
 const MAIN_SHADER_WGSL: &str = r#"
 struct CameraUniform {
     view_proj: mat4x4<f32>,
@@ -259,6 +277,29 @@ fn vs_main(in: VertexInput) -> @builtin(position) vec4<f32> {
     return light_mvp * vec4<f32>(in.position, 1.0);
 }
 "#;
+
+/// Generate 24 line-segment vertices for a wireframe cube.
+fn wireframe_cube_vertices(origin: [f32; 3], size: f32) -> [[f32; 3]; 24] {
+    let [ox, oy, oz] = origin;
+    let s = size;
+    [
+        // bottom
+        [ox, oy, oz], [ox + s, oy, oz],
+        [ox + s, oy, oz], [ox + s, oy, oz + s],
+        [ox + s, oy, oz + s], [ox, oy, oz + s],
+        [ox, oy, oz + s], [ox, oy, oz],
+        // top
+        [ox, oy + s, oz], [ox + s, oy + s, oz],
+        [ox + s, oy + s, oz], [ox + s, oy + s, oz + s],
+        [ox + s, oy + s, oz + s], [ox, oy + s, oz + s],
+        [ox, oy + s, oz + s], [ox, oy + s, oz],
+        // vertical
+        [ox, oy, oz], [ox, oy + s, oz],
+        [ox + s, oy, oz], [ox + s, oy + s, oz],
+        [ox + s, oy, oz + s], [ox + s, oy + s, oz + s],
+        [ox, oy, oz + s], [ox, oy + s, oz + s],
+    ]
+}
 
 fn line_shader_wgsl(color: [f32; 3]) -> String {
     format!(r#"
@@ -656,16 +697,7 @@ impl WgpuRenderer {
             cache: None,
         });
 
-        // Initialize light uniform (directional light + fog)
-        let light = LightUniform {
-            direction: [0.3, -0.8, 0.5, 0.0],
-            color: [1.0, 1.0, 1.0, 1.0],
-            fog_color: [0.53, 0.81, 0.92],
-            _pad0: 0.0,
-            fog_near: 80.0,
-            fog_far: 400.0,
-            _pad1: [0.0, 0.0],
-        };
+        let light = LightUniform::new([0.3, -0.8, 0.5], [1.0, 1.0, 1.0]);
         queue.write_buffer(&light_buffer, 0, bytemuck::cast_slice(&[light]));
 
         let (depth_texture, depth_view) = Self::create_depth_texture(&device, &config);
@@ -807,15 +839,10 @@ impl WgpuRenderer {
         // Update light uniform (day/night cycle)
         let sun_y = -self.sun_direction[1];
         let intensity = sun_y.clamp(0.05, 1.0);
-        let light = LightUniform {
-            direction: [self.sun_direction[0], self.sun_direction[1], self.sun_direction[2], 0.0],
-            color: [intensity, intensity * 0.92, intensity * 0.75, 1.0],
-            fog_color: [0.53, 0.81, 0.92],
-            _pad0: 0.0,
-            fog_near: 80.0,
-            fog_far: 400.0,
-            _pad1: [0.0, 0.0],
-        };
+        let light = LightUniform::new(
+            self.sun_direction,
+            [intensity, intensity * 0.92, intensity * 0.75],
+        );
         self.queue
             .write_buffer(&self.light_buffer, 0, bytemuck::cast_slice(&[light]));
 
@@ -897,23 +924,7 @@ impl WgpuRenderer {
                     let ox = cx as f32 * s;
                     let oy = cy as f32 * s;
                     let oz = cz as f32 * s;
-                    let vertices: [[f32; 3]; 24] = [
-                        // bottom
-                        [ox,    oy,    oz],    [ox+s,  oy,    oz],
-                        [ox+s,  oy,    oz],    [ox+s,  oy,    oz+s],
-                        [ox+s,  oy,    oz+s],  [ox,    oy,    oz+s],
-                        [ox,    oy,    oz+s],  [ox,    oy,    oz],
-                        // top
-                        [ox,    oy+s,  oz],    [ox+s,  oy+s,  oz],
-                        [ox+s,  oy+s,  oz],    [ox+s,  oy+s,  oz+s],
-                        [ox+s,  oy+s,  oz+s],  [ox,    oy+s,  oz+s],
-                        [ox,    oy+s,  oz+s],  [ox,    oy+s,  oz],
-                        // vertical
-                        [ox,    oy,    oz],    [ox,    oy+s,  oz],
-                        [ox+s,  oy,    oz],    [ox+s,  oy+s,  oz],
-                        [ox+s,  oy,    oz+s],  [ox+s,  oy+s,  oz+s],
-                        [ox,    oy,    oz+s],  [ox,    oy+s,  oz+s],
-                    ];
+                    let vertices = wireframe_cube_vertices([ox, oy, oz], s);
                     let buffer = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                         label: Some("chunk_boundary_buffer"),
                         contents: bytemuck::cast_slice(&vertices),
@@ -937,24 +948,7 @@ impl WgpuRenderer {
                     let ox = fb[0] as f32;
                     let oy = fb[1] as f32;
                     let oz = fb[2] as f32;
-                    let s = 1.0f32;
-                    let vertices: [[f32; 3]; 24] = [
-                        // bottom
-                        [ox,    oy,    oz],    [ox+s,  oy,    oz],
-                        [ox+s,  oy,    oz],    [ox+s,  oy,    oz+s],
-                        [ox+s,  oy,    oz+s],  [ox,    oy,    oz+s],
-                        [ox,    oy,    oz+s],  [ox,    oy,    oz],
-                        // top
-                        [ox,    oy+s,  oz],    [ox+s,  oy+s,  oz],
-                        [ox+s,  oy+s,  oz],    [ox+s,  oy+s,  oz+s],
-                        [ox+s,  oy+s,  oz+s],  [ox,    oy+s,  oz+s],
-                        [ox,    oy+s,  oz+s],  [ox,    oy+s,  oz],
-                        // vertical
-                        [ox,    oy,    oz],    [ox,    oy+s,  oz],
-                        [ox+s,  oy,    oz],    [ox+s,  oy+s,  oz],
-                        [ox+s,  oy,    oz+s],  [ox+s,  oy+s,  oz+s],
-                        [ox,    oy,    oz+s],  [ox,    oy+s,  oz+s],
-                    ];
+                    let vertices = wireframe_cube_vertices([ox, oy, oz], 1.0);
                     let buffer = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                         label: Some("focus_block_buffer"),
                         contents: bytemuck::cast_slice(&vertices),
