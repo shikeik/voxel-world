@@ -25,3 +25,6 @@ run*.log
 # Node.js dependencies for scripts
 scripts/node_modules/
 scripts/package-lock.json
+
+.idea/
+

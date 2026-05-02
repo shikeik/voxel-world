@@ -19,6 +19,7 @@ pub struct WgpuRenderer {
     config: wgpu::SurfaceConfiguration,
     pipeline: wgpu::RenderPipeline,
     camera_buffer: wgpu::Buffer,
+    #[allow(dead_code)]
     light_buffer: wgpu::Buffer,
     camera_bind_group: wgpu::BindGroup,
     chunk_meshes: HashMap<ChunkHandle, GpuChunkMesh>,
@@ -148,7 +149,7 @@ impl WgpuRenderer {
             .copied()
             .unwrap_or(surface_caps.formats[0]);
 
-        let mut config = wgpu::SurfaceConfiguration {
+        let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             format: surface_format,
             width: size.width.max(1),

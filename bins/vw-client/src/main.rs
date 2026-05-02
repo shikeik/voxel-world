@@ -26,6 +26,9 @@ struct App {
     input_state: InputState,
     last_update: std::time::Instant,
     title_timer: f32,
+    real_fps_frames: u32,
+    real_fps_timer: f32,
+    real_fps_display: usize,
 }
 
 impl App {
@@ -37,6 +40,9 @@ impl App {
             input_state: InputState::default(),
             last_update: std::time::Instant::now(),
             title_timer: 0.0,
+            real_fps_frames: 0,
+            real_fps_timer: 0.0,
+            real_fps_display: 0,
         }
     }
 
@@ -164,12 +170,21 @@ impl App {
             game_state.update(dt, &self.input_state);
             cursor_changed = game_state.cursor_locked != was_locked;
 
+            // Real FPS counter
+            self.real_fps_frames += 1;
+            self.real_fps_timer += dt;
+            if self.real_fps_timer >= 0.5 {
+                self.real_fps_display = (self.real_fps_frames as f32 / self.real_fps_timer) as usize;
+                self.real_fps_frames = 0;
+                self.real_fps_timer = 0.0;
+            }
+
             // Update window title with FPS every 0.5s
             self.title_timer += dt;
             if self.title_timer >= 0.5 {
                 self.title_timer = 0.0;
                 if let Some(window) = &self.window {
-                    let hud = game_state.hud_text(0); // real fps not tracked yet
+                    let hud = game_state.hud_text(self.real_fps_display);
                     window.set_title(&format!("Voxel World — wgpu | {}", hud.lines().next().unwrap_or("")));
                 }
             }
