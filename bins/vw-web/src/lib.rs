@@ -485,31 +485,54 @@ fn draw_ui(
         .anchor(egui::Align2::RIGHT_TOP, [-10.0, 10.0])
         .show(ctx, |ui| {
             egui::Frame::dark_canvas(ui.style())
-                .fill(egui::Color32::from_rgba_premultiplied(0, 0, 0, 200))
+                .fill(egui::Color32::from_rgba_premultiplied(30, 30, 30, 230))
                 .corner_radius(8.0)
                 .inner_margin(12.0)
                 .show(ui, |ui| {
-                    ui.heading("Settings");
+                    ui.heading(
+                        egui::RichText::new("Settings").color(egui::Color32::WHITE),
+                    );
                     ui.separator();
-                    ui.label(format!("Time: {:.1}h", game_state.time_of_day));
-                    let mut show_chunk = renderer.show_chunk_boundaries();
-                    if ui.checkbox(&mut show_chunk, "Chunk Boundaries (G)").changed() {
-                        renderer.set_show_chunk_boundaries(show_chunk);
-                    }
-                    ui.label("World Type:");
+                    ui.label(
+                        egui::RichText::new(format!("Time: {:.1}h", game_state.time_of_day))
+                            .color(egui::Color32::LIGHT_GRAY),
+                    );
+
+                    ui.add_space(4.0);
+                    ui.label(
+                        egui::RichText::new("World Type:").color(egui::Color32::WHITE),
+                    );
                     ui.horizontal(|ui| {
-                        let mut world_type = game_state.world_type;
-                        if ui.selectable_label(world_type == WorldType::Flat, "Flat").clicked() {
-                            world_type = WorldType::Flat;
-                        }
-                        if ui.selectable_label(world_type == WorldType::Nature, "Nature").clicked()
+                        let current = game_state.world_type;
+                        let flat_active = current == WorldType::Flat;
+                        let nature_active = current == WorldType::Nature;
+                        if ui
+                            .selectable_label(flat_active, egui::RichText::new("Flat").color(egui::Color32::WHITE))
+                            .clicked()
+                            && !flat_active
                         {
-                            world_type = WorldType::Nature;
+                            world_type_change = Some(WorldType::Flat);
                         }
-                        if world_type != game_state.world_type {
-                            world_type_change = Some(world_type);
+                        if ui
+                            .selectable_label(nature_active, egui::RichText::new("Nature").color(egui::Color32::WHITE))
+                            .clicked()
+                            && !nature_active
+                        {
+                            world_type_change = Some(WorldType::Nature);
                         }
                     });
+
+                    ui.add_space(4.0);
+                    let mut show_chunk = renderer.show_chunk_boundaries();
+                    if ui
+                        .checkbox(
+                            &mut show_chunk,
+                            egui::RichText::new("Chunk Boundaries (G)").color(egui::Color32::WHITE),
+                        )
+                        .changed()
+                    {
+                        renderer.set_show_chunk_boundaries(show_chunk);
+                    }
                 });
         });
 

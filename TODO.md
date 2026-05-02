@@ -17,11 +17,15 @@
 - [ ] 侧拉板的侧拉和多 tab 没有还原位置也不在左边，布局完全简化了不行要还原，以及汉堡菜单唤出
 - [ ] 右上监视信息而不是左上
 - [ ] 日夜循环默认不自动步进时间，可配置变量开启步进，拖拽条拉动 0-24 小时
-- [ ] vw-client应改名vw-desktop
-- [ ] desktop进入时没有自动锁定光标的bug, web则是进入时锁定了光标但滑动光标没有效果,要点击一次才行, 思考并修复这两个bug
+---
 - [ ] 多层噪声地形（Perlin/Simplex + fbm octave 叠加）
   - 当前是 4 个固定三角函数波，地形有规律波浪感
   - 需要：frequency/lacunarity/persistence/octave 参数化
   - 参考 vox-sandbox 的 `noise()` 多层叠加逻辑
+---
+- [ ] vw-client应改名vw-desktop
+- [ ] desktop进入时没有自动锁定光标的bug, web则是进入时锁定了光标但滑动光标没有效果,要点击一次才行, 思考并修复这两个bug
+- [ ] 在根目录可以cargo run --release -p vw-desktop, 但是不能编译wasm, 要cd, 不方便, 做个简单指令来编译web端
+- [ ] 三端的android端还没验证, 编译android并无限调试连接, adb调起安装, 运行验证
 ---
 - [ ] 方块渲染大小可配置
