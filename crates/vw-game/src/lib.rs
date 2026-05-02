@@ -42,24 +42,35 @@ impl Default for QualityPreset {
 /// 游戏统一配置。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GameConfig {
+    /// 帧率限制模式（无限制 / 固定 FPS）
     pub mode: FrameRateMode,
+    /// 是否开启垂直同步
     pub vsync: bool,
+    /// 无限制模式下的目标帧率上限（仅影响逻辑步长计算）
     pub unlimited_rate: f32,
+    /// 画质预设档位
     pub quality: QualityPreset,
+    /// 快速近似抗锯齿（FXAA）
     pub fxaa: bool,
+    /// 泛光（Bloom）后处理效果
     pub bloom: bool,
+    /// 高动态范围渲染（HDR）
     pub hdr: bool,
+    /// 屏幕空间环境光遮蔽（SSAO）
     pub ssao: bool,
+    /// 光线散射 / 体积光效果
     pub light_scatter: bool,
+    /// 视差贴图（增强表面凹凸感）
     pub parallax_mapping: bool,
+    /// 软阴影（PCF 过滤）
     pub soft_shadows: bool,
     /// 桌面端鼠标视角灵敏度
     pub mouse_sensitivity: f32,
     /// Android 端触摸滑动视角灵敏度（乘数）
     pub touch_look_sensitivity: f32,
-    /// 雾效起始距离
+    /// 雾效起始距离（单位：blocks）
     pub fog_near: f32,
-    /// 雾效完全覆盖距离
+    /// 雾效完全覆盖距离（单位：blocks）
     pub fog_far: f32,
     /// 世界 X 方向区块数
     pub world_cx: i32,
@@ -67,9 +78,9 @@ pub struct GameConfig {
     pub world_cz: i32,
     /// 世界高度（体素数）
     pub world_height_blocks: i32,
-    /// 地形生成最大高度
+    /// 地形生成最大高度（单位：blocks）
     pub max_terrain_height: i32,
-    /// 基础移动速度（blocks/s）
+    /// 基础移动速度（单位：blocks/s）
     pub move_speed: f32,
 }
 
