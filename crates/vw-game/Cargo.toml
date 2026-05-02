@@ -14,6 +14,7 @@ vw-mesh = { path = "../vw-mesh" }
 fyrox = { workspace = true }
 fyrox-impl = "1.0"
 fyrox-resource = "1.0"
+fyrox-ui = "1.0"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 winit = "0.30"

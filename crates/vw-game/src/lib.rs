@@ -1,12 +1,11 @@
 //! vw-game — 共享游戏逻辑（PC + Web 共用）。
 //!
-//! 包含 VoxelPlugin：FPS 相机、测试方块、Chunk Mesh。
+//! 包含 VoxelPlugin：FPS 相机、测试方块、Chunk Mesh、HUD、光标锁定。
 
 use fyrox::{
     core::{
-        algebra::{Matrix4, UnitQuaternion, Vector2, Vector3, Vector4},
+        algebra::{Matrix4, UnitQuaternion, Vector2, Vector3},
         color::Color,
-        math::TriangleDefinition,
         pool::Handle,
         reflect::prelude::*,
         uuid::Uuid,
@@ -28,22 +27,29 @@ use fyrox::{
         Scene,
     },
 };
-use fyrox_impl::scene::mesh::buffer::{TriangleBuffer, VertexBuffer};
 use fyrox_impl::scene::mesh::surface::{SurfaceBuilder, SurfaceData, SurfaceResource};
-use fyrox_impl::scene::mesh::vertex::StaticVertex;
 use fyrox_resource::untyped::ResourceKind;
 
-use vw_core::{BlockId, Chunk};
-use vw_mesh::greedy_mesh;
+// use vw_core::{BlockId, Chunk};
+// use vw_mesh::greedy_mesh;
 
 #[cfg(not(target_arch = "wasm32"))]
 use winit::dpi::PhysicalPosition;
+
+// UI imports
+use fyrox_ui::{
+    brush::Brush,
+    border::BorderBuilder,
+    text::{TextBuilder, TextMessage},
+    widget::WidgetBuilder,
+    UiNode, UserInterface,
+};
 
 // ------------------------------------------------------------------
 // Plugin
 // ------------------------------------------------------------------
 
-#[derive(Default, Visit, Reflect, Debug)]
+#[derive(Visit, Reflect, Debug)]
 #[reflect(non_cloneable)]
 pub struct VoxelPlugin {
     scene: Handle<Scene>,
@@ -51,52 +57,107 @@ pub struct VoxelPlugin {
     yaw: f32,
     pitch: f32,
     position: Vector3<f32>,
+    // HUD
+    hud_text: Handle<UiNode>,
+    hud_initialized: bool,
+    // Cursor lock
+    cursor_locked: bool,
+    cursor_lock_initialized: bool,
+    // FPS
+    fps_frames: u32,
+    fps_timer: f32,
+    fps_display: f32,
+}
+
+impl Default for VoxelPlugin {
+    fn default() -> Self {
+        Self {
+            scene: Handle::NONE,
+            camera: Handle::NONE,
+            yaw: 0.0,
+            pitch: 0.0,
+            position: Vector3::new(0.0, 0.0, 0.0),
+            hud_text: Handle::NONE,
+            hud_initialized: false,
+            cursor_locked: true,
+            cursor_lock_initialized: false,
+            fps_frames: 0,
+            fps_timer: 0.0,
+            fps_display: 0.0,
+        }
+    }
 }
 
 impl VoxelPlugin {
-    /// 从 Camera global rotation 提取水平面 forward 方向（投影到 XZ，忽略 pitch）
     fn get_forward_xz(&self, graph: &Graph) -> Vector3<f32> {
         let rotation = graph.global_rotation(self.camera);
         let world_forward = rotation * Vector3::new(0.0, 0.0, 1.0);
         Vector3::new(world_forward.x, 0.0, world_forward.z).normalize()
     }
 
-    /// 从 Camera global rotation 提取水平面 right 方向
     fn get_right_xz(&self, graph: &Graph) -> Vector3<f32> {
         let rotation = graph.global_rotation(self.camera);
         let world_right = rotation * Vector3::new(-1.0, 0.0, 0.0);
         Vector3::new(world_right.x, 0.0, world_right.z).normalize()
     }
 
-    /// 更新 Camera 的全局位置和朝向
     fn update_camera_transform(&self, graph: &mut Graph) {
         graph.set_global_position(self.camera, self.position);
         let yaw_q = UnitQuaternion::from_axis_angle(&Vector3::y_axis(), self.yaw);
         let pitch_q = UnitQuaternion::from_axis_angle(&Vector3::x_axis(), self.pitch);
         graph.set_global_rotation(self.camera, yaw_q * pitch_q);
     }
+
+    fn yaw_to_compass(&self) -> &'static str {
+        let deg = self.yaw.to_degrees() % 360.0;
+        let deg = if deg < 0.0 { deg + 360.0 } else { deg };
+        match deg {
+            0.0..=22.5 => "N",
+            22.5..=67.5 => "NE",
+            67.5..=112.5 => "E",
+            112.5..=157.5 => "SE",
+            157.5..=202.5 => "S",
+            202.5..=247.5 => "SW",
+            247.5..=292.5 => "W",
+            292.5..=337.5 => "NW",
+            _ => "N",
+        }
+    }
+
+    fn toggle_cursor_lock(&mut self, ctx: &mut PluginContext) {
+        self.cursor_locked = !self.cursor_locked;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            use winit::window::CursorGrabMode;
+            let gfx = ctx.graphics_context.as_initialized_ref();
+            let mode = if self.cursor_locked {
+                CursorGrabMode::Locked
+            } else {
+                CursorGrabMode::None
+            };
+            let _ = gfx.window.set_cursor_grab(mode);
+            gfx.window.set_cursor_visible(!self.cursor_locked);
+        }
+        fyrox::core::log::Log::info(format!(
+            "[vw-game] Cursor {}",
+            if self.cursor_locked { "LOCKED" } else { "UNLOCKED" }
+        ));
+    }
 }
 
 impl Plugin for VoxelPlugin {
-    fn register(
-        &self,
-        #[allow(unused_variables)] _context: PluginRegistrationContext,
-    ) -> GameResult {
+    fn register(&self, _context: PluginRegistrationContext) -> GameResult {
         Ok(())
     }
 
-    fn init(
-        &mut self,
-        #[allow(unused_variables)] _scene_path: Option<&str>,
-        context: PluginContext,
-    ) -> GameResult {
+    fn init(&mut self, _scene_path: Option<&str>, context: PluginContext) -> GameResult {
+        fyrox::core::log::Log::info("[vw-game] init() start");
         let mut scene = Scene::new();
 
-        // --- Camera — 初始站在测试方块上方，俯视脚底 ---
-        self.position = Vector3::new(7.0, 17.5, 7.0);
+        // Camera
+        self.position = Vector3::new(7.0, 32.0, 7.0);
         self.yaw = 0.0;
-        self.pitch = 60.0f32.to_radians();
-        println!("[vw-game] init: camera pos={:?} yaw={} pitch={}", self.position, self.yaw, self.pitch);
+        self.pitch = 89.0f32.to_radians();
 
         let camera_node = CameraBuilder::new(
             BaseBuilder::new().with_local_transform(
@@ -110,7 +171,7 @@ impl Plugin for VoxelPlugin {
         .build_node();
         self.camera = scene.graph.add_node(camera_node);
 
-        // --- Light ---
+        // Light
         DirectionalLightBuilder::new(
             BaseLightBuilder::new(
                 BaseBuilder::new().with_local_transform(
@@ -123,7 +184,7 @@ impl Plugin for VoxelPlugin {
         )
         .build(&mut scene.graph);
 
-        // --- 测试方块 (2×2×2，亮红色，放在脚底) ---
+        // Test cube
         let cube_transform =
             Matrix4::new_translation(&Vector3::new(7.0, 16.0, 7.0))
                 * Matrix4::new_nonuniform_scaling(&Vector3::new(2.0, 2.0, 2.0));
@@ -152,83 +213,98 @@ impl Plugin for VoxelPlugin {
             ])
             .build(&mut scene.graph);
 
-        // --- Chunk Mesh ---
-        let mut chunk = Chunk::new(0, 0, 0);
-        chunk.fill(BlockId::STONE);
-        let mesh = greedy_mesh(&chunk);
-        println!("[vw-game] chunk mesh vertices: {}", mesh.vertex_count());
-
-        let vertices: Vec<StaticVertex> = mesh
-            .vertices
-            .iter()
-            .map(|v| StaticVertex {
-                position: Vector3::new(v.position[0], v.position[1], v.position[2]),
-                normal: Vector3::new(0.0, 1.0, 0.0),
-                tex_coord: Vector2::new(0.0, 0.0),
-                tangent: Vector4::new(0.0, 0.0, 0.0, 0.0),
-            })
-            .collect();
-
-        let vertex_buffer = VertexBuffer::new(vertices.len(), vertices).unwrap();
-        let triangles: Vec<TriangleDefinition> = (0..mesh.vertices.len() / 3)
-            .map(|i| TriangleDefinition([
-                (i * 3) as u32,
-                (i * 3 + 1) as u32,
-                (i * 3 + 2) as u32,
-            ]))
-            .collect();
-        let triangle_buffer = TriangleBuffer::new(triangles);
-        let surface_data = SurfaceData::new(vertex_buffer, triangle_buffer);
-        println!("[vw-game] SurfaceData created");
-
-        let mut material = Material::standard();
-        material.set_property(
-            ImmutableString::from("diffuseColor"),
-            MaterialProperty::Color(Color::WHITE),
-        );
-        let material_res = MaterialResource::new_ok(
-            Uuid::new_v4(),
-            ResourceKind::Embedded,
-            material,
-        );
-
-        MeshBuilder::new(BaseBuilder::new())
-            .with_surfaces(vec![
-                SurfaceBuilder::new(SurfaceResource::new_ok(
-                    Uuid::new_v4(),
-                    ResourceKind::Embedded,
-                    surface_data,
-                ))
-                .with_material(material_res)
-                .build(),
-            ])
-            .build(&mut scene.graph);
-        println!("[vw-game] Chunk mesh node built");
-
         self.scene = context.scenes.add(scene);
+
+        // 创建 UI 容器 — 参考 ui demo
+        fyrox::core::log::Log::info("[vw-game] init() adding UI container");
+        context
+            .user_interfaces
+            .add(UserInterface::new(Vector2::repeat(100.0)));
+        fyrox::core::log::Log::info("[vw-game] init() UI container added");
+
+        Ok(())
+    }
+
+    fn on_graphics_context_initialized(
+        &mut self,
+        mut context: PluginContext,
+    ) -> GameResult {
+        fyrox::core::log::Log::info("[vw-game] on_graphics_context_initialized() start");
+        // 图形上下文就绪后创建 HUD
+        let ui = context.user_interfaces.first_mut();
+        let root = ui.root();
+        // HUD 容器：半透明黑色背景 + 白色文字
+        let text_handle: Handle<fyrox_ui::text::Text> = TextBuilder::new(
+            WidgetBuilder::new()
+                .with_foreground(Brush::Solid(Color::WHITE).into()),
+        )
+        .with_text("HUD")
+        .build(&mut ui.build_ctx());
+        let hud_bg = BorderBuilder::new(
+            WidgetBuilder::new()
+                .with_desired_position(Vector2::new(10.0, 10.0))
+                .with_child(text_handle.transmute::<fyrox_ui::text::Text>()),
+        )
+        .with_pad_by_corner_radius(false)
+        .build(&mut ui.build_ctx());
+        self.hud_text = text_handle.transmute();
+        // 链接到根节点，否则不会被渲染
+        ui.link_nodes(hud_bg, root, false);
+        self.hud_initialized = true;
+        fyrox::core::log::Log::info("[vw-game] HUD created and linked to root");
+
+        // PC 光标锁定
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            use winit::window::CursorGrabMode;
+            if let fyrox::engine::GraphicsContext::Initialized(gfx) = context.graphics_context {
+                let _ = gfx.window.set_cursor_grab(CursorGrabMode::Locked);
+                gfx.window.set_cursor_visible(false);
+                self.cursor_lock_initialized = true;
+            }
+        }
+
         Ok(())
     }
 
     fn update(&mut self, context: &mut PluginContext) -> GameResult {
+        if !self.hud_initialized {
+            fyrox::core::log::Log::info("[vw-game] update() HUD not initialized yet");
+        }
         let dt = context.dt;
         let input = context.input_state;
         let mouse = &input.mouse;
 
-        // ---- 鼠标转向 ----
-        let sensitivity = 0.005;
-        self.yaw -= mouse.speed.x * sensitivity;
-        self.pitch += mouse.speed.y * sensitivity;
-        let max_pitch = 89.0f32.to_radians();
-        self.pitch = self.pitch.clamp(-max_pitch, max_pitch);
+        // ---- FPS ----
+        self.fps_frames += 1;
+        self.fps_timer += dt;
+        if self.fps_timer >= 0.5 {
+            self.fps_display = self.fps_frames as f32 / self.fps_timer;
+            self.fps_frames = 0;
+            self.fps_timer = 0.0;
+        }
 
-        // ---- 先应用转向到 Camera，再读方向做移动 ----
+        // ---- Cursor lock toggle (comma key) ----
+        if input.is_key_pressed(KeyCode::Comma) {
+            self.toggle_cursor_lock(context);
+        }
+
+        // ---- Mouse look (only when locked) ----
+        if self.cursor_locked {
+            let sensitivity = 0.005;
+            self.yaw -= mouse.speed.x * sensitivity;
+            self.pitch += mouse.speed.y * sensitivity;
+            let max_pitch = 89.0f32.to_radians();
+            self.pitch = self.pitch.clamp(-max_pitch, max_pitch);
+        }
+
+        // ---- Apply camera transform ----
         if let Ok(scene) = context.scenes.try_get_mut(self.scene) {
             self.update_camera_transform(&mut scene.graph);
         }
 
-        // ---- WASD + Space/Ctrl 移动（地面模式）----
+        // ---- WASD move ----
         let speed = 5.0 * dt;
-
         if let Ok(scene) = context.scenes.try_get(self.scene) {
             let forward = self.get_forward_xz(&scene.graph);
             let right = self.get_right_xz(&scene.graph);
@@ -254,24 +330,37 @@ impl Plugin for VoxelPlugin {
             self.position.y -= speed;
         }
 
-        // ---- 鼠标光标循环（仅 PC 端）----
+        // ---- Update HUD ----
+        if self.hud_initialized {
+            let hud = format!(
+                "FPS: {:.0}\nPos: [{:.1}, {:.1}, {:.1}]\nPitch: {:.1}°  Yaw: {:.1}°  {}",
+                self.fps_display,
+                self.position.x,
+                self.position.y,
+                self.position.z,
+                self.pitch.to_degrees(),
+                self.yaw.to_degrees(),
+                self.yaw_to_compass(),
+            );
+            let ui = context.user_interfaces.first_mut();
+            ui.send(self.hud_text, TextMessage::Text(hud));
+        }
+
+        // ---- PC cursor wrap (fallback when not locked) ----
         #[cfg(not(target_arch = "wasm32"))]
-        {
-            let ctx = context.graphics_context.as_initialized_ref();
-            let window = &ctx.window;
+        if !self.cursor_locked {
+            let gfx = context.graphics_context.as_initialized_ref();
+            let window = &gfx.window;
             let size = window.inner_size();
             let mouse_pos = &input.mouse.position;
-
             let w = size.width as f32;
             let h = size.height as f32;
             let mut new_x = mouse_pos.x;
             let mut new_y = mouse_pos.y;
-
             if new_x >= w { new_x -= w; }
             if new_x < 0.0 { new_x += w; }
             if new_y >= h { new_y -= h; }
             if new_y < 0.0 { new_y += h; }
-
             if (new_x - mouse_pos.x).abs() > 0.1 || (new_y - mouse_pos.y).abs() > 0.1 {
                 let _ = window.set_cursor_position(PhysicalPosition::new(new_x as i32, new_y as i32));
             }
@@ -280,17 +369,16 @@ impl Plugin for VoxelPlugin {
         Ok(())
     }
 
-    fn on_os_event(
-        &mut self,
-        event: &Event<()>,
-        #[allow(unused_variables)] _context: PluginContext,
-    ) -> GameResult {
+    fn on_os_event(&mut self, event: &Event<()>, _context: PluginContext) -> GameResult {
         if let Event::WindowEvent {
             event: WindowEvent::Resized(size),
             ..
         } = event
         {
-            println!("[vw-client] Window resized to {}x{}", size.width, size.height);
+            fyrox::core::log::Log::info(format!(
+                "[vw-client] Window resized to {}x{}",
+                size.width, size.height
+            ));
         }
         Ok(())
     }

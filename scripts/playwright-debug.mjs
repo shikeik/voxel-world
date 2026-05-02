@@ -1,17 +1,17 @@
 #!/usr/bin/env node
 /**
- * Playwright 全自动调试脚本
+ * Playwright 全自动调试脚�?
  *
  * 用法:
  *   node scripts/playwright-debug.mjs
  *
  * 流程:
- *   1. 启动本地 HTTP 服务器 (vw-web/)
- *   2. 用 Chromium 打开游戏页面
- *   3. 点击 Start → 等 WASM 加载 → 截图
- *   4. 模拟鼠标拖拽 + WASD 移动相机 → 截图
- *   5. Console 执行诊断 JS → 输出结果
- *   6. 关闭浏览器和服务器
+ *   1. 启动本地 HTTP 服务�?(vw-web/)
+ *   2. �?Chromium 打开游戏页面
+ *   3. 点击 Start �?�?WASM 加载 �?截图
+ *   4. 模拟鼠标拖拽 + WASD 移动相机 �?截图
+ *   5. Console 执行诊断 JS �?输出结果
+ *   6. 关闭浏览器和服务�?
  */
 
 import { chromium } from 'playwright'
@@ -24,7 +24,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const WEB_ROOT = path.resolve(__dirname, '../bins/vw-web')
 const SCREENSHOT_DIR = path.resolve(__dirname, '../.playwright')
 
-// ---- 1. 启动 HTTP 服务器 ----
+// ---- 1. 启动 HTTP 服务�?----
 function startServer(port) {
   const mime = {
     '.html': 'text/html',
@@ -37,7 +37,7 @@ function startServer(port) {
 
   const server = http.createServer((req, res) => {
     let filePath = path.join(WEB_ROOT, req.url === '/' ? '/index.html' : req.url)
-    // 如果请求 /pkg/xxx，也到 vw-web/pkg/ 下找
+    // 如果请求 /pkg/xxx，也�?vw-web/pkg/ 下找
     if (req.url.startsWith('/pkg/')) {
       filePath = path.join(WEB_ROOT, req.url)
     }
@@ -68,9 +68,9 @@ function startServer(port) {
   })
 }
 
-// ---- 主流程 ----
+// ---- 主流�?----
 async function main() {
-  const port = 8765
+  const port = 9876
   const server = await startServer(port)
 
   // 确保截图目录存在
@@ -78,7 +78,7 @@ async function main() {
     fs.mkdirSync(SCREENSHOT_DIR, { recursive: true })
   }
 
-  const browser = await chromium.launch({ headless: false }) // headless=false 方便看效果
+  const browser = await chromium.launch({ headless: false }) // headless=false 方便看效�?
   const context = await browser.newContext({
     viewport: { width: 1280, height: 720 },
   })
@@ -86,17 +86,14 @@ async function main() {
 
   // 监听 console 日志
   page.on('console', (msg) => {
-    const text = msg.text()
-    if (text.includes('vw-client') || text.includes('error') || text.includes('Error')) {
-      console.log(`[browser console] ${msg.type()}: ${text}`)
-    }
+    console.log(`[browser console] ${msg.type()}: ${msg.text()}`)
   })
 
   // ---- 2. 打开页面 ----
   console.log('[playwright] Opening page...')
   await page.goto(`http://localhost:${port}`)
 
-  // 截图：初始页面（有 Start 按钮）
+  // 截图：初始页面（�?Start 按钮�?
   await page.screenshot({
     path: path.join(SCREENSHOT_DIR, `debug-01-start-button.png`),
   })
@@ -106,11 +103,11 @@ async function main() {
   console.log('[playwright] Clicking Start...')
   await page.click('#button-start')
 
-  // 等待 canvas 出现（WASM 已加载并创建了 canvas）
+  // 等待 canvas 出现（WASM 已加载并创建�?canvas�?
   console.log('[playwright] Waiting for canvas...')
   await page.waitForSelector('canvas', { timeout: 30000 })
 
-  // 给 WASM 一点初始化时间
+  // �?WASM 一点初始化时间
   await page.waitForTimeout(2000)
 
   // 截图：WASM 加载后的画面
@@ -151,7 +148,7 @@ async function main() {
 
   await page.waitForTimeout(500)
 
-  // 截图：转动后的画面
+  // 截图：转动后的画�?
   await page.screenshot({
     path: path.join(SCREENSHOT_DIR, `debug-03-after-look.png`),
   })
@@ -168,14 +165,14 @@ async function main() {
 
   await page.waitForTimeout(500)
 
-  // 截图：移动后的画面
+  // 截图：移动后的画�?
   await page.screenshot({
     path: path.join(SCREENSHOT_DIR, `debug-04-after-move.png`),
   })
   console.log('[playwright] Screenshot: after move')
 
   // ---- 7. 打开 F12 Console 执行诊断（可选）----
-  // Playwright 无法直接"打开 F12"，但可以通过 CDP 或 evaluate 执行 JS
+  // Playwright 无法直接"打开 F12"，但可以通过 CDP �?evaluate 执行 JS
   const perfInfo = await page.evaluate(() => {
     return {
       memory: performance.memory

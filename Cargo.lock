@@ -5124,6 +5124,7 @@ dependencies = [
  "fyrox",
  "fyrox-impl",
  "fyrox-resource",
+ "fyrox-ui",
  "vw-core",
  "vw-mesh",
  "winit",
@@ -5150,6 +5151,8 @@ version = "0.1.0"
 dependencies = [
  "fyrox",
  "vw-game",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]
