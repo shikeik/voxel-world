@@ -258,6 +258,9 @@ pub struct App {
     egui_ctx: egui::Context,
     egui_winit: Option<egui_winit::State>,
     egui_renderer: Option<egui_wgpu::Renderer>,
+    settings_open: bool,
+    settings_anim: f32,
+    _settings_dragging: bool,
 
     // Android 应用句柄（用于 JNI 调用）
     #[cfg(target_os = "android")]
@@ -280,6 +283,9 @@ impl App {
             egui_ctx: egui::Context::default(),
             egui_winit: None,
             egui_renderer: None,
+            settings_open: false,
+            settings_anim: 0.0,
+            _settings_dragging: false,
             #[cfg(target_os = "android")]
             android_app: None,
         }
@@ -468,6 +474,17 @@ impl App {
 
         let input = self.input_manager.build();
 
+        // Animate settings panel (ease-out for snappy feel)
+        let target = if self.settings_open { 1.0 } else { 0.0 };
+        if !self._settings_dragging {
+            let diff = target - self.settings_anim;
+            self.settings_anim += diff * 14.0 * dt;
+            // Snap to target when very close to avoid infinite micro-movement
+            if diff.abs() < 0.001 {
+                self.settings_anim = target;
+            }
+        }
+
         // Update game logic
         let mut cursor_changed = false;
         if let Some(game_state) = &mut self.game_state {
@@ -533,6 +550,7 @@ impl App {
         // 1. World render (shadow + main)
         renderer.set_focus_block(game_state.focus_block);
         renderer.set_sun_direction(game_state.sun_direction());
+        renderer.set_fog_distance(game_state.config.fog_near, game_state.config.fog_far);
         renderer.render_world(&mut encoder, &game_state.camera, &view);
 
         // 2. egui render
@@ -546,6 +564,9 @@ impl App {
                 let scale_factor = window.scale_factor() as f32;
                 world_type_change = draw_ui(
                     ctx, game_state, renderer, self.real_fps_display,
+                    &mut self.settings_open,
+                    &mut self.settings_anim,
+                    &mut self._settings_dragging,
                     #[cfg(target_os = "android")]
                     &self.input_manager,
                     #[cfg(target_os = "android")]
@@ -641,19 +662,71 @@ impl App {
 // UI
 // ------------------------------------------------------------------
 
+/// Settings 面板总宽度（包含左右 margin）
+const SETTINGS_PANEL_WIDTH: f32 = 280.0;
+
 fn draw_ui(
     ctx: &egui::Context,
-    game_state: &GameState,
+    game_state: &mut GameState,
     renderer: &mut WgpuRenderer,
     real_fps: usize,
+    settings_open: &mut bool,
+    settings_anim: &mut f32,
+    _settings_dragging: &mut bool,
     #[cfg(target_os = "android")] input_manager: &InputManager,
     #[cfg(target_os = "android")] scale_factor: f32,
 ) -> Option<WorldType> {
     let mut world_type_change = None;
 
-    // HUD
+    // Settings side panel (slides out from left with animation)
+    {
+        let screen_h = ctx.screen_rect().height();
+        let total_w = SETTINGS_PANEL_WIDTH;
+        let margin = 12.0;
+        let content_w = total_w - margin * 2.0;
+        let offset_x = -total_w + total_w * *settings_anim;
+        egui::Window::new("Settings")
+            .collapsible(false)
+            .title_bar(false)
+            .resizable(false)
+            .movable(false)
+            .constrain(false)
+            .order(egui::Order::Foreground)
+            .current_pos(egui::pos2(offset_x, 0.0))
+            .fixed_size([content_w, screen_h])
+            .frame(
+                egui::Frame::default()
+                    .fill(egui::Color32::from_rgb(30, 30, 30))
+                    .inner_margin(margin)
+                    .stroke(egui::Stroke::NONE),
+            )
+            .show(ctx, |ui| {
+                ui.set_min_width(content_w);
+                ui.set_max_width(content_w);
+                settings_contents(ui, game_state, renderer, &mut world_type_change, settings_open);
+            });
+    }
+
+    // Hamburger button (visible when panel is closed / animating out)
+    if *settings_anim < 0.99 {
+        egui::Area::new("hamburger_btn".into())
+            .anchor(egui::Align2::LEFT_TOP, [10.0, 10.0])
+            .show(ctx, |ui| {
+                egui::Frame::dark_canvas(ui.style())
+                    .fill(egui::Color32::from_rgba_premultiplied(30, 30, 30, 230))
+                    .corner_radius(8.0)
+                    .inner_margin(8.0)
+                    .show(ui, |ui| {
+                        if ui.button("☰").clicked() {
+                            *settings_open = true;
+                        }
+                    });
+            });
+    }
+
+    // HUD (monitoring info)
     egui::Area::new("hud_area".into())
-        .anchor(egui::Align2::LEFT_TOP, [10.0, 10.0])
+        .anchor(egui::Align2::RIGHT_TOP, [-10.0, 10.0])
         .show(ctx, |ui| {
             egui::Frame::dark_canvas(ui.style())
                 .fill(egui::Color32::from_rgba_premultiplied(0, 0, 0, 200))
@@ -715,62 +788,6 @@ fn draw_ui(
                 });
         });
 
-    // Settings panel
-    egui::Area::new("settings_area".into())
-        .anchor(egui::Align2::RIGHT_TOP, [-10.0, 10.0])
-        .show(ctx, |ui| {
-            egui::Frame::dark_canvas(ui.style())
-                .fill(egui::Color32::from_rgba_premultiplied(30, 30, 30, 230))
-                .corner_radius(8.0)
-                .inner_margin(12.0)
-                .show(ui, |ui| {
-                    ui.heading(
-                        egui::RichText::new("Settings").color(egui::Color32::WHITE),
-                    );
-                    ui.separator();
-                    ui.label(
-                        egui::RichText::new(format!("Time: {:.1}h", game_state.time_of_day))
-                            .color(egui::Color32::LIGHT_GRAY),
-                    );
-
-                    ui.add_space(4.0);
-                    ui.label(
-                        egui::RichText::new("World Type:").color(egui::Color32::WHITE),
-                    );
-                    ui.horizontal(|ui| {
-                        let current = game_state.world_type;
-                        let flat_active = current == WorldType::Flat;
-                        let nature_active = current == WorldType::Nature;
-                        if ui
-                            .selectable_label(flat_active, egui::RichText::new("Flat").color(egui::Color32::WHITE))
-                            .clicked()
-                            && !flat_active
-                        {
-                            world_type_change = Some(WorldType::Flat);
-                        }
-                        if ui
-                            .selectable_label(nature_active, egui::RichText::new("Nature").color(egui::Color32::WHITE))
-                            .clicked()
-                            && !nature_active
-                        {
-                            world_type_change = Some(WorldType::Nature);
-                        }
-                    });
-
-                    ui.add_space(4.0);
-                    let mut show_chunk = renderer.show_chunk_boundaries();
-                    if ui
-                        .checkbox(
-                            &mut show_chunk,
-                            egui::RichText::new("Chunk Boundaries (G)").color(egui::Color32::WHITE),
-                        )
-                        .changed()
-                    {
-                        renderer.set_show_chunk_boundaries(show_chunk);
-                    }
-                });
-        });
-
     // Android 摇杆绘制（物理坐标 → egui 逻辑坐标）
     #[cfg(target_os = "android")]
     {
@@ -817,6 +834,109 @@ fn draw_ui(
     }
 
     world_type_change
+}
+
+fn settings_contents(
+    ui: &mut egui::Ui,
+    game_state: &mut GameState,
+    renderer: &mut WgpuRenderer,
+    world_type_change: &mut Option<WorldType>,
+    settings_open: &mut bool,
+) {
+    ui.horizontal(|ui| {
+        ui.heading(
+            egui::RichText::new("Settings").color(egui::Color32::WHITE),
+        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.button("×").clicked() {
+                *settings_open = false;
+            }
+        });
+    });
+    ui.separator();
+    ui.label(
+        egui::RichText::new(format!("Time: {:.1}h", game_state.time_of_day))
+            .color(egui::Color32::LIGHT_GRAY),
+    );
+
+    ui.add_space(4.0);
+    ui.label(
+        egui::RichText::new("World Type:").color(egui::Color32::WHITE),
+    );
+    ui.horizontal(|ui| {
+        let current = game_state.world_type;
+        let flat_active = current == WorldType::Flat;
+        let nature_active = current == WorldType::Nature;
+        if ui
+            .selectable_label(flat_active, egui::RichText::new("Flat").color(egui::Color32::WHITE))
+            .clicked()
+            && !flat_active
+        {
+            *world_type_change = Some(WorldType::Flat);
+        }
+        if ui
+            .selectable_label(nature_active, egui::RichText::new("Nature").color(egui::Color32::WHITE))
+            .clicked()
+            && !nature_active
+        {
+            *world_type_change = Some(WorldType::Nature);
+        }
+    });
+
+    ui.add_space(4.0);
+    let mut show_chunk = renderer.show_chunk_boundaries();
+    if ui
+        .checkbox(
+            &mut show_chunk,
+            egui::RichText::new("Chunk Boundaries (G)").color(egui::Color32::WHITE),
+        )
+        .changed()
+    {
+        renderer.set_show_chunk_boundaries(show_chunk);
+    }
+
+    // ---- Movement speed ----
+    ui.separator();
+    ui.horizontal(|ui| {
+        ui.label("Move Speed:");
+        ui.add(egui::Slider::new(&mut game_state.config.move_speed, 1.0..=30.0).text("blocks/s"));
+    });
+
+    // ---- Fog distance sliders ----
+    ui.separator();
+    ui.label(egui::RichText::new("Fog:").color(egui::Color32::WHITE));
+    ui.horizontal(|ui| {
+        ui.label("Near:");
+        ui.add(egui::Slider::new(&mut game_state.config.fog_near, 5.0..=200.0).text(""));
+    });
+    ui.horizontal(|ui| {
+        ui.label("Far: ");
+        ui.add(egui::Slider::new(&mut game_state.config.fog_far, 20.0..=800.0).text(""));
+    });
+
+    // ---- World generation settings ----
+    ui.separator();
+    ui.label(egui::RichText::new("World Gen:").color(egui::Color32::WHITE));
+    ui.horizontal(|ui| {
+        ui.label("Chunks X:");
+        ui.add(egui::Slider::new(&mut game_state.config.world_cx, 1..=16).text(""));
+    });
+    ui.horizontal(|ui| {
+        ui.label("Chunks Z:");
+        ui.add(egui::Slider::new(&mut game_state.config.world_cz, 1..=16).text(""));
+    });
+    ui.horizontal(|ui| {
+        ui.label("Height:");
+        ui.add(egui::Slider::new(&mut game_state.config.world_height_blocks, 32..=512).step_by(16.0).text("blocks"));
+    });
+    ui.horizontal(|ui| {
+        ui.label("Max Terrain:");
+        ui.add(egui::Slider::new(&mut game_state.config.max_terrain_height, 16..=400).text("blocks"));
+    });
+    if ui.button("Apply & Regenerate").clicked() {
+        game_state.start_regenerate(game_state.world_type);
+        renderer.clear_chunk_meshes();
+    }
 }
 
 

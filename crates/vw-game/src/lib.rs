@@ -57,6 +57,20 @@ pub struct GameConfig {
     pub mouse_sensitivity: f32,
     /// Android 端触摸滑动视角灵敏度（乘数）
     pub touch_look_sensitivity: f32,
+    /// 雾效起始距离
+    pub fog_near: f32,
+    /// 雾效完全覆盖距离
+    pub fog_far: f32,
+    /// 世界 X 方向区块数
+    pub world_cx: i32,
+    /// 世界 Z 方向区块数
+    pub world_cz: i32,
+    /// 世界高度（体素数）
+    pub world_height_blocks: i32,
+    /// 地形生成最大高度
+    pub max_terrain_height: i32,
+    /// 基础移动速度（blocks/s）
+    pub move_speed: f32,
 }
 
 impl Default for GameConfig {
@@ -75,6 +89,13 @@ impl Default for GameConfig {
             soft_shadows: true,
             mouse_sensitivity: 0.005,
             touch_look_sensitivity: 1.6,
+            fog_near: 30.0,
+            fog_far: 150.0,
+            world_cx: 4,
+            world_cz: 4,
+            world_height_blocks: 128,
+            max_terrain_height: 96,
+            move_speed: 8.0,
         }
     }
 }
@@ -237,7 +258,7 @@ pub struct GameState {
 impl GameState {
     pub fn new(config: GameConfig) -> Self {
         let world_type = WorldType::Flat;
-        let chunks = Self::generate_chunks(world_type);
+        let chunks = Self::generate_chunks(world_type, &config);
 
         // ---- Camera initial pose (-2, 12, -2) looking at (2, 12, 2) ----
         let position = [-2.0, 12.0, -2.0];
@@ -272,18 +293,20 @@ impl GameState {
         }
     }
 
-    fn generate_chunks(world_type: WorldType) -> Vec<ChunkState> {
-        use vw_core::config::{WORLD_CX, WORLD_CY, WORLD_CZ};
+    fn generate_chunks(world_type: WorldType, config: &GameConfig) -> Vec<ChunkState> {
+        let world_cx = config.world_cx;
+        let world_cz = config.world_cz;
+        let world_cy = config.world_height_blocks / CHUNK_SIZE as i32;
 
         let mut chunk_grid: Vec<Vec<Vec<Chunk>>> =
-            Vec::with_capacity(WORLD_CY as usize);
-        for cy in 0..WORLD_CY {
-            let mut z_layer = Vec::with_capacity(WORLD_CZ as usize);
-            for cz in 0..WORLD_CZ {
-                let mut row = Vec::with_capacity(WORLD_CX as usize);
-                for cx in 0..WORLD_CX {
+            Vec::with_capacity(world_cy as usize);
+        for cy in 0..world_cy {
+            let mut z_layer = Vec::with_capacity(world_cz as usize);
+            for cz in 0..world_cz {
+                let mut row = Vec::with_capacity(world_cx as usize);
+                for cx in 0..world_cx {
                     let mut chunk = Chunk::new(cx, cy, cz);
-                    chunk.generate_terrain(world_type);
+                    chunk.generate_terrain(world_type, config.max_terrain_height, config.world_height_blocks);
                     row.push(chunk);
                 }
                 z_layer.push(row);
@@ -291,15 +314,15 @@ impl GameState {
             chunk_grid.push(z_layer);
         }
 
-        let total_chunks = (WORLD_CX * WORLD_CY * WORLD_CZ) as usize;
+        let total_chunks = (world_cx * world_cy * world_cz) as usize;
         let mut chunks = Vec::with_capacity(total_chunks);
-        for cy in 0..WORLD_CY {
-            for cz in 0..WORLD_CZ {
-                for cx in 0..WORLD_CX {
+        for cy in 0..world_cy {
+            for cz in 0..world_cz {
+                for cx in 0..world_cx {
                     let chunk = &chunk_grid[cy as usize][cz as usize][cx as usize];
                     let neighbors: Neighbors<'_> = [
                         // North (+Z)
-                        if cz + 1 < WORLD_CZ {
+                        if cz + 1 < world_cz {
                             Some(&chunk_grid[cy as usize][(cz + 1) as usize][cx as usize])
                         } else {
                             None
@@ -311,7 +334,7 @@ impl GameState {
                             None
                         },
                         // East (+X)
-                        if cx + 1 < WORLD_CX {
+                        if cx + 1 < world_cx {
                             Some(&chunk_grid[cy as usize][cz as usize][(cx + 1) as usize])
                         } else {
                             None
@@ -323,7 +346,7 @@ impl GameState {
                             None
                         },
                         // Up (+Y)
-                        if cy + 1 < WORLD_CY {
+                        if cy + 1 < world_cy {
                             Some(&chunk_grid[(cy + 1) as usize][cz as usize][cx as usize])
                         } else {
                             None
@@ -362,18 +385,20 @@ impl GameState {
 
     /// 开始增量地形生成。立即生成地形数据（不耗时），meshing 分帧执行。
     pub fn start_regenerate(&mut self, world_type: WorldType) {
-        use vw_core::config::{WORLD_CX, WORLD_CY, WORLD_CZ};
+        let world_cx = self.config.world_cx;
+        let world_cz = self.config.world_cz;
+        let world_cy = self.config.world_height_blocks / CHUNK_SIZE as i32;
 
         self.world_type = world_type;
         let mut chunk_grid: Vec<Vec<Vec<Chunk>>> =
-            Vec::with_capacity(WORLD_CY as usize);
-        for cy in 0..WORLD_CY {
-            let mut z_layer = Vec::with_capacity(WORLD_CZ as usize);
-            for cz in 0..WORLD_CZ {
-                let mut row = Vec::with_capacity(WORLD_CX as usize);
-                for cx in 0..WORLD_CX {
+            Vec::with_capacity(world_cy as usize);
+        for cy in 0..world_cy {
+            let mut z_layer = Vec::with_capacity(world_cz as usize);
+            for cz in 0..world_cz {
+                let mut row = Vec::with_capacity(world_cx as usize);
+                for cx in 0..world_cx {
                     let mut chunk = Chunk::new(cx, cy, cz);
-                    chunk.generate_terrain(world_type);
+                    chunk.generate_terrain(world_type, self.config.max_terrain_height, self.config.world_height_blocks);
                     row.push(chunk);
                 }
                 z_layer.push(row);
@@ -393,13 +418,15 @@ impl GameState {
     /// 增量生成一批 chunks 的 mesh。返回 `(已完成的数量, 总数量)`。
     /// 当返回 `done == total` 时，生成完成。
     pub fn regenerate_step(&mut self, batch_size: usize) -> (usize, usize) {
-        use vw_core::config::{WORLD_CX, WORLD_CY, WORLD_CZ};
+        let world_cx = self.config.world_cx;
+        let world_cz = self.config.world_cz;
+        let world_cy = self.config.world_height_blocks / CHUNK_SIZE as i32;
 
         let Some(state) = &mut self.regen_state else {
             return (self.chunks.len(), self.chunks.len());
         };
 
-        let total = (WORLD_CX * WORLD_CY * WORLD_CZ) as usize;
+        let total = (world_cx * world_cy * world_cz) as usize;
         let mut processed = 0;
 
         while processed < batch_size {
@@ -407,7 +434,7 @@ impl GameState {
             let cz = state.next_cz;
             let cx = state.next_cx;
 
-            if cy >= WORLD_CY {
+            if cy >= world_cy {
                 // 全部完成
                 self.regen_state = None;
                 return (total, total);
@@ -415,7 +442,7 @@ impl GameState {
 
             let chunk = &state.chunk_grid[cy as usize][cz as usize][cx as usize];
             let neighbors: Neighbors<'_> = [
-                if cz + 1 < WORLD_CZ {
+                if cz + 1 < world_cz {
                     Some(&state.chunk_grid[cy as usize][(cz + 1) as usize][cx as usize])
                 } else {
                     None
@@ -425,7 +452,7 @@ impl GameState {
                 } else {
                     None
                 },
-                if cx + 1 < WORLD_CX {
+                if cx + 1 < world_cx {
                     Some(&state.chunk_grid[cy as usize][cz as usize][(cx + 1) as usize])
                 } else {
                     None
@@ -435,7 +462,7 @@ impl GameState {
                 } else {
                     None
                 },
-                if cy + 1 < WORLD_CY {
+                if cy + 1 < world_cy {
                     Some(&state.chunk_grid[(cy + 1) as usize][cz as usize][cx as usize])
                 } else {
                     None
@@ -469,10 +496,10 @@ impl GameState {
 
             // 推进索引
             state.next_cx += 1;
-            if state.next_cx >= WORLD_CX {
+            if state.next_cx >= world_cx {
                 state.next_cx = 0;
                 state.next_cz += 1;
-                if state.next_cz >= WORLD_CZ {
+                if state.next_cz >= world_cz {
                     state.next_cz = 0;
                     state.next_cy += 1;
                 }
@@ -522,9 +549,9 @@ impl GameState {
         let right = right_vector_xz(forward);
 
         // ---- Move (WASD / joystick) ----
-        let mut speed = 5.0 * dt;
+        let mut speed = self.config.move_speed * dt;
         if input.sprint {
-            speed *= 2.5;
+            speed *= 3.0;
         }
         let move_xz = [
             forward_xz[0] * input.move_vec.y + right[0] * input.move_vec.x,
@@ -769,9 +796,10 @@ mod tests {
         gs.pitch = 0.0;
         let pos_before = gs.position;
         gs.update(1.0, &input_with_move(glam::Vec2::new(0.0, 1.0)));
-        // yaw=0 => forward_xz = [0,0,1], speed = 5.0
+        let speed = GameConfig::default().move_speed;
+        // yaw=0 => forward_xz = [0,0,1]
         assert!((gs.position[0] - pos_before[0]).abs() < 0.001);
-        assert!((gs.position[2] - (pos_before[2] + 5.0)).abs() < 0.001);
+        assert!((gs.position[2] - (pos_before[2] + speed)).abs() < 0.001);
     }
 
     #[test]
@@ -781,8 +809,9 @@ mod tests {
         gs.pitch = 0.0;
         let pos_before = gs.position;
         gs.update(1.0, &input_with_move(glam::Vec2::new(1.0, 0.0)));
-        // yaw=0 => forward=[0,0,1], right=[-1,0,0], speed=5.0
-        assert!((gs.position[0] - (pos_before[0] - 5.0)).abs() < 0.001);
+        let speed = GameConfig::default().move_speed;
+        // yaw=0 => forward=[0,0,1], right=[-1,0,0]
+        assert!((gs.position[0] - (pos_before[0] - speed)).abs() < 0.001);
         assert!((gs.position[2] - pos_before[2]).abs() < 0.001);
     }
 
@@ -797,8 +826,9 @@ mod tests {
         gs.update(1.0, &input_with_move(diag));
         // move_xz = [0*diag.y + (-1)*diag.x, 0, 1*diag.y + 0*diag.x]
         //         = [-diag.x, 0, diag.y]
-        let expected_dx = -diag.x * 5.0;
-        let expected_dz = diag.y * 5.0;
+        let speed = GameConfig::default().move_speed;
+        let expected_dx = -diag.x * speed;
+        let expected_dz = diag.y * speed;
         assert!((gs.position[0] - (pos_before[0] + expected_dx)).abs() < 0.001);
         assert!((gs.position[2] - (pos_before[2] + expected_dz)).abs() < 0.001);
     }
@@ -807,16 +837,18 @@ mod tests {
     fn test_vertical_up() {
         let mut gs = GameState::new(GameConfig::default());
         let pos_before = gs.position;
+        let speed = GameConfig::default().move_speed;
         gs.update(1.0, &input_with_vertical(1.0));
-        assert!((gs.position[1] - (pos_before[1] + 5.0)).abs() < 0.001);
+        assert!((gs.position[1] - (pos_before[1] + speed)).abs() < 0.001);
     }
 
     #[test]
     fn test_vertical_down() {
         let mut gs = GameState::new(GameConfig::default());
         let pos_before = gs.position;
+        let speed = GameConfig::default().move_speed;
         gs.update(1.0, &input_with_vertical(-1.0));
-        assert!((gs.position[1] - (pos_before[1] - 5.0)).abs() < 0.001);
+        assert!((gs.position[1] - (pos_before[1] - speed)).abs() < 0.001);
     }
 
     #[test]
@@ -828,8 +860,8 @@ mod tests {
         let mut input = input_with_move(glam::Vec2::new(0.0, 1.0));
         input.sprint = true;
         gs.update(1.0, &input);
-        // speed = 5.0 * 2.5 = 12.5
-        assert!((gs.position[2] - (pos_before[2] + 12.5)).abs() < 0.001);
+        let speed = GameConfig::default().move_speed * 3.0;
+        assert!((gs.position[2] - (pos_before[2] + speed)).abs() < 0.001);
     }
 
     #[test]
