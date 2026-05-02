@@ -6,7 +6,6 @@
 //! TODO:
 //! - Add texture coordinate generation per block face
 //! - Add per-face normal vectors for lighting
-//! - Implement quad-based output (currently triangle-only)
 //! - Add ambient occlusion vertex coloring
 
 use vw_core::{BlockId, Chunk, CHUNK_SIZE, Face};
@@ -25,12 +24,10 @@ pub struct Vertex {
 }
 
 /// A triangle mesh produced from a chunk.
-///
-/// TODO: Support index buffers to reduce vertex duplication.
 #[derive(Debug, Default)]
 pub struct Mesh {
     pub vertices: Vec<Vertex>,
-    // TODO: Add `indices: Vec<u32>` for indexed rendering.
+    pub indices: Vec<u32>,
 }
 
 impl Mesh {
@@ -43,20 +40,20 @@ impl Mesh {
     }
 
     pub fn triangle_count(&self) -> usize {
-        self.vertices.len() / 3
+        self.indices.len() / 3
     }
 }
 
 /// Greedy meshing: merge adjacent coplanar faces to reduce triangle count.
 ///
 /// Input: a `Chunk` (16³ blocks).
-/// Output: a `Mesh` with merged faces.
+/// Output: a `Mesh` with merged faces using indexed rendering.
 ///
 /// Algorithm overview:
 /// 1. For each of the 6 face directions, scan the chunk layer by layer.
-/// 2. Within each layer, find rectangular regions of exposed faces
-///    with the same block type.
-/// 3. Emit one quad (2 triangles = 4 vertices) per merged region.
+/// 2. Within each layer, perform 2D greedy rectangle merging on exposed faces
+///    of the same block type.
+/// 3. Emit one indexed quad (4 vertices + 6 indices) per merged rectangle.
 ///
 /// TODO:
 /// - Optimize with bitmasks or integral images for faster region merging
@@ -65,151 +62,155 @@ impl Mesh {
 /// - Handle transparent blocks separately (no face culling between transparent neighbors)
 pub fn greedy_mesh(chunk: &Chunk) -> Mesh {
     let mut mesh = Mesh::default();
+    const S: usize = CHUNK_SIZE;
 
-    // Simple approach: for each face direction, scan each slice,
-    // find contiguous same-block regions, emit quads.
-    // For now, we emit per-block faces (naive — will be greedy later).
-
-    for face in Face::ALL {
-        match face {
-            Face::North => {
-                for z in 0..CHUNK_SIZE {
-                    for y in 0..CHUNK_SIZE {
-                        let mut x = 0;
-                        while x < CHUNK_SIZE {
-                            let block = chunk.get(x, y, z);
-                            if block == BlockId::AIR {
-                                x += 1;
-                                continue;
-                            }
-                            // TODO: Check neighbor chunk / boundary for face culling
-                            let (w, h) = find_rect(chunk, x, y, z, face, block);
-                            emit_quad(&mut mesh, x, y, z, w, h, face, block);
-                            x += w;
-                        }
-                    }
-                }
-            }
-            Face::South => {
-                for z in 0..CHUNK_SIZE {
-                    for y in 0..CHUNK_SIZE {
-                        let mut x = 0;
-                        while x < CHUNK_SIZE {
-                            let block = chunk.get(x, y, z);
-                            if block == BlockId::AIR {
-                                x += 1;
-                                continue;
-                            }
-                            let (w, h) = find_rect(chunk, x, y, z, face, block);
-                            emit_quad(&mut mesh, x, y, z, w, h, face, block);
-                            x += w;
-                        }
-                    }
-                }
-            }
-            Face::East => {
-                for x in 0..CHUNK_SIZE {
-                    for y in 0..CHUNK_SIZE {
-                        let mut z = 0;
-                        while z < CHUNK_SIZE {
-                            let block = chunk.get(x, y, z);
-                            if block == BlockId::AIR {
-                                z += 1;
-                                continue;
-                            }
-                            let (w, h) = find_rect(chunk, x, y, z, face, block);
-                            emit_quad(&mut mesh, x, y, z, w, h, face, block);
-                            z += w;
-                        }
-                    }
-                }
-            }
-            Face::West => {
-                for x in 0..CHUNK_SIZE {
-                    for y in 0..CHUNK_SIZE {
-                        let mut z = 0;
-                        while z < CHUNK_SIZE {
-                            let block = chunk.get(x, y, z);
-                            if block == BlockId::AIR {
-                                z += 1;
-                                continue;
-                            }
-                            let (w, h) = find_rect(chunk, x, y, z, face, block);
-                            emit_quad(&mut mesh, x, y, z, w, h, face, block);
-                            z += w;
-                        }
-                    }
-                }
-            }
-            Face::Up => {
-                for y in 0..CHUNK_SIZE {
-                    for z in 0..CHUNK_SIZE {
-                        let mut x = 0;
-                        while x < CHUNK_SIZE {
-                            let block = chunk.get(x, y, z);
-                            if block == BlockId::AIR {
-                                x += 1;
-                                continue;
-                            }
-                            let (w, h) = find_rect(chunk, x, y, z, face, block);
-                            emit_quad(&mut mesh, x, y, z, w, h, face, block);
-                            x += w;
-                        }
-                    }
-                }
-            }
-            Face::Down => {
-                for y in 0..CHUNK_SIZE {
-                    for z in 0..CHUNK_SIZE {
-                        let mut x = 0;
-                        while x < CHUNK_SIZE {
-                            let block = chunk.get(x, y, z);
-                            if block == BlockId::AIR {
-                                x += 1;
-                                continue;
-                            }
-                            let (w, h) = find_rect(chunk, x, y, z, face, block);
-                            emit_quad(&mut mesh, x, y, z, w, h, face, block);
-                            x += w;
-                        }
-                    }
+    // North (+Z)
+    for z in 0..S {
+        let mut grid = [[BlockId::AIR; S]; S];
+        for y in 0..S {
+            for x in 0..S {
+                let b = chunk.get(x, y, z);
+                if b != BlockId::AIR && (z == S - 1 || chunk.get(x, y, z + 1) == BlockId::AIR) {
+                    grid[y][x] = b;
                 }
             }
         }
+        greedy_merge_2d(&mut grid, |x, y, w, h, block| {
+            emit_indexed_quad(&mut mesh, x, y, z, w, h, Face::North, block);
+        });
+    }
+
+    // South (-Z)
+    for z in 0..S {
+        let mut grid = [[BlockId::AIR; S]; S];
+        for y in 0..S {
+            for x in 0..S {
+                let b = chunk.get(x, y, z);
+                if b != BlockId::AIR && (z == 0 || chunk.get(x, y, z - 1) == BlockId::AIR) {
+                    grid[y][x] = b;
+                }
+            }
+        }
+        greedy_merge_2d(&mut grid, |x, y, w, h, block| {
+            emit_indexed_quad(&mut mesh, x, y, z, w, h, Face::South, block);
+        });
+    }
+
+    // East (+X)
+    for x in 0..S {
+        let mut grid = [[BlockId::AIR; S]; S];
+        for y in 0..S {
+            for z in 0..S {
+                let b = chunk.get(x, y, z);
+                if b != BlockId::AIR && (x == S - 1 || chunk.get(x + 1, y, z) == BlockId::AIR) {
+                    grid[y][z] = b;
+                }
+            }
+        }
+        greedy_merge_2d(&mut grid, |z, y, w, h, block| {
+            emit_indexed_quad(&mut mesh, x, y, z, w, h, Face::East, block);
+        });
+    }
+
+    // West (-X)
+    for x in 0..S {
+        let mut grid = [[BlockId::AIR; S]; S];
+        for y in 0..S {
+            for z in 0..S {
+                let b = chunk.get(x, y, z);
+                if b != BlockId::AIR && (x == 0 || chunk.get(x - 1, y, z) == BlockId::AIR) {
+                    grid[y][z] = b;
+                }
+            }
+        }
+        greedy_merge_2d(&mut grid, |z, y, w, h, block| {
+            emit_indexed_quad(&mut mesh, x, y, z, w, h, Face::West, block);
+        });
+    }
+
+    // Up (+Y)
+    for y in 0..S {
+        let mut grid = [[BlockId::AIR; S]; S];
+        for z in 0..S {
+            for x in 0..S {
+                let b = chunk.get(x, y, z);
+                if b != BlockId::AIR && (y == S - 1 || chunk.get(x, y + 1, z) == BlockId::AIR) {
+                    grid[z][x] = b;
+                }
+            }
+        }
+        greedy_merge_2d(&mut grid, |x, z, w, h, block| {
+            emit_indexed_quad(&mut mesh, x, y, z, w, h, Face::Up, block);
+        });
+    }
+
+    // Down (-Y)
+    for y in 0..S {
+        let mut grid = [[BlockId::AIR; S]; S];
+        for z in 0..S {
+            for x in 0..S {
+                let b = chunk.get(x, y, z);
+                if b != BlockId::AIR && (y == 0 || chunk.get(x, y - 1, z) == BlockId::AIR) {
+                    grid[z][x] = b;
+                }
+            }
+        }
+        greedy_merge_2d(&mut grid, |x, z, w, h, block| {
+            emit_indexed_quad(&mut mesh, x, y, z, w, h, Face::Down, block);
+        });
     }
 
     mesh
 }
 
-/// Find the largest rectangle starting at (x, y, z) with the same block type
-/// and exposed face. Returns (width, height) in the face's local 2D axes.
+/// 2D greedy rectangle merge on a single slice.
 ///
-/// TODO: This is a naive greedy implementation.
-///       Optimize with sweep-line or bitmask union-find.
-fn find_rect(
-    chunk: &Chunk,
-    x: usize,
-    y: usize,
-    z: usize,
-    face: Face,
-    block: BlockId,
-) -> (usize, usize) {
-    // For a true greedy mesher, scan outward to find max rectangle.
-    // For this skeleton, return (1, 1) — per-block quads.
-    // The loop callers will advance and re-merge naturally
-    // once this function is fully implemented.
-    let _ = (chunk, x, y, z, face, block);
-    (1, 1)
+/// Scans rows left-to-right, top-to-bottom. At each unvisited exposed cell,
+/// expands width as far as possible, then height as far as possible,
+/// marks the rectangle consumed, and emits it via `emit`.
+fn greedy_merge_2d(
+    grid: &mut [[BlockId; CHUNK_SIZE]; CHUNK_SIZE],
+    mut emit: impl FnMut(usize, usize, usize, usize, BlockId),
+) {
+    const S: usize = CHUNK_SIZE;
+    for y in 0..S {
+        for x in 0..S {
+            let block = grid[y][x];
+            if block == BlockId::AIR {
+                continue;
+            }
+            // Expand width (same row)
+            let mut w = 1;
+            while x + w < S && grid[y][x + w] == block {
+                w += 1;
+            }
+            // Expand height (full width must match)
+            let mut h = 1;
+            'expand_h: while y + h < S {
+                for dx in 0..w {
+                    if grid[y + h][x + dx] != block {
+                        break 'expand_h;
+                    }
+                }
+                h += 1;
+            }
+            // Mark consumed
+            for dy in 0..h {
+                for dx in 0..w {
+                    grid[y + dy][x + dx] = BlockId::AIR;
+                }
+            }
+            emit(x, y, w, h, block);
+        }
+    }
 }
 
-/// Emit a single quad (2 triangles = 4 vertices? no — 6 vertices for now,
-/// non-indexed) into the mesh.
+/// Emit a single indexed quad (4 vertices + 6 indices) into the mesh.
 ///
 /// TODO:
-/// - Switch to indexed rendering (4 verts + 6 indices per quad)
 /// - Generate proper UVs for texture atlas
 /// - Add per-vertex normals
-fn emit_quad(
+fn emit_indexed_quad(
     mesh: &mut Mesh,
     x: usize,
     y: usize,
@@ -219,118 +220,88 @@ fn emit_quad(
     face: Face,
     block: BlockId,
 ) {
-    let x0 = x as f32;
-    let y0 = y as f32;
-    let z0 = z as f32;
-    let x1 = (x + w) as f32;
-    let y1 = (y + h) as f32;
-    let z1 = (z + 1) as f32;
-    // z1 is placeholder — actual bounds depend on face orientation
-
     let bid = block.0;
+    let base = mesh.vertices.len() as u32;
+    mesh.indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
 
     match face {
         Face::North => {
-            // Face at +Z
-            let verts = [
-                [x0, y0, z1],
-                [x1, y0, z1],
-                [x1, y1, z1],
-                [x1, y1, z1],
-                [x0, y1, z1],
-                [x0, y0, z1],
-            ];
-            for v in verts {
-                mesh.vertices.push(Vertex {
-                    position: v,
-                    block_id: bid,
-                });
-            }
+            let x0 = x as f32;
+            let y0 = y as f32;
+            let x1 = (x + w) as f32;
+            let y1 = (y + h) as f32;
+            let zf = (z + 1) as f32;
+            mesh.vertices.extend_from_slice(&[
+                Vertex { position: [x0, y0, zf], block_id: bid },
+                Vertex { position: [x1, y0, zf], block_id: bid },
+                Vertex { position: [x1, y1, zf], block_id: bid },
+                Vertex { position: [x0, y1, zf], block_id: bid },
+            ]);
         }
         Face::South => {
-            // Face at -Z
-            let verts = [
-                [x1, y0, z0],
-                [x0, y0, z0],
-                [x0, y1, z0],
-                [x0, y1, z0],
-                [x1, y1, z0],
-                [x1, y0, z0],
-            ];
-            for v in verts {
-                mesh.vertices.push(Vertex {
-                    position: v,
-                    block_id: bid,
-                });
-            }
+            let x0 = x as f32;
+            let y0 = y as f32;
+            let x1 = (x + w) as f32;
+            let y1 = (y + h) as f32;
+            let zf = z as f32;
+            mesh.vertices.extend_from_slice(&[
+                Vertex { position: [x1, y0, zf], block_id: bid },
+                Vertex { position: [x0, y0, zf], block_id: bid },
+                Vertex { position: [x0, y1, zf], block_id: bid },
+                Vertex { position: [x1, y1, zf], block_id: bid },
+            ]);
         }
         Face::East => {
-            // Face at +X
-            let verts = [
-                [x1, y0, z0],
-                [x1, y1, z0],
-                [x1, y1, z1],
-                [x1, y1, z1],
-                [x1, y0, z1],
-                [x1, y0, z0],
-            ];
-            for v in verts {
-                mesh.vertices.push(Vertex {
-                    position: v,
-                    block_id: bid,
-                });
-            }
+            let y0 = y as f32;
+            let z0 = z as f32;
+            let y1 = (y + h) as f32;
+            let z1 = (z + w) as f32;
+            let xf = (x + 1) as f32;
+            mesh.vertices.extend_from_slice(&[
+                Vertex { position: [xf, y0, z0], block_id: bid },
+                Vertex { position: [xf, y1, z0], block_id: bid },
+                Vertex { position: [xf, y1, z1], block_id: bid },
+                Vertex { position: [xf, y0, z1], block_id: bid },
+            ]);
         }
         Face::West => {
-            // Face at -X
-            let verts = [
-                [x0, y0, z1],
-                [x0, y1, z1],
-                [x0, y1, z0],
-                [x0, y1, z0],
-                [x0, y0, z0],
-                [x0, y0, z1],
-            ];
-            for v in verts {
-                mesh.vertices.push(Vertex {
-                    position: v,
-                    block_id: bid,
-                });
-            }
+            let y0 = y as f32;
+            let z0 = z as f32;
+            let y1 = (y + h) as f32;
+            let z1 = (z + w) as f32;
+            let xf = x as f32;
+            mesh.vertices.extend_from_slice(&[
+                Vertex { position: [xf, y0, z1], block_id: bid },
+                Vertex { position: [xf, y1, z1], block_id: bid },
+                Vertex { position: [xf, y1, z0], block_id: bid },
+                Vertex { position: [xf, y0, z0], block_id: bid },
+            ]);
         }
         Face::Up => {
-            // Face at +Y
-            let verts = [
-                [x0, y1, z0],
-                [x0, y1, z1],
-                [x1, y1, z1],
-                [x1, y1, z1],
-                [x1, y1, z0],
-                [x0, y1, z0],
-            ];
-            for v in verts {
-                mesh.vertices.push(Vertex {
-                    position: v,
-                    block_id: bid,
-                });
-            }
+            let x0 = x as f32;
+            let z0 = z as f32;
+            let x1 = (x + w) as f32;
+            let z1 = (z + h) as f32;
+            let yf = (y + 1) as f32;
+            mesh.vertices.extend_from_slice(&[
+                Vertex { position: [x0, yf, z0], block_id: bid },
+                Vertex { position: [x0, yf, z1], block_id: bid },
+                Vertex { position: [x1, yf, z1], block_id: bid },
+                Vertex { position: [x1, yf, z0], block_id: bid },
+            ]);
         }
         Face::Down => {
-            // Face at -Y
-            let verts = [
-                [x0, y0, z1],
-                [x0, y0, z0],
-                [x1, y0, z0],
-                [x1, y0, z0],
-                [x1, y0, z1],
-                [x0, y0, z1],
-            ];
-            for v in verts {
-                mesh.vertices.push(Vertex {
-                    position: v,
-                    block_id: bid,
-                });
-            }
+            let x0 = x as f32;
+            let z0 = z as f32;
+            let x1 = (x + w) as f32;
+            let z1 = (z + h) as f32;
+            let yf = y as f32;
+            mesh.vertices.extend_from_slice(&[
+                Vertex { position: [x0, yf, z1], block_id: bid },
+                Vertex { position: [x0, yf, z0], block_id: bid },
+                Vertex { position: [x1, yf, z0], block_id: bid },
+                Vertex { position: [x1, yf, z1], block_id: bid },
+            ]);
         }
     }
 }
@@ -351,9 +322,13 @@ mod tests {
         let mut chunk = Chunk::new(0, 0, 0);
         chunk.fill(BlockId::STONE);
         let mesh = greedy_mesh(&chunk);
-        // A fully solid chunk has 6 faces per block × 4096 blocks × 6 verts per face
-        // = 147,456 vertices (non-indexed, no face culling yet)
-        assert_eq!(mesh.vertex_count(), 147_456);
-        assert_eq!(mesh.triangle_count(), 49_152);
+        // A fully solid chunk has 6 exposed faces.
+        // With greedy merging, each face is one 16×16 quad.
+        // 6 quads × 4 vertices = 24 vertices
+        // 6 quads × 6 indices = 36 indices
+        // 6 quads × 2 triangles = 12 triangles
+        assert_eq!(mesh.vertex_count(), 24);
+        assert_eq!(mesh.indices.len(), 36);
+        assert_eq!(mesh.triangle_count(), 12);
     }
 }

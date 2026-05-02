@@ -47,8 +47,11 @@ fn main() {
             mesh.triangle_count(),
             elapsed
         );
-        // 6 faces per block x 4096 blocks x 6 verts per face = 147,456 verts
-        assert_eq!(mesh.vertex_count(), 147_456);
+        // With face culling + greedy merging, a solid chunk has 6 faces,
+        // each face is one 16x16 quad = 4 vertices.
+        // 6 quads x 4 vertices = 24 vertices
+        assert_eq!(mesh.vertex_count(), 24);
+        assert_eq!(mesh.indices.len(), 36);
     }
 
     // --- Test 3: Checkerboard pattern (worst case for greedy) ---
