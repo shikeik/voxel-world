@@ -285,6 +285,10 @@ impl App {
                 pixels_per_point: window.scale_factor() as f32,
             };
 
+            for (id, image_delta) in &full_output.textures_delta.set {
+                egui_renderer.update_texture(renderer.device(), renderer.queue(), *id, image_delta);
+            }
+
             egui_renderer.update_buffers(
                 renderer.device(),
                 renderer.queue(),
@@ -310,6 +314,10 @@ impl App {
                 })
                 .forget_lifetime();
             egui_renderer.render(&mut egui_pass, &tris, &screen_descriptor);
+
+            for id in &full_output.textures_delta.free {
+                egui_renderer.free_texture(id);
+            }
         }
 
         renderer.queue().submit(std::iter::once(encoder.finish()));
@@ -320,26 +328,40 @@ impl App {
 }
 
 fn draw_hud(ctx: &egui::Context, game_state: &GameState, real_fps: usize) {
-    egui::Window::new("Monitor")
+    egui::Area::new("hud_area".into())
         .anchor(egui::Align2::LEFT_TOP, [10.0, 10.0])
-        .collapsible(false)
-        .resizable(false)
-        .title_bar(true)
         .show(ctx, |ui| {
-            ui.label(format!(
-                "FPS: {} (Real) / {:.0} (Logic)",
-                real_fps, game_state.fps_display
-            ));
-            ui.separator();
-            let pos = game_state.camera.position;
-            ui.label(format!("Pos: [{:.1}, {:.1}, {:.1}]", pos[0], pos[1], pos[2]));
-            ui.label(format!(
-                "Yaw: {:.1}°  Pitch: {:.1}°",
-                game_state.yaw().to_degrees(),
-                game_state.pitch().to_degrees()
-            ));
-            ui.separator();
-            ui.label(format!("Chunks: {}", game_state.chunks.len()));
+            egui::Frame::dark_canvas(ui.style())
+                .fill(egui::Color32::from_rgba_premultiplied(0, 0, 0, 200))
+                .corner_radius(8.0)
+                .inner_margin(12.0)
+                .show(ui, |ui| {
+                    ui.colored_label(
+                        egui::Color32::YELLOW,
+                        format!("FPS: {} / {:.0}", real_fps, game_state.fps_display),
+                    );
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "Pos: [{:.1}, {:.1}, {:.1}]",
+                            game_state.camera.position[0],
+                            game_state.camera.position[1],
+                            game_state.camera.position[2]
+                        ))
+                        .color(egui::Color32::WHITE),
+                    );
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "Yaw: {:.1}°  Pitch: {:.1}°",
+                            game_state.yaw().to_degrees(),
+                            game_state.pitch().to_degrees()
+                        ))
+                        .color(egui::Color32::WHITE),
+                    );
+                    ui.label(
+                        egui::RichText::new(format!("Chunks: {}", game_state.chunks.len()))
+                            .color(egui::Color32::WHITE),
+                    );
+                });
         });
 }
 
