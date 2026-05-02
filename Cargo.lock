@@ -5661,6 +5661,7 @@ dependencies = [
  "glam 0.29.3",
  "log",
  "pollster",
+ "vw-core",
  "vw-game",
  "vw-render-api",
  "vw-render-wgpu",

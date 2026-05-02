@@ -8,11 +8,12 @@
 //! - Add block metadata system (light emission, hardness, etc.)
 //! - Add chunk dirty flags for incremental updates
 
-use std::fmt;
+pub mod config;
 
-/// Chunk dimensions. Standard Minecraft-style 16³.
-pub const CHUNK_SIZE: usize = 16;
-pub const CHUNK_VOLUME: usize = CHUNK_SIZE * CHUNK_SIZE * CHUNK_SIZE;
+use std::fmt;
+use config::*;
+pub use config::CHUNK_SIZE;
+pub use config::CHUNK_VOLUME;
 
 /// A single block type.
 ///
@@ -40,6 +41,16 @@ impl fmt::Display for BlockId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "Block({})", self.0)
     }
+}
+
+/// 地形生成模式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum WorldType {
+    /// 平坦地形：基岩 y=0, 石头 y=1, 泥土 y=2, 植物 y=3
+    #[default]
+    Flat,
+    /// 自然地形：噪声生成，保留基岩层
+    Nature,
 }
 
 /// vox-sandbox terrain noise (ported to Rust).
@@ -115,26 +126,47 @@ impl Chunk {
     ///   y < h           → SOIL
     ///   y == h          → PLANT (grass)
     ///   y > h           → AIR
-    pub fn generate_terrain(&mut self) {
+    pub fn generate_terrain(&mut self, world_type: WorldType) {
         let base_y = self.cy * CHUNK_SIZE as i32;
         for z in 0..CHUNK_SIZE {
             let wz = self.cz * CHUNK_SIZE as i32 + z as i32;
             for x in 0..CHUNK_SIZE {
                 let wx = self.cx * CHUNK_SIZE as i32 + x as i32;
-                let h = terrain_noise(wx as f32, wz as f32);
-                let h = h.max(1.0).round() as i32;
-                for y in 0..CHUNK_SIZE {
-                    let wy = base_y + y as i32;
-                    if wy == 0 {
-                        self.set(x, y, z, BlockId::BEDROCK);
-                    } else if wy < h - 4 {
-                        self.set(x, y, z, BlockId::STONE);
-                    } else if wy < h {
-                        self.set(x, y, z, BlockId::SOIL);
-                    } else if wy == h {
-                        self.set(x, y, z, BlockId::PLANT);
-                    } else {
-                        self.set(x, y, z, BlockId::AIR);
+
+                match world_type {
+                    WorldType::Flat => {
+                        for y in 0..CHUNK_SIZE {
+                            let wy = base_y + y as i32;
+                            if wy == 0 {
+                                self.set(x, y, z, BlockId::BEDROCK);
+                            } else if wy == 1 {
+                                self.set(x, y, z, BlockId::STONE);
+                            } else if wy == 2 {
+                                self.set(x, y, z, BlockId::SOIL);
+                            } else if wy == 3 {
+                                self.set(x, y, z, BlockId::PLANT);
+                            } else {
+                                self.set(x, y, z, BlockId::AIR);
+                            }
+                        }
+                    }
+                    WorldType::Nature => {
+                        let h = terrain_noise(wx as f32, wz as f32);
+                        let h = h.max(1.0).min(MAX_TERRAIN_HEIGHT as f32).round() as i32;
+                        for y in 0..CHUNK_SIZE {
+                            let wy = base_y + y as i32;
+                            if wy == 0 {
+                                self.set(x, y, z, BlockId::BEDROCK);
+                            } else if wy < h - 4 {
+                                self.set(x, y, z, BlockId::STONE);
+                            } else if wy < h {
+                                self.set(x, y, z, BlockId::SOIL);
+                            } else if wy == h {
+                                self.set(x, y, z, BlockId::PLANT);
+                            } else {
+                                self.set(x, y, z, BlockId::AIR);
+                            }
+                        }
                     }
                 }
             }
@@ -236,5 +268,59 @@ mod tests {
         let mut chunk = Chunk::new(0, 0, 0);
         chunk.fill(BlockId::STONE);
         assert_eq!(chunk.iter_solid().count(), CHUNK_VOLUME);
+    }
+
+    #[test]
+    fn flat_terrain_layering() {
+        let mut chunk = Chunk::new(0, 0, 0);
+        chunk.generate_terrain(WorldType::Flat);
+        // y=0 BEDROCK
+        assert_eq!(chunk.get(0, 0, 0), BlockId::BEDROCK);
+        // y=1 STONE
+        assert_eq!(chunk.get(0, 1, 0), BlockId::STONE);
+        // y=2 SOIL
+        assert_eq!(chunk.get(0, 2, 0), BlockId::SOIL);
+        // y=3 PLANT
+        assert_eq!(chunk.get(0, 3, 0), BlockId::PLANT);
+        // y=4 AIR
+        assert_eq!(chunk.get(0, 4, 0), BlockId::AIR);
+    }
+
+    #[test]
+    fn nature_terrain_height_limit() {
+        let mut max_h = 0i32;
+        for cz in 0..WORLD_CZ {
+            for cx in 0..WORLD_CX {
+                for cy in 0..WORLD_CY {
+                    let mut chunk = Chunk::new(cx, cy, cz);
+                    chunk.generate_terrain(WorldType::Nature);
+                    for z in 0..CHUNK_SIZE {
+                        for x in 0..CHUNK_SIZE {
+                            for y in 0..CHUNK_SIZE {
+                                let wy = cy * CHUNK_SIZE as i32 + y as i32;
+                                let block = chunk.get(x, y, z);
+                                if block != BlockId::AIR {
+                                    max_h = max_h.max(wy);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(
+            max_h <= MAX_TERRAIN_HEIGHT,
+            "max terrain height {} exceeds limit {}",
+            max_h,
+            MAX_TERRAIN_HEIGHT
+        );
+    }
+
+    #[test]
+    fn nature_terrain_has_bedrock() {
+        let mut chunk = Chunk::new(0, 0, 0);
+        chunk.generate_terrain(WorldType::Nature);
+        // y=0 必须是基岩
+        assert_eq!(chunk.get(0, 0, 0), BlockId::BEDROCK);
     }
 }

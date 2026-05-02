@@ -19,3 +19,9 @@
 - [ ] 日夜循环默认不自动步进时间，可配置变量开启步进，拖拽条拉动 0-24 小时
 - [ ] vw-client应改名vw-desktop
 - [ ] desktop进入时没有自动锁定光标的bug, web则是进入时锁定了光标但滑动光标没有效果,要点击一次才行, 思考并修复这两个bug
+- [ ] 多层噪声地形（Perlin/Simplex + fbm octave 叠加）
+  - 当前是 4 个固定三角函数波，地形有规律波浪感
+  - 需要：frequency/lacunarity/persistence/octave 参数化
+  - 参考 vox-sandbox 的 `noise()` 多层叠加逻辑
+---
+- [ ] 方块渲染大小可配置

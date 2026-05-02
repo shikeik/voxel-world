@@ -13,6 +13,7 @@ use winit::{
 #[cfg(target_arch = "wasm32")]
 use winit::platform::web::EventLoopExtWebSys;
 use vw_game::{FrameRateConfig, GameState, InputState, KeyCode};
+use vw_core::WorldType;
 use vw_render_wgpu::WgpuRenderer;
 
 #[cfg(target_arch = "wasm32")]
@@ -218,20 +219,11 @@ impl ApplicationHandler for App {
 
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
-            WindowEvent::Resized(_) => {
-                // winit 0.30 web 后端在 DPR > 1 时，Resized 事件参数可能导致
-                // surface.configure() 与 winit 内部自动缩放形成无限循环。
-                // 使用 window.inner_size() 获取当前 canvas 实际像素尺寸来打破循环。
-                #[cfg(target_arch = "wasm32")]
-                if let (Some(renderer), Some(window)) = (&mut self.renderer, &self.window) {
-                    let size = window.inner_size();
-                    if size.width > 0 && size.height > 0 {
-                        renderer.resize(size);
+            WindowEvent::Resized(new_size) => {
+                if new_size.width > 0 && new_size.height > 0 {
+                    if let Some(renderer) = &mut self.renderer {
+                        renderer.resize(new_size);
                     }
-                }
-                #[cfg(not(target_arch = "wasm32"))]
-                if let Some(renderer) = &mut self.renderer {
-                    renderer.resize(size);
                 }
             }
             WindowEvent::KeyboardInput {
@@ -367,12 +359,13 @@ impl App {
         renderer.render_world(&mut encoder, &game_state.camera, &view);
 
         // 2. egui render
+        let mut world_type_change: Option<WorldType> = None;
         if let (Some(egui_winit), Some(egui_renderer)) =
             (&mut self.egui_winit, &mut self.egui_renderer)
         {
             let raw_input = egui_winit.take_egui_input(window);
             let full_output = self.egui_ctx.run(raw_input, |ctx| {
-                draw_ui(ctx, game_state, renderer, self.real_fps_display);
+                world_type_change = draw_ui(ctx, game_state, renderer, self.real_fps_display);
             });
             egui_winit.handle_platform_output(window, full_output.platform_output);
 
@@ -423,10 +416,33 @@ impl App {
         output.present();
 
         self.input_state.clear_frame();
+
+        // Handle world type change after egui render (needs mutable game_state and renderer)
+        if let Some(new_world_type) = world_type_change {
+            if let Some(game_state) = &mut self.game_state {
+                if let Some(renderer) = &mut self.renderer {
+                    game_state.regenerate_world(new_world_type);
+                    for chunk in &mut game_state.chunks {
+                        if chunk.mesh_data.indices.is_empty() {
+                            continue;
+                        }
+                        let handle = renderer.upload_chunk_mesh(&chunk.mesh_data, &chunk.transform);
+                        chunk.render_handle = handle.0;
+                    }
+                }
+            }
+        }
     }
 }
 
-fn draw_ui(ctx: &egui::Context, game_state: &GameState, renderer: &mut WgpuRenderer, real_fps: usize) {
+fn draw_ui(
+    ctx: &egui::Context,
+    game_state: &GameState,
+    renderer: &mut WgpuRenderer,
+    real_fps: usize,
+) -> Option<WorldType> {
+    let mut world_type_change = None;
+
     // HUD
     egui::Area::new("hud_area".into())
         .anchor(egui::Align2::LEFT_TOP, [10.0, 10.0])
@@ -480,8 +496,24 @@ fn draw_ui(ctx: &egui::Context, game_state: &GameState, renderer: &mut WgpuRende
                     if ui.checkbox(&mut show_chunk, "Chunk Boundaries (G)").changed() {
                         renderer.set_show_chunk_boundaries(show_chunk);
                     }
+                    ui.label("World Type:");
+                    ui.horizontal(|ui| {
+                        let mut world_type = game_state.world_type;
+                        if ui.selectable_label(world_type == WorldType::Flat, "Flat").clicked() {
+                            world_type = WorldType::Flat;
+                        }
+                        if ui.selectable_label(world_type == WorldType::Nature, "Nature").clicked()
+                        {
+                            world_type = WorldType::Nature;
+                        }
+                        if world_type != game_state.world_type {
+                            world_type_change = Some(world_type);
+                        }
+                    });
                 });
         });
+
+    world_type_change
 }
 
 fn map_key(code: WinitKeyCode) -> Option<KeyCode> {

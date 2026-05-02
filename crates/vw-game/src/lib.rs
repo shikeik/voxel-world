@@ -4,7 +4,7 @@
 //! 不依赖任何渲染引擎。
 
 use std::collections::HashSet;
-use vw_core::{BlockId, Chunk, CHUNK_SIZE};
+use vw_core::{BlockId, Chunk, WorldType, CHUNK_SIZE};
 use vw_mesh::{greedy_mesh_with_neighbors, Neighbors};
 use vw_render_api::{mesh_to_data, Camera, MeshData, Transform};
 
@@ -171,7 +171,7 @@ impl InputState {
 
     pub fn clear_frame(&mut self) {
         self.keys_pressed.clear();
-        self.mouse_delta = [0.0, 0.0];
+        self.mouse_delta = [0.0; 2];
     }
 }
 
@@ -200,6 +200,7 @@ pub struct GameState {
     pub focus_block: Option<[i32; 3]>,
     /// 游戏内时间 0.0~24.0（小时）。
     pub time_of_day: f32,
+    pub world_type: WorldType,
 
     yaw: f32,
     pitch: f32,
@@ -210,6 +211,42 @@ pub struct GameState {
 
 impl GameState {
     pub fn new(frame_rate_config: FrameRateConfig) -> Self {
+        let world_type = WorldType::Flat;
+        let chunks = Self::generate_chunks(world_type);
+
+        // ---- Camera initial pose (-2, 12, -2) looking at (2, 12, 2) ----
+        let position = [-2.0, 12.0, -2.0];
+        let (yaw, pitch) = look_at(position, [2.0, 12.0, 2.0]);
+        let forward = forward_from_yaw_pitch(yaw, pitch);
+
+        let camera = Camera {
+            position,
+            forward,
+            up: [0.0, 1.0, 0.0],
+            fov: 75.0_f32.to_radians(),
+            near: 0.1,
+            far: 1000.0,
+        };
+
+        Self {
+            chunks,
+            camera,
+            frame_rate_config,
+            frame_sleep_accumulator: 0.0,
+            fps_display: 0.0,
+            cursor_locked: true,
+            focus_block: None,
+            time_of_day: 8.0,
+            world_type,
+            yaw,
+            pitch,
+            position,
+            fps_frames: 0,
+            fps_timer: 0.0,
+        }
+    }
+
+    fn generate_chunks(world_type: WorldType) -> Vec<ChunkState> {
         // ---- Generate 4x8x4 chunks (world height ~128 blocks) ----
         const CHUNK_GRID_X: i32 = 4;
         const CHUNK_GRID_Y: i32 = 8;
@@ -223,7 +260,7 @@ impl GameState {
                 let mut row = Vec::with_capacity(CHUNK_GRID_X as usize);
                 for cx in 0..CHUNK_GRID_X {
                     let mut chunk = Chunk::new(cx, cy, cz);
-                    chunk.generate_terrain();
+                    chunk.generate_terrain(world_type);
                     row.push(chunk);
                 }
                 z_layer.push(row);
@@ -297,34 +334,14 @@ impl GameState {
             }
         }
 
-                // ---- Camera initial pose (-2, 12, -2) looking at (2, 12, 2) ----
-        let position = [-2.0, 12.0, -2.0];
-        let (yaw, pitch) = look_at(position, [2.0, 12.0, 2.0]);
-        let forward = forward_from_yaw_pitch(yaw, pitch);
+        chunks
+    }
 
-        let camera = Camera {
-            position,
-            forward,
-            up: [0.0, 1.0, 0.0],
-            fov: 75.0_f32.to_radians(),
-            near: 0.1,
-            far: 1000.0,
-        };
-
-        Self {
-            chunks,
-            camera,
-            frame_rate_config,
-            frame_sleep_accumulator: 0.0,
-            fps_display: 0.0,
-            cursor_locked: true,
-            focus_block: None,
-            time_of_day: 8.0,
-            yaw,
-            pitch,
-            position,
-            fps_frames: 0,
-            fps_timer: 0.0,
+    pub fn regenerate_world(&mut self, world_type: WorldType) {
+        self.world_type = world_type;
+        self.chunks = Self::generate_chunks(world_type);
+        for chunk in &mut self.chunks {
+            chunk.render_handle = 0;
         }
     }
 

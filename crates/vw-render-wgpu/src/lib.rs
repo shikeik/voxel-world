@@ -770,6 +770,12 @@ impl WgpuRenderer {
         self.chunk_meshes.remove(&handle);
     }
 
+    /// 清空所有 chunk mesh，释放 GPU 资源。
+    pub fn clear_chunk_meshes(&mut self) {
+        self.chunk_meshes.clear();
+        self.next_handle = 1;
+    }
+
     /// 返回 surface 引用。
     pub fn surface(&self) -> &wgpu::Surface<'static> {
         &self.surface

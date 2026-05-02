@@ -11,6 +11,7 @@ rust-version.workspace = true
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+vw-core = { path = "../../crates/vw-core" }
 vw-game = { path = "../../crates/vw-game" }
 vw-render-wgpu = { path = "../../crates/vw-render-wgpu" }
 vw-render-api = { path = "../../crates/vw-render-api" }
