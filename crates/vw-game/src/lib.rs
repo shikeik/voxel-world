@@ -309,21 +309,10 @@ impl GameState {
         let world_cz = config.world_cz;
         let world_cy = config.world_height_blocks / CHUNK_SIZE as i32;
 
-        let mut chunk_grid: Vec<Vec<Vec<Chunk>>> =
-            Vec::with_capacity(world_cy as usize);
-        for cy in 0..world_cy {
-            let mut z_layer = Vec::with_capacity(world_cz as usize);
-            for cz in 0..world_cz {
-                let mut row = Vec::with_capacity(world_cx as usize);
-                for cx in 0..world_cx {
-                    let mut chunk = Chunk::new(cx, cy, cz);
-                    chunk.generate_terrain(world_type, config.max_terrain_height, config.world_height_blocks);
-                    row.push(chunk);
-                }
-                z_layer.push(row);
-            }
-            chunk_grid.push(z_layer);
-        }
+        let chunk_grid = build_chunk_grid(
+            world_cx, world_cy, world_cz,
+            world_type, config.max_terrain_height, config.world_height_blocks,
+        );
 
         let total_chunks = (world_cx * world_cy * world_cz) as usize;
         let mut chunks = Vec::with_capacity(total_chunks);
@@ -331,62 +320,10 @@ impl GameState {
             for cz in 0..world_cz {
                 for cx in 0..world_cx {
                     let chunk = &chunk_grid[cy as usize][cz as usize][cx as usize];
-                    let neighbors: Neighbors<'_> = [
-                        // North (+Z)
-                        if cz + 1 < world_cz {
-                            Some(&chunk_grid[cy as usize][(cz + 1) as usize][cx as usize])
-                        } else {
-                            None
-                        },
-                        // South (-Z)
-                        if cz > 0 {
-                            Some(&chunk_grid[cy as usize][(cz - 1) as usize][cx as usize])
-                        } else {
-                            None
-                        },
-                        // East (+X)
-                        if cx + 1 < world_cx {
-                            Some(&chunk_grid[cy as usize][cz as usize][(cx + 1) as usize])
-                        } else {
-                            None
-                        },
-                        // West (-X)
-                        if cx > 0 {
-                            Some(&chunk_grid[cy as usize][cz as usize][(cx - 1) as usize])
-                        } else {
-                            None
-                        },
-                        // Up (+Y)
-                        if cy + 1 < world_cy {
-                            Some(&chunk_grid[(cy + 1) as usize][cz as usize][cx as usize])
-                        } else {
-                            None
-                        },
-                        // Down (-Y)
-                        if cy > 0 {
-                            Some(&chunk_grid[(cy - 1) as usize][cz as usize][cx as usize])
-                        } else {
-                            None
-                        },
-                    ];
-
-                    let mesh = greedy_mesh_with_neighbors(chunk, neighbors);
-                    let mesh_data = mesh_to_data(&mesh);
-                    let transform = Transform {
-                        position: [
-                            (cx * CHUNK_SIZE as i32) as f32,
-                            (cy * CHUNK_SIZE as i32) as f32,
-                            (cz * CHUNK_SIZE as i32) as f32,
-                        ],
-                        ..Default::default()
-                    };
-
-                    chunks.push(ChunkState {
-                        chunk: chunk.clone(),
-                        mesh_data,
-                        transform,
-                        render_handle: 0,
-                    });
+                    let neighbors = build_neighbors(
+                        &chunk_grid, cx, cy, cz, world_cx, world_cy, world_cz,
+                    );
+                    chunks.push(mesh_chunk_state(chunk, neighbors, cx, cy, cz));
                 }
             }
         }
@@ -401,21 +338,10 @@ impl GameState {
         let world_cy = self.config.world_height_blocks / CHUNK_SIZE as i32;
 
         self.world_type = world_type;
-        let mut chunk_grid: Vec<Vec<Vec<Chunk>>> =
-            Vec::with_capacity(world_cy as usize);
-        for cy in 0..world_cy {
-            let mut z_layer = Vec::with_capacity(world_cz as usize);
-            for cz in 0..world_cz {
-                let mut row = Vec::with_capacity(world_cx as usize);
-                for cx in 0..world_cx {
-                    let mut chunk = Chunk::new(cx, cy, cz);
-                    chunk.generate_terrain(world_type, self.config.max_terrain_height, self.config.world_height_blocks);
-                    row.push(chunk);
-                }
-                z_layer.push(row);
-            }
-            chunk_grid.push(z_layer);
-        }
+        let chunk_grid = build_chunk_grid(
+            world_cx, world_cy, world_cz,
+            world_type, self.config.max_terrain_height, self.config.world_height_blocks,
+        );
 
         self.chunks.clear();
         self.regen_state = Some(RegenState {
@@ -452,56 +378,10 @@ impl GameState {
             }
 
             let chunk = &state.chunk_grid[cy as usize][cz as usize][cx as usize];
-            let neighbors: Neighbors<'_> = [
-                if cz + 1 < world_cz {
-                    Some(&state.chunk_grid[cy as usize][(cz + 1) as usize][cx as usize])
-                } else {
-                    None
-                },
-                if cz > 0 {
-                    Some(&state.chunk_grid[cy as usize][(cz - 1) as usize][cx as usize])
-                } else {
-                    None
-                },
-                if cx + 1 < world_cx {
-                    Some(&state.chunk_grid[cy as usize][cz as usize][(cx + 1) as usize])
-                } else {
-                    None
-                },
-                if cx > 0 {
-                    Some(&state.chunk_grid[cy as usize][cz as usize][(cx - 1) as usize])
-                } else {
-                    None
-                },
-                if cy + 1 < world_cy {
-                    Some(&state.chunk_grid[(cy + 1) as usize][cz as usize][cx as usize])
-                } else {
-                    None
-                },
-                if cy > 0 {
-                    Some(&state.chunk_grid[(cy - 1) as usize][cz as usize][cx as usize])
-                } else {
-                    None
-                },
-            ];
-
-            let mesh = greedy_mesh_with_neighbors(chunk, neighbors);
-            let mesh_data = mesh_to_data(&mesh);
-            let transform = Transform {
-                position: [
-                    (cx * CHUNK_SIZE as i32) as f32,
-                    (cy * CHUNK_SIZE as i32) as f32,
-                    (cz * CHUNK_SIZE as i32) as f32,
-                ],
-                ..Default::default()
-            };
-
-            self.chunks.push(ChunkState {
-                chunk: chunk.clone(),
-                mesh_data,
-                transform,
-                render_handle: 0,
-            });
+            let neighbors = build_neighbors(
+                &state.chunk_grid, cx, cy, cz, world_cx, world_cy, world_cz,
+            );
+            self.chunks.push(mesh_chunk_state(chunk, neighbors, cx, cy, cz));
 
             processed += 1;
 
@@ -726,6 +606,73 @@ impl GameState {
 }
 
 // ------------------------------------------------------------------
+// Chunk generation helpers
+// ------------------------------------------------------------------
+
+fn build_chunk_grid(
+    world_cx: i32,
+    world_cy: i32,
+    world_cz: i32,
+    world_type: WorldType,
+    max_terrain_height: i32,
+    world_height_blocks: i32,
+) -> Vec<Vec<Vec<Chunk>>> {
+    let mut chunk_grid = Vec::with_capacity(world_cy as usize);
+    for cy in 0..world_cy {
+        let mut z_layer = Vec::with_capacity(world_cz as usize);
+        for cz in 0..world_cz {
+            let mut row = Vec::with_capacity(world_cx as usize);
+            for cx in 0..world_cx {
+                let mut chunk = Chunk::new(cx, cy, cz);
+                chunk.generate_terrain(world_type, max_terrain_height, world_height_blocks);
+                row.push(chunk);
+            }
+            z_layer.push(row);
+        }
+        chunk_grid.push(z_layer);
+    }
+    chunk_grid
+}
+
+fn build_neighbors<'a>(
+    grid: &'a [Vec<Vec<Chunk>>],
+    cx: i32,
+    cy: i32,
+    cz: i32,
+    world_cx: i32,
+    world_cy: i32,
+    world_cz: i32,
+) -> Neighbors<'a> {
+    [
+        if cz + 1 < world_cz { Some(&grid[cy as usize][(cz + 1) as usize][cx as usize]) } else { None },
+        if cz > 0 { Some(&grid[cy as usize][(cz - 1) as usize][cx as usize]) } else { None },
+        if cx + 1 < world_cx { Some(&grid[cy as usize][cz as usize][(cx + 1) as usize]) } else { None },
+        if cx > 0 { Some(&grid[cy as usize][cz as usize][(cx - 1) as usize]) } else { None },
+        if cy + 1 < world_cy { Some(&grid[(cy + 1) as usize][cz as usize][cx as usize]) } else { None },
+        if cy > 0 { Some(&grid[(cy - 1) as usize][cz as usize][cx as usize]) } else { None },
+    ]
+}
+
+fn mesh_chunk_state(chunk: &Chunk, neighbors: Neighbors<'_>, cx: i32, cy: i32, cz: i32) -> ChunkState {
+    let mesh = greedy_mesh_with_neighbors(chunk, neighbors);
+    let mesh_data = mesh_to_data(&mesh);
+    let transform = Transform {
+        position: [
+            (cx * CHUNK_SIZE as i32) as f32,
+            (cy * CHUNK_SIZE as i32) as f32,
+            (cz * CHUNK_SIZE as i32) as f32,
+        ],
+        ..Default::default()
+    };
+    ChunkState {
+        chunk: chunk.clone(),
+        mesh_data,
+        transform,
+        render_handle: 0,
+    }
+}
+
+// ------------------------------------------------------------------
 // Helpers
 // ------------------------------------------------------------------
 
@@ -810,6 +757,7 @@ mod tests {
         let mut gs = GameState::new(GameConfig::default());
         gs.yaw = 0.0;
         gs.pitch = 0.0;
+        gs.cursor_locked = true;
         let pos_before = gs.position;
         gs.update(1.0, &input_with_move(glam::Vec2::new(0.0, 1.0)));
         let speed = GameConfig::default().move_speed;
@@ -823,6 +771,7 @@ mod tests {
         let mut gs = GameState::new(GameConfig::default());
         gs.yaw = 0.0;
         gs.pitch = 0.0;
+        gs.cursor_locked = true;
         let pos_before = gs.position;
         gs.update(1.0, &input_with_move(glam::Vec2::new(1.0, 0.0)));
         let speed = GameConfig::default().move_speed;
@@ -836,6 +785,7 @@ mod tests {
         let mut gs = GameState::new(GameConfig::default());
         gs.yaw = 0.0;
         gs.pitch = 0.0;
+        gs.cursor_locked = true;
         let pos_before = gs.position;
         // 已归一化的对角向量
         let diag = glam::Vec2::new(1.0, 1.0).normalize();
@@ -852,6 +802,7 @@ mod tests {
     #[test]
     fn test_vertical_up() {
         let mut gs = GameState::new(GameConfig::default());
+        gs.cursor_locked = true;
         let pos_before = gs.position;
         let speed = GameConfig::default().move_speed;
         gs.update(1.0, &input_with_vertical(1.0));
@@ -861,6 +812,7 @@ mod tests {
     #[test]
     fn test_vertical_down() {
         let mut gs = GameState::new(GameConfig::default());
+        gs.cursor_locked = true;
         let pos_before = gs.position;
         let speed = GameConfig::default().move_speed;
         gs.update(1.0, &input_with_vertical(-1.0));
@@ -872,6 +824,7 @@ mod tests {
         let mut gs = GameState::new(GameConfig::default());
         gs.yaw = 0.0;
         gs.pitch = 0.0;
+        gs.cursor_locked = true;
         let pos_before = gs.position;
         let mut input = input_with_move(glam::Vec2::new(0.0, 1.0));
         input.sprint = true;
