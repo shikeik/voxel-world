@@ -1,0 +1,284 @@
+use vw_core::{BlockId, CHUNK_SIZE};
+use vw_render_api::Camera;
+use crate::{ChunkState, InputState};
+
+pub struct CameraController {
+    pub camera: Camera,
+    yaw: f32,
+    pitch: f32,
+    position: [f32; 3],
+}
+
+impl CameraController {
+    pub fn new(position: [f32; 3], target: [f32; 3]) -> Self {
+        let (yaw, pitch) = look_at(position, target);
+        let forward = forward_from_yaw_pitch(yaw, pitch);
+        let camera = Camera {
+            position,
+            forward,
+            up: [0.0, 1.0, 0.0],
+            fov: 75.0_f32.to_radians(),
+            near: 0.1,
+            far: 1000.0,
+        };
+        Self { camera, yaw, pitch, position }
+    }
+
+    pub fn update(&mut self, dt: f32, input: &InputState, cursor_locked: bool, move_speed: f32, mouse_sensitivity: f32) {
+        let should_look = cursor_locked || cfg!(target_os = "android");
+        if should_look {
+            self.yaw -= input.mouse_delta[0] * mouse_sensitivity;
+            self.pitch += input.mouse_delta[1] * mouse_sensitivity;
+            let max_pitch = 89.0_f32.to_radians();
+            self.pitch = self.pitch.clamp(-max_pitch, max_pitch);
+        }
+
+        let forward = forward_from_yaw_pitch(self.yaw, self.pitch);
+
+        if cursor_locked {
+            let forward_xz = {
+                let f = [self.yaw.sin(), 0.0, self.yaw.cos()];
+                let len = (f[0] * f[0] + f[2] * f[2]).sqrt();
+                if len > 0.001 { [f[0] / len, 0.0, f[2] / len] } else { [0.0, 0.0, 1.0] }
+            };
+            let right = right_vector_xz(forward);
+
+            let mut speed = move_speed * dt;
+            if input.sprint {
+                speed *= 3.0;
+            }
+            let move_xz = [
+                forward_xz[0] * input.move_vec.y + right[0] * input.move_vec.x,
+                0.0,
+                forward_xz[2] * input.move_vec.y + right[2] * input.move_vec.x,
+            ];
+            self.position[0] += move_xz[0] * speed;
+            self.position[2] += move_xz[2] * speed;
+            self.position[1] += input.vertical * speed;
+        }
+
+        self.camera.position = self.position;
+        self.camera.forward = forward;
+    }
+
+    pub fn yaw(&self) -> f32 {
+        self.yaw
+    }
+
+    pub fn pitch(&self) -> f32 {
+        self.pitch
+    }
+
+    pub fn position(&self) -> [f32; 3] {
+        self.position
+    }
+
+    pub fn raycast_focus(&self, chunks: &[ChunkState], max_dist: f32) -> Option<[i32; 3]> {
+        let origin = self.position;
+        let dir = self.camera.forward;
+        let dir_len = (dir[0]*dir[0] + dir[1]*dir[1] + dir[2]*dir[2]).sqrt();
+        if dir_len < 0.0001 {
+            return None;
+        }
+        let rd = [dir[0]/dir_len, dir[1]/dir_len, dir[2]/dir_len];
+
+        let mut map_pos = [origin[0].floor() as i32, origin[1].floor() as i32, origin[2].floor() as i32];
+
+        let step = [
+            if rd[0] > 0.0 { 1 } else { -1 },
+            if rd[1] > 0.0 { 1 } else { -1 },
+            if rd[2] > 0.0 { 1 } else { -1 },
+        ];
+
+        let t_delta = [
+            (1.0 / rd[0]).abs(),
+            (1.0 / rd[1]).abs(),
+            (1.0 / rd[2]).abs(),
+        ];
+
+        let mut t_max = [
+            if rd[0] > 0.0 {
+                (map_pos[0] as f32 + 1.0 - origin[0]) * t_delta[0]
+            } else {
+                (origin[0] - map_pos[0] as f32) * t_delta[0]
+            },
+            if rd[1] > 0.0 {
+                (map_pos[1] as f32 + 1.0 - origin[1]) * t_delta[1]
+            } else {
+                (origin[1] - map_pos[1] as f32) * t_delta[1]
+            },
+            if rd[2] > 0.0 {
+                (map_pos[2] as f32 + 1.0 - origin[2]) * t_delta[2]
+            } else {
+                (origin[2] - map_pos[2] as f32) * t_delta[2]
+            },
+        ];
+
+        let max_steps = ((max_dist * 3.0).ceil() as i32).max(1);
+        for _ in 0..max_steps {
+            if let Some(block) = get_block_world(chunks, map_pos[0], map_pos[1], map_pos[2]) {
+                if block != BlockId::AIR {
+                    return Some(map_pos);
+                }
+            }
+
+            if t_max[0] < t_max[1] {
+                if t_max[0] < t_max[2] {
+                    map_pos[0] += step[0];
+                    t_max[0] += t_delta[0];
+                } else {
+                    map_pos[2] += step[2];
+                    t_max[2] += t_delta[2];
+                }
+            } else {
+                if t_max[1] < t_max[2] {
+                    map_pos[1] += step[1];
+                    t_max[1] += t_delta[1];
+                } else {
+                    map_pos[2] += step[2];
+                    t_max[2] += t_delta[2];
+                }
+            }
+        }
+        None
+    }
+}
+
+fn get_block_world(chunks: &[ChunkState], wx: i32, wy: i32, wz: i32) -> Option<BlockId> {
+    let cx = wx.div_euclid(CHUNK_SIZE as i32);
+    let cy = wy.div_euclid(CHUNK_SIZE as i32);
+    let cz = wz.div_euclid(CHUNK_SIZE as i32);
+    let chunk = chunks.iter().find(|c| {
+        c.chunk.cx == cx && c.chunk.cy == cy && c.chunk.cz == cz
+    })?;
+    let lx = wx.rem_euclid(CHUNK_SIZE as i32) as usize;
+    let ly = wy.rem_euclid(CHUNK_SIZE as i32) as usize;
+    let lz = wz.rem_euclid(CHUNK_SIZE as i32) as usize;
+    Some(chunk.chunk.get(lx, ly, lz))
+}
+
+fn look_at(pos: [f32; 3], target: [f32; 3]) -> (f32, f32) {
+    let dx = target[0] - pos[0];
+    let dy = target[1] - pos[1];
+    let dz = target[2] - pos[2];
+    let yaw = dx.atan2(dz);
+    let dist_xz = (dx * dx + dz * dz).sqrt();
+    let pitch = (-dy).atan2(dist_xz);
+    (yaw, pitch)
+}
+
+fn forward_from_yaw_pitch(yaw: f32, pitch: f32) -> [f32; 3] {
+    let cos_pitch = pitch.cos();
+    [yaw.sin() * cos_pitch, -pitch.sin(), yaw.cos() * cos_pitch]
+}
+
+fn right_vector_xz(forward: [f32; 3]) -> [f32; 3] {
+    let right = [-forward[2], 0.0, forward[0]];
+    let len = (right[0] * right[0] + right[2] * right[2]).sqrt();
+    if len > 0.001 {
+        [right[0] / len, 0.0, right[2] / len]
+    } else {
+        [1.0, 0.0, 0.0]
+    }
+}
+
+pub fn yaw_to_compass(yaw: f32) -> &'static str {
+    let deg = yaw.to_degrees() % 360.0;
+    let deg = if deg < 0.0 { deg + 360.0 } else { deg };
+    match deg {
+        0.0..=22.5 => "N",
+        22.5..=67.5 => "NE",
+        67.5..=112.5 => "E",
+        112.5..=157.5 => "SE",
+        157.5..=202.5 => "S",
+        202.5..=247.5 => "SW",
+        247.5..=292.5 => "W",
+        292.5..=337.5 => "NW",
+        _ => "N",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn input_with_move(vec: glam::Vec2) -> InputState {
+        InputState {
+            move_vec: vec,
+            ..Default::default()
+        }
+    }
+
+    fn input_with_vertical(v: f32) -> InputState {
+        InputState {
+            vertical: v,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn test_move_vec_zero() {
+        let mut cc = CameraController::new([0.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+        let pos_before = cc.position;
+        cc.update(1.0, &InputState::default(), false, 8.0, 0.005);
+        assert!((cc.position[0] - pos_before[0]).abs() < 0.001);
+        assert!((cc.position[1] - pos_before[1]).abs() < 0.001);
+        assert!((cc.position[2] - pos_before[2]).abs() < 0.001);
+    }
+
+    #[test]
+    fn test_move_vec_forward() {
+        let mut cc = CameraController::new([0.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+        let pos_before = cc.position;
+        cc.update(1.0, &input_with_move(glam::Vec2::new(0.0, 1.0)), true, 8.0, 0.005);
+        assert!((cc.position[0] - pos_before[0]).abs() < 0.001);
+        assert!((cc.position[2] - (pos_before[2] + 8.0)).abs() < 0.001);
+    }
+
+    #[test]
+    fn test_move_vec_right() {
+        let mut cc = CameraController::new([0.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+        let pos_before = cc.position;
+        cc.update(1.0, &input_with_move(glam::Vec2::new(1.0, 0.0)), true, 8.0, 0.005);
+        assert!((cc.position[0] - (pos_before[0] - 8.0)).abs() < 0.001);
+        assert!((cc.position[2] - pos_before[2]).abs() < 0.001);
+    }
+
+    #[test]
+    fn test_move_vec_diagonal() {
+        let mut cc = CameraController::new([0.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+        let pos_before = cc.position;
+        let diag = glam::Vec2::new(1.0, 1.0).normalize();
+        cc.update(1.0, &input_with_move(diag), true, 8.0, 0.005);
+        let expected_dx = -diag.x * 8.0;
+        let expected_dz = diag.y * 8.0;
+        assert!((cc.position[0] - (pos_before[0] + expected_dx)).abs() < 0.001);
+        assert!((cc.position[2] - (pos_before[2] + expected_dz)).abs() < 0.001);
+    }
+
+    #[test]
+    fn test_vertical_up() {
+        let mut cc = CameraController::new([0.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+        let pos_before = cc.position;
+        cc.update(1.0, &input_with_vertical(1.0), true, 8.0, 0.005);
+        assert!((cc.position[1] - (pos_before[1] + 8.0)).abs() < 0.001);
+    }
+
+    #[test]
+    fn test_vertical_down() {
+        let mut cc = CameraController::new([0.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+        let pos_before = cc.position;
+        cc.update(1.0, &input_with_vertical(-1.0), true, 8.0, 0.005);
+        assert!((cc.position[1] - (pos_before[1] - 8.0)).abs() < 0.001);
+    }
+
+    #[test]
+    fn test_sprint() {
+        let mut cc = CameraController::new([0.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+        let pos_before = cc.position;
+        let mut input = input_with_move(glam::Vec2::new(0.0, 1.0));
+        input.sprint = true;
+        cc.update(1.0, &input, true, 8.0, 0.005);
+        assert!((cc.position[2] - (pos_before[2] + 24.0)).abs() < 0.001);
+    }
+}

@@ -550,7 +550,7 @@ impl App {
         renderer.set_focus_block(game_state.focus_block);
         renderer.set_sun_direction(game_state.sun_direction());
         renderer.set_fog_distance(game_state.config.fog_near, game_state.config.fog_far);
-        renderer.render_world(&mut encoder, &game_state.camera, &view);
+        renderer.render_world(&mut encoder, game_state.camera(), &view);
 
         // 2. egui render
         let mut world_type_change: Option<WorldType> = None;
@@ -759,9 +759,9 @@ fn draw_ui(
                     ui.label(
                         egui::RichText::new(format!(
                             "Pos: [{:.1}, {:.1}, {:.1}]",
-                            game_state.camera.position[0],
-                            game_state.camera.position[1],
-                            game_state.camera.position[2]
+                            game_state.camera().position[0],
+                            game_state.camera().position[1],
+                            game_state.camera().position[2]
                         ))
                         .color(egui::Color32::WHITE),
                     );

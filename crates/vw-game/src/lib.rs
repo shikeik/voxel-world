@@ -4,9 +4,12 @@
 //! 不依赖任何渲染引擎。
 
 use std::collections::HashSet;
-use vw_core::{BlockId, Chunk, WorldType, CHUNK_SIZE};
+use vw_core::{Chunk, WorldType, CHUNK_SIZE};
 use vw_mesh::{greedy_mesh_with_neighbors, Neighbors};
 use vw_render_api::{mesh_to_data, Camera, MeshData, Transform};
+
+pub mod camera;
+use crate::camera::{CameraController, yaw_to_compass};
 
 // ------------------------------------------------------------------
 // Frame Rate & Quality Configuration
@@ -245,7 +248,7 @@ pub struct RegenState {
 /// 游戏主状态。
 pub struct GameState {
     pub chunks: Vec<ChunkState>,
-    pub camera: Camera,
+    pub camera_controller: CameraController,
     pub config: GameConfig,
     pub frame_sleep_accumulator: f32,
     pub fps_display: f32,
@@ -256,9 +259,6 @@ pub struct GameState {
     pub time_of_day: f32,
     pub world_type: WorldType,
 
-    yaw: f32,
-    pitch: f32,
-    position: [f32; 3],
     fps_frames: u32,
     fps_timer: f32,
 
@@ -271,23 +271,11 @@ impl GameState {
         let world_type = WorldType::Flat;
         let chunks = Self::generate_chunks(world_type, &config);
 
-        // ---- Camera initial pose (-2, 12, -2) looking at (2, 12, 2) ----
-        let position = [-2.0, 12.0, -2.0];
-        let (yaw, pitch) = look_at(position, [2.0, 12.0, 2.0]);
-        let forward = forward_from_yaw_pitch(yaw, pitch);
-
-        let camera = Camera {
-            position,
-            forward,
-            up: [0.0, 1.0, 0.0],
-            fov: 75.0_f32.to_radians(),
-            near: 0.1,
-            far: 1000.0,
-        };
+        let camera_controller = CameraController::new([-2.0, 12.0, -2.0], [2.0, 12.0, 2.0]);
 
         Self {
             chunks,
-            camera,
+            camera_controller,
             config,
             frame_sleep_accumulator: 0.0,
             fps_display: 0.0,
@@ -295,9 +283,6 @@ impl GameState {
             focus_block: None,
             time_of_day: 8.0,
             world_type,
-            yaw,
-            pitch,
-            position,
             fps_frames: 0,
             fps_timer: 0.0,
             regen_state: None,
@@ -421,49 +406,17 @@ impl GameState {
             log::info!("[逗号] 光标切换: {}", if self.cursor_locked { "锁定" } else { "解锁" });
         }
 
-        // ---- Mouse look ----
-        // Android: 触摸滑动直接控制视角，不依赖 cursor_lock
-        let should_look = self.cursor_locked || cfg!(target_os = "android");
-        if should_look {
-                self.yaw -= input.mouse_delta[0] * self.config.mouse_sensitivity;
-            self.pitch += input.mouse_delta[1] * self.config.mouse_sensitivity;
-            let max_pitch = 89.0_f32.to_radians();
-            self.pitch = self.pitch.clamp(-max_pitch, max_pitch);
-        }
-
-        let forward = forward_from_yaw_pitch(self.yaw, self.pitch);
-
-        // ---- Move (WASD / joystick) ----
-        // 只有在光标锁定时才响应移动输入，避免 settings 展开时打字误触
-        if self.cursor_locked {
-            // 水平 forward（只看 yaw，忽略 pitch），避免看地下时 WASD 速度为 0
-            let forward_xz = {
-                let f = [self.yaw.sin(), 0.0, self.yaw.cos()];
-                let len = (f[0] * f[0] + f[2] * f[2]).sqrt();
-                if len > 0.001 { [f[0] / len, 0.0, f[2] / len] } else { [0.0, 0.0, 1.0] }
-            };
-            let right = right_vector_xz(forward);
-
-            let mut speed = self.config.move_speed * dt;
-            if input.sprint {
-                speed *= 3.0;
-            }
-            let move_xz = [
-                forward_xz[0] * input.move_vec.y + right[0] * input.move_vec.x,
-                0.0,
-                forward_xz[2] * input.move_vec.y + right[2] * input.move_vec.x,
-            ];
-            self.position[0] += move_xz[0] * speed;
-            self.position[2] += move_xz[2] * speed;
-            self.position[1] += input.vertical * speed;
-        }
-
-        // ---- Update camera ----
-        self.camera.position = self.position;
-        self.camera.forward = forward;
+        // ---- Camera update ----
+        self.camera_controller.update(
+            dt,
+            input,
+            self.cursor_locked,
+            self.config.move_speed,
+            self.config.mouse_sensitivity,
+        );
 
         // ---- DDA raycast for focus block ----
-        self.focus_block = self.raycast_focus(6.0);
+        self.focus_block = self.camera_controller.raycast_focus(&self.chunks, 6.0);
 
         // ---- Day/night cycle ----
         // 1 second real time = 0.5 hour game time (48s per full day)
@@ -482,96 +435,17 @@ impl GameState {
         [dx, dy, 0.2]
     }
 
-    fn get_block_world(&self, wx: i32, wy: i32, wz: i32) -> Option<BlockId> {
-        let cx = wx.div_euclid(CHUNK_SIZE as i32);
-        let cy = wy.div_euclid(CHUNK_SIZE as i32);
-        let cz = wz.div_euclid(CHUNK_SIZE as i32);
-        let chunk = self.chunks.iter().find(|c| {
-            c.chunk.cx == cx && c.chunk.cy == cy && c.chunk.cz == cz
-        })?;
-        let lx = wx.rem_euclid(CHUNK_SIZE as i32) as usize;
-        let ly = wy.rem_euclid(CHUNK_SIZE as i32) as usize;
-        let lz = wz.rem_euclid(CHUNK_SIZE as i32) as usize;
-        Some(chunk.chunk.get(lx, ly, lz))
-    }
-
-    fn raycast_focus(&self, max_dist: f32) -> Option<[i32; 3]> {
-        let origin = self.position;
-        let dir = self.camera.forward;
-        let dir_len = (dir[0]*dir[0] + dir[1]*dir[1] + dir[2]*dir[2]).sqrt();
-        if dir_len < 0.0001 {
-            return None;
-        }
-        let rd = [dir[0]/dir_len, dir[1]/dir_len, dir[2]/dir_len];
-
-        let mut map_pos = [origin[0].floor() as i32, origin[1].floor() as i32, origin[2].floor() as i32];
-
-        let step = [
-            if rd[0] > 0.0 { 1 } else { -1 },
-            if rd[1] > 0.0 { 1 } else { -1 },
-            if rd[2] > 0.0 { 1 } else { -1 },
-        ];
-
-        let t_delta = [
-            (1.0 / rd[0]).abs(),
-            (1.0 / rd[1]).abs(),
-            (1.0 / rd[2]).abs(),
-        ];
-
-        let mut t_max = [
-            if rd[0] > 0.0 {
-                (map_pos[0] as f32 + 1.0 - origin[0]) * t_delta[0]
-            } else {
-                (origin[0] - map_pos[0] as f32) * t_delta[0]
-            },
-            if rd[1] > 0.0 {
-                (map_pos[1] as f32 + 1.0 - origin[1]) * t_delta[1]
-            } else {
-                (origin[1] - map_pos[1] as f32) * t_delta[1]
-            },
-            if rd[2] > 0.0 {
-                (map_pos[2] as f32 + 1.0 - origin[2]) * t_delta[2]
-            } else {
-                (origin[2] - map_pos[2] as f32) * t_delta[2]
-            },
-        ];
-
-        let max_steps = ((max_dist * 3.0).ceil() as i32).max(1);
-        for _ in 0..max_steps {
-            if let Some(block) = self.get_block_world(map_pos[0], map_pos[1], map_pos[2]) {
-                if block != BlockId::AIR {
-                    return Some(map_pos);
-                }
-            }
-
-            if t_max[0] < t_max[1] {
-                if t_max[0] < t_max[2] {
-                    map_pos[0] += step[0];
-                    t_max[0] += t_delta[0];
-                } else {
-                    map_pos[2] += step[2];
-                    t_max[2] += t_delta[2];
-                }
-            } else {
-                if t_max[1] < t_max[2] {
-                    map_pos[1] += step[1];
-                    t_max[1] += t_delta[1];
-                } else {
-                    map_pos[2] += step[2];
-                    t_max[2] += t_delta[2];
-                }
-            }
-        }
-        None
-    }
-
     /// 格式化的 HUD 文本。
     pub fn yaw(&self) -> f32 {
-        self.yaw
+        self.camera_controller.yaw()
     }
 
     pub fn pitch(&self) -> f32 {
-        self.pitch
+        self.camera_controller.pitch()
+    }
+
+    pub fn camera(&self) -> &Camera {
+        &self.camera_controller.camera
     }
 
     pub fn hud_text(&self, real_fps: usize) -> String {
@@ -585,6 +459,7 @@ impl GameState {
             "VSync OFF"
         };
         let q = self.config.quality;
+        let pos = self.camera_controller.position();
         format!(
             "FPS: {} (Real) / {:.0} (Logic)\nMode: {} | {}\nQ:{:?} FXAA:{} Bloom:{} HDR:{}\nPos: [{:.1}, {:.1}, {:.1}]\nPitch: {:.1}°  Yaw: {:.1}°  {}",
             real_fps,
@@ -595,12 +470,12 @@ impl GameState {
             self.config.fxaa,
             self.config.bloom,
             self.config.hdr,
-            self.position[0],
-            self.position[1],
-            self.position[2],
-            self.pitch.to_degrees(),
-            self.yaw.to_degrees(),
-            yaw_to_compass(self.yaw),
+            pos[0],
+            pos[1],
+            pos[2],
+            self.camera_controller.pitch().to_degrees(),
+            self.camera_controller.yaw().to_degrees(),
+            yaw_to_compass(self.camera_controller.yaw()),
         )
     }
 }
@@ -673,165 +548,12 @@ fn mesh_chunk_state(chunk: &Chunk, neighbors: Neighbors<'_>, cx: i32, cy: i32, c
 }
 
 // ------------------------------------------------------------------
-// Helpers
-// ------------------------------------------------------------------
-
-fn look_at(pos: [f32; 3], target: [f32; 3]) -> (f32, f32) {
-    let dx = target[0] - pos[0];
-    let dy = target[1] - pos[1];
-    let dz = target[2] - pos[2];
-    let yaw = dx.atan2(dz);
-    let dist_xz = (dx * dx + dz * dz).sqrt();
-    let pitch = (-dy).atan2(dist_xz);
-    (yaw, pitch)
-}
-
-fn forward_from_yaw_pitch(yaw: f32, pitch: f32) -> [f32; 3] {
-    let cos_pitch = pitch.cos();
-    [yaw.sin() * cos_pitch, -pitch.sin(), yaw.cos() * cos_pitch]
-}
-
-fn right_vector_xz(forward: [f32; 3]) -> [f32; 3] {
-    // 与 Fyrox 保持一致: rotation * (-1, 0, 0)
-    let right = [-forward[2], 0.0, forward[0]];
-    let len = (right[0] * right[0] + right[2] * right[2]).sqrt();
-    if len > 0.001 {
-        [right[0] / len, 0.0, right[2] / len]
-    } else {
-        [1.0, 0.0, 0.0]
-    }
-}
-
-fn yaw_to_compass(yaw: f32) -> &'static str {
-    let deg = yaw.to_degrees() % 360.0;
-    let deg = if deg < 0.0 { deg + 360.0 } else { deg };
-    match deg {
-        0.0..=22.5 => "N",
-        22.5..=67.5 => "NE",
-        67.5..=112.5 => "E",
-        112.5..=157.5 => "SE",
-        157.5..=202.5 => "S",
-        202.5..=247.5 => "SW",
-        247.5..=292.5 => "W",
-        292.5..=337.5 => "NW",
-        _ => "N",
-    }
-}
-
-// ------------------------------------------------------------------
 // Tests
 // ------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn input_with_move(vec: glam::Vec2) -> InputState {
-        InputState {
-            move_vec: vec,
-            ..Default::default()
-        }
-    }
-
-    fn input_with_vertical(v: f32) -> InputState {
-        InputState {
-            vertical: v,
-            ..Default::default()
-        }
-    }
-
-    #[test]
-    fn test_move_vec_zero() {
-        let mut gs = GameState::new(GameConfig::default());
-        gs.yaw = 0.0;
-        gs.pitch = 0.0;
-        let pos_before = gs.position;
-        gs.update(1.0, &InputState::default());
-        assert!((gs.position[0] - pos_before[0]).abs() < 0.001);
-        assert!((gs.position[1] - pos_before[1]).abs() < 0.001);
-        assert!((gs.position[2] - pos_before[2]).abs() < 0.001);
-    }
-
-    #[test]
-    fn test_move_vec_forward() {
-        let mut gs = GameState::new(GameConfig::default());
-        gs.yaw = 0.0;
-        gs.pitch = 0.0;
-        gs.cursor_locked = true;
-        let pos_before = gs.position;
-        gs.update(1.0, &input_with_move(glam::Vec2::new(0.0, 1.0)));
-        let speed = GameConfig::default().move_speed;
-        // yaw=0 => forward_xz = [0,0,1]
-        assert!((gs.position[0] - pos_before[0]).abs() < 0.001);
-        assert!((gs.position[2] - (pos_before[2] + speed)).abs() < 0.001);
-    }
-
-    #[test]
-    fn test_move_vec_right() {
-        let mut gs = GameState::new(GameConfig::default());
-        gs.yaw = 0.0;
-        gs.pitch = 0.0;
-        gs.cursor_locked = true;
-        let pos_before = gs.position;
-        gs.update(1.0, &input_with_move(glam::Vec2::new(1.0, 0.0)));
-        let speed = GameConfig::default().move_speed;
-        // yaw=0 => forward=[0,0,1], right=[-1,0,0]
-        assert!((gs.position[0] - (pos_before[0] - speed)).abs() < 0.001);
-        assert!((gs.position[2] - pos_before[2]).abs() < 0.001);
-    }
-
-    #[test]
-    fn test_move_vec_diagonal() {
-        let mut gs = GameState::new(GameConfig::default());
-        gs.yaw = 0.0;
-        gs.pitch = 0.0;
-        gs.cursor_locked = true;
-        let pos_before = gs.position;
-        // 已归一化的对角向量
-        let diag = glam::Vec2::new(1.0, 1.0).normalize();
-        gs.update(1.0, &input_with_move(diag));
-        // move_xz = [0*diag.y + (-1)*diag.x, 0, 1*diag.y + 0*diag.x]
-        //         = [-diag.x, 0, diag.y]
-        let speed = GameConfig::default().move_speed;
-        let expected_dx = -diag.x * speed;
-        let expected_dz = diag.y * speed;
-        assert!((gs.position[0] - (pos_before[0] + expected_dx)).abs() < 0.001);
-        assert!((gs.position[2] - (pos_before[2] + expected_dz)).abs() < 0.001);
-    }
-
-    #[test]
-    fn test_vertical_up() {
-        let mut gs = GameState::new(GameConfig::default());
-        gs.cursor_locked = true;
-        let pos_before = gs.position;
-        let speed = GameConfig::default().move_speed;
-        gs.update(1.0, &input_with_vertical(1.0));
-        assert!((gs.position[1] - (pos_before[1] + speed)).abs() < 0.001);
-    }
-
-    #[test]
-    fn test_vertical_down() {
-        let mut gs = GameState::new(GameConfig::default());
-        gs.cursor_locked = true;
-        let pos_before = gs.position;
-        let speed = GameConfig::default().move_speed;
-        gs.update(1.0, &input_with_vertical(-1.0));
-        assert!((gs.position[1] - (pos_before[1] - speed)).abs() < 0.001);
-    }
-
-    #[test]
-    fn test_sprint() {
-        let mut gs = GameState::new(GameConfig::default());
-        gs.yaw = 0.0;
-        gs.pitch = 0.0;
-        gs.cursor_locked = true;
-        let pos_before = gs.position;
-        let mut input = input_with_move(glam::Vec2::new(0.0, 1.0));
-        input.sprint = true;
-        gs.update(1.0, &input);
-        let speed = GameConfig::default().move_speed * 3.0;
-        assert!((gs.position[2] - (pos_before[2] + speed)).abs() < 0.001);
-    }
 
     #[test]
     fn test_key_comma_toggles_cursor_lock() {
