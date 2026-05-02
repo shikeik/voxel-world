@@ -158,6 +158,14 @@ pub struct InputState {
     pub keys_down: HashSet<KeyCode>,
     pub keys_pressed: HashSet<KeyCode>,
     pub mouse_delta: [f32; 2],
+    /// 水平移动向量（游戏坐标系，已归一化）。
+    /// x+: 右, x-: 左
+    /// y+: 前, y-: 后
+    pub move_vec: glam::Vec2,
+    /// 垂直移动：+1=上升, -1=下降, 0=静止
+    pub vertical: f32,
+    /// 是否冲刺
+    pub sprint: bool,
 }
 
 impl InputState {
@@ -506,33 +514,19 @@ impl GameState {
         };
         let right = right_vector_xz(forward);
 
-        // ---- WASD move (with Shift sprint) ----
+        // ---- Move (WASD / joystick) ----
         let mut speed = 5.0 * dt;
-        if input.is_key_down(KeyCode::ShiftLeft) || input.is_key_down(KeyCode::ShiftRight) {
+        if input.sprint {
             speed *= 2.5;
         }
-        if input.is_key_down(KeyCode::W) {
-            self.position[0] += forward_xz[0] * speed;
-            self.position[2] += forward_xz[2] * speed;
-        }
-        if input.is_key_down(KeyCode::S) {
-            self.position[0] -= forward_xz[0] * speed;
-            self.position[2] -= forward_xz[2] * speed;
-        }
-        if input.is_key_down(KeyCode::A) {
-            self.position[0] -= right[0] * speed;
-            self.position[2] -= right[2] * speed;
-        }
-        if input.is_key_down(KeyCode::D) {
-            self.position[0] += right[0] * speed;
-            self.position[2] += right[2] * speed;
-        }
-        if input.is_key_down(KeyCode::Space) {
-            self.position[1] += speed;
-        }
-        if input.is_key_down(KeyCode::ControlLeft) || input.is_key_down(KeyCode::ControlRight) {
-            self.position[1] -= speed;
-        }
+        let move_xz = [
+            forward_xz[0] * input.move_vec.y + right[0] * input.move_vec.x,
+            0.0,
+            forward_xz[2] * input.move_vec.y + right[2] * input.move_vec.x,
+        ];
+        self.position[0] += move_xz[0] * speed;
+        self.position[2] += move_xz[2] * speed;
+        self.position[1] += input.vertical * speed;
 
         // ---- Update camera ----
         self.camera.position = self.position;
