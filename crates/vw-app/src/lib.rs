@@ -42,6 +42,7 @@ async fn web_run() {
     let window = event_loop
         .create_window(Window::default_attributes().with_inner_size(PhysicalSize::new(1280, 720)))
         .unwrap_or_else(|e| panic!("Failed to create window: {:?}", e));
+    #[allow(deprecated)]
 
     // Attach canvas to DOM
     {
@@ -56,7 +57,7 @@ async fn web_run() {
         body.append_child(&canvas).unwrap();
     }
 
-    let mut app = App::new_async(window).await;
+    let app = App::new_async(window).await;
     event_loop.spawn_app(app);
 }
 
@@ -66,6 +67,7 @@ pub fn desktop_main() {
     {
         let event_loop = EventLoop::new().unwrap();
         event_loop.set_control_flow(winit::event_loop::ControlFlow::Poll);
+        #[allow(deprecated)]
         let window = event_loop
             .create_window(Window::default_attributes().with_inner_size(PhysicalSize::new(1280, 720)))
             .unwrap();
@@ -131,7 +133,7 @@ impl App {
         let egui_renderer =
             egui_wgpu::Renderer::new(renderer.device(), surface_format, None, 1, false);
 
-        let mut app = Self {
+        let app = Self {
             window: Some(window),
             renderer: Some(renderer),
             game_state: Some(game_state),
