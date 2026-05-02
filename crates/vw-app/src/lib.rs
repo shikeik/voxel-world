@@ -1,6 +1,6 @@
 //! vw-app — 共用应用逻辑（winit + wgpu + egui）。
 //!
-//! 被 vw-web（WebAssembly）和 vw-client（桌面端）共用。
+//! 被 vw-web（WebAssembly）、vw-client（桌面端）和 vw-android（Android）共用。
 //! 平台特定代码（入口、canvas 挂载）由调用方处理。
 
 use std::sync::Arc;
@@ -12,6 +12,8 @@ use winit::{
     keyboard::{KeyCode as WinitKeyCode, PhysicalKey},
     window::{Window, WindowId},
 };
+#[cfg(target_os = "android")]
+use winit::event_loop::EventLoopBuilder;
 use vw_game::{FrameRateConfig, GameState, InputState, KeyCode};
 use vw_core::WorldType;
 use vw_render_wgpu::WgpuRenderer;
@@ -36,13 +38,19 @@ pub fn web_main() {
     }
 }
 
+fn default_window_attrs() -> winit::window::WindowAttributes {
+    Window::default_attributes()
+        .with_title("Voxel World — wgpu")
+        .with_inner_size(PhysicalSize::new(1280, 720))
+}
+
 #[cfg(target_arch = "wasm32")]
 async fn web_run() {
     let event_loop = EventLoop::new().unwrap();
-    let window = event_loop
-        .create_window(Window::default_attributes().with_inner_size(PhysicalSize::new(1280, 720)))
-        .unwrap_or_else(|e| panic!("Failed to create window: {:?}", e));
     #[allow(deprecated)]
+    let window = event_loop
+        .create_window(default_window_attrs())
+        .unwrap_or_else(|e| panic!("Failed to create window: {:?}", e));
 
     // Attach canvas to DOM
     {
@@ -69,7 +77,7 @@ pub fn desktop_main() {
         event_loop.set_control_flow(winit::event_loop::ControlFlow::Poll);
         #[allow(deprecated)]
         let window = event_loop
-            .create_window(Window::default_attributes().with_inner_size(PhysicalSize::new(1280, 720)))
+            .create_window(default_window_attrs())
             .unwrap();
         let mut app = pollster::block_on(App::new_async(window));
         event_loop.run_app(&mut app).unwrap();
@@ -78,6 +86,22 @@ pub fn desktop_main() {
     {
         panic!("desktop_main() should only be called on non-wasm target");
     }
+}
+
+/// Android 入口：延迟初始化（resumed 时创建 window/renderer）。
+#[cfg(target_os = "android")]
+pub fn android_main(android_app: android_activity::AndroidApp) {
+    android_logger::init_once(
+        android_logger::Config::default()
+            .with_max_level(log::LevelFilter::Info),
+    );
+    use winit::platform::android::EventLoopBuilderExtAndroid;
+    let mut builder = EventLoopBuilder::default();
+    builder.with_android_app(android_app);
+    let event_loop = builder.build().unwrap();
+    event_loop.set_control_flow(winit::event_loop::ControlFlow::Poll);
+    let mut app = App::new();
+    event_loop.run_app(&mut app).unwrap();
 }
 
 // ------------------------------------------------------------------
@@ -102,8 +126,31 @@ pub struct App {
 }
 
 impl App {
+    /// Android 用：空初始化，延迟在 resumed 里创建资源。
+    pub fn new() -> Self {
+        Self {
+            window: None,
+            renderer: None,
+            game_state: None,
+            input_state: InputState::default(),
+            last_update: web_time::Instant::now(),
+            title_timer: 0.0,
+            real_fps_frames: 0,
+            real_fps_timer: 0.0,
+            real_fps_display: 0,
+            egui_ctx: egui::Context::default(),
+            egui_winit: None,
+            egui_renderer: None,
+        }
+    }
+
     pub async fn new_async(window: Window) -> Self {
-        let window = Arc::new(window);
+        let mut app = Self::new();
+        app.init_async(Arc::new(window)).await;
+        app
+    }
+
+    async fn init_async(&mut self, window: Arc<Window>) {
         let mut renderer = WgpuRenderer::new(window.clone()).await;
         let surface_format = renderer.surface_format();
 
@@ -119,10 +166,9 @@ impl App {
             chunk.render_handle = handle.0;
         }
 
-        let egui_ctx = egui::Context::default();
-        let viewport_id = egui_ctx.viewport_id();
+        let viewport_id = self.egui_ctx.viewport_id();
         let egui_winit = egui_winit::State::new(
-            egui_ctx.clone(),
+            self.egui_ctx.clone(),
             viewport_id,
             &window,
             None,
@@ -133,22 +179,13 @@ impl App {
         let egui_renderer =
             egui_wgpu::Renderer::new(renderer.device(), surface_format, None, 1, false);
 
-        let app = Self {
-            window: Some(window),
-            renderer: Some(renderer),
-            game_state: Some(game_state),
-            input_state: InputState::default(),
-            last_update: web_time::Instant::now(),
-            title_timer: 0.0,
-            real_fps_frames: 0,
-            real_fps_timer: 0.0,
-            real_fps_display: 0,
-            egui_ctx,
-            egui_winit: Some(egui_winit),
-            egui_renderer: Some(egui_renderer),
-        };
-        app.update_cursor_lock();
-        app
+        self.window = Some(window);
+        self.renderer = Some(renderer);
+        self.game_state = Some(game_state);
+        self.egui_winit = Some(egui_winit);
+        self.egui_renderer = Some(egui_renderer);
+        self.last_update = web_time::Instant::now();
+        self.update_cursor_lock();
     }
 
     fn update_cursor_lock(&self) {
@@ -166,8 +203,24 @@ impl App {
 }
 
 impl ApplicationHandler for App {
-    fn resumed(&mut self, _event_loop: &ActiveEventLoop) {
-        // All initialization is done in new_async; on wasm resumed may fire multiple times.
+    #[allow(unused_variables)]
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        // Desktop/Web: already initialized in new_async.
+        // Android: delay-initialize on first resumed (may fire multiple times on lifecycle changes).
+        #[cfg(target_os = "android")]
+        {
+            if self.window.is_some() {
+                return;
+            }
+            let window = match event_loop.create_window(default_window_attrs()) {
+                Ok(w) => Arc::new(w),
+                Err(e) => {
+                    log::error!("Failed to create window: {:?}", e);
+                    return;
+                }
+            };
+            pollster::block_on(self.init_async(window.clone()));
+        }
     }
 
     fn window_event(
@@ -386,18 +439,34 @@ impl App {
 
         self.input_state.clear_frame();
 
-        // Handle world type change after egui render
+        // Handle world type change after egui render — start incremental regeneration
         if let Some(new_world_type) = world_type_change {
             if let Some(game_state) = &mut self.game_state {
                 if let Some(renderer) = &mut self.renderer {
-                    game_state.regenerate_world(new_world_type);
+                    game_state.start_regenerate(new_world_type);
                     renderer.clear_chunk_meshes();
-                    for chunk in &mut game_state.chunks {
+                }
+            }
+        }
+
+        // Incremental chunk mesh generation — process a small batch per frame
+        if let Some(game_state) = &mut self.game_state {
+            if game_state.is_regenerating() {
+                if let Some(renderer) = &mut self.renderer {
+                    const BATCH_SIZE: usize = 16;
+                    let (done, total) = game_state.regenerate_step(BATCH_SIZE);
+                    // Upload newly generated chunks to GPU
+                    let start_idx = done.saturating_sub(BATCH_SIZE);
+                    for i in start_idx..done {
+                        let chunk = &mut game_state.chunks[i];
                         if chunk.mesh_data.indices.is_empty() {
                             continue;
                         }
                         let handle = renderer.upload_chunk_mesh(&chunk.mesh_data, &chunk.transform);
                         chunk.render_handle = handle.0;
+                    }
+                    if done >= total {
+                        log::info!("World regeneration complete: {} chunks", total);
                     }
                 }
             }
