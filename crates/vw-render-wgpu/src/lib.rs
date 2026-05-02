@@ -39,7 +39,8 @@ pub struct WgpuRenderer {
     #[allow(dead_code)]
     shadow_sampler: wgpu::Sampler,
     light_mvp_buffer: wgpu::Buffer,
-    shadow_bind_group: wgpu::BindGroup,
+    shadow_mvp_bind_group: wgpu::BindGroup,
+    shadow_map_bind_group: wgpu::BindGroup,
     shadow_pipeline: wgpu::RenderPipeline,
 }
 
@@ -324,9 +325,35 @@ impl WgpuRenderer {
             mapped_at_creation: false,
         });
 
-        let shadow_bind_group_layout =
+        // Shadow MVP bind group (used by shadow pass, no texture)
+        let shadow_mvp_bind_group_layout =
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("shadow_bind_group_layout"),
+                label: Some("shadow_mvp_bind_group_layout"),
+                entries: &[wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                }],
+            });
+
+        let shadow_mvp_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("shadow_mvp_bind_group"),
+            layout: &shadow_mvp_bind_group_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: light_mvp_buffer.as_entire_binding(),
+            }],
+        });
+
+        // Shadow map bind group (used by main pass fragment shader)
+        let shadow_map_bind_group_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("shadow_map_bind_group_layout"),
                 entries: &[
                     wgpu::BindGroupLayoutEntry {
                         binding: 0,
@@ -357,9 +384,9 @@ impl WgpuRenderer {
                 ],
             });
 
-        let shadow_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("shadow_bind_group"),
-            layout: &shadow_bind_group_layout,
+        let shadow_map_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("shadow_map_bind_group"),
+            layout: &shadow_map_bind_group_layout,
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
@@ -380,7 +407,7 @@ impl WgpuRenderer {
         let shadow_pipeline_layout =
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("shadow_pipeline_layout"),
-                bind_group_layouts: &[&shadow_bind_group_layout],
+                bind_group_layouts: &[&shadow_mvp_bind_group_layout],
                 push_constant_ranges: &[],
             });
 
@@ -454,7 +481,7 @@ impl WgpuRenderer {
         let main_pipeline_layout =
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("main_pipeline_layout"),
-                bind_group_layouts: &[&camera_bind_group_layout, &shadow_bind_group_layout],
+                bind_group_layouts: &[&camera_bind_group_layout, &shadow_map_bind_group_layout],
                 push_constant_ranges: &[],
             });
 
@@ -533,7 +560,8 @@ impl WgpuRenderer {
             shadow_view,
             shadow_sampler,
             light_mvp_buffer,
-            shadow_bind_group,
+            shadow_mvp_bind_group,
+            shadow_map_bind_group,
             shadow_pipeline,
         }
     }
@@ -646,7 +674,7 @@ impl WgpuRenderer {
             });
 
             shadow_pass.set_pipeline(&self.shadow_pipeline);
-            shadow_pass.set_bind_group(0, &self.shadow_bind_group, &[]);
+            shadow_pass.set_bind_group(0, &self.shadow_mvp_bind_group, &[]);
 
             for mesh in self.chunk_meshes.values() {
                 shadow_pass.set_vertex_buffer(0, mesh.vertex_buffer.slice(..));
@@ -687,7 +715,7 @@ impl WgpuRenderer {
 
             render_pass.set_pipeline(&self.pipeline);
             render_pass.set_bind_group(0, &self.camera_bind_group, &[]);
-            render_pass.set_bind_group(1, &self.shadow_bind_group, &[]);
+            render_pass.set_bind_group(1, &self.shadow_map_bind_group, &[]);
 
             for mesh in self.chunk_meshes.values() {
                 render_pass.set_vertex_buffer(0, mesh.vertex_buffer.slice(..));
