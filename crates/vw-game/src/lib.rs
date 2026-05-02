@@ -9,7 +9,9 @@ use vw_mesh::{greedy_mesh_with_neighbors, Neighbors};
 use vw_render_api::{mesh_to_data, Camera, MeshData, Transform};
 
 pub mod camera;
+pub mod day_night;
 use crate::camera::{CameraController, yaw_to_compass};
+use crate::day_night::DayNightCycle;
 
 // ------------------------------------------------------------------
 // Frame Rate & Quality Configuration
@@ -255,8 +257,7 @@ pub struct GameState {
     pub cursor_locked: bool,
     /// DDA 射线命中方块（世界坐标），None 表示未命中。
     pub focus_block: Option<[i32; 3]>,
-    /// 游戏内时间 0.0~24.0（小时）。
-    pub time_of_day: f32,
+    pub day_night: DayNightCycle,
     pub world_type: WorldType,
 
     fps_frames: u32,
@@ -281,7 +282,7 @@ impl GameState {
             fps_display: 0.0,
             cursor_locked: false,
             focus_block: None,
-            time_of_day: 8.0,
+            day_night: DayNightCycle::new(8.0),
             world_type,
             fps_frames: 0,
             fps_timer: 0.0,
@@ -419,20 +420,7 @@ impl GameState {
         self.focus_block = self.camera_controller.raycast_focus(&self.chunks, 6.0);
 
         // ---- Day/night cycle ----
-        // 1 second real time = 0.5 hour game time (48s per full day)
-        self.time_of_day += dt * 0.5;
-        if self.time_of_day >= 24.0 {
-            self.time_of_day -= 24.0;
-        }
-    }
-
-    /// 当前太阳方向（用于阴影和光照）。
-    pub fn sun_direction(&self) -> [f32; 3] {
-        // Angle: 6:00 = east (0 rad), 12:00 = overhead (pi/2), 18:00 = west (pi), 24:00 = below (3pi/2)
-        let angle = ((self.time_of_day - 6.0) / 24.0) * std::f32::consts::TAU;
-        let dx = angle.cos();
-        let dy = -angle.sin();
-        [dx, dy, 0.2]
+        self.day_night.update(dt);
     }
 
     /// 格式化的 HUD 文本。

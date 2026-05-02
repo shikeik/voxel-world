@@ -548,7 +548,7 @@ impl App {
 
         // 1. World render (shadow + main)
         renderer.set_focus_block(game_state.focus_block);
-        renderer.set_sun_direction(game_state.sun_direction());
+        renderer.set_sun_direction(game_state.day_night.sun_direction());
         renderer.set_fog_distance(game_state.config.fog_near, game_state.config.fog_far);
         renderer.render_world(&mut encoder, game_state.camera(), &view);
 
@@ -875,7 +875,7 @@ fn settings_contents(
     });
     ui.separator();
     ui.label(
-        egui::RichText::new(format!("Time: {:.1}h", game_state.time_of_day))
+        egui::RichText::new(format!("Time: {:.1}h", game_state.day_night.time_of_day))
             .color(egui::Color32::LIGHT_GRAY),
     );
 
