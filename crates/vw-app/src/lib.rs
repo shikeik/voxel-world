@@ -192,12 +192,14 @@ impl App {
         let Some(window) = &self.window else { return };
         let Some(game_state) = &self.game_state else { return };
         use winit::window::CursorGrabMode;
-        let mode = if game_state.cursor_locked {
-            CursorGrabMode::Locked
+        if game_state.cursor_locked {
+            // Try Locked first (hides cursor, raw input), fallback to Confined if unsupported.
+            if window.set_cursor_grab(CursorGrabMode::Locked).is_err() {
+                let _ = window.set_cursor_grab(CursorGrabMode::Confined);
+            }
         } else {
-            CursorGrabMode::None
-        };
-        let _ = window.set_cursor_grab(mode);
+            let _ = window.set_cursor_grab(CursorGrabMode::None);
+        }
         window.set_cursor_visible(!game_state.cursor_locked);
     }
 }
