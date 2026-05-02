@@ -4,7 +4,7 @@
 
 use fyrox::{
     core::{
-        algebra::{Matrix4, UnitQuaternion, Vector2, Vector3},
+        algebra::{UnitQuaternion, Vector2, Vector3},
         color::Color,
         pool::Handle,
         reflect::prelude::*,
@@ -27,11 +27,12 @@ use fyrox::{
         Scene,
     },
 };
-use fyrox_impl::scene::mesh::surface::{SurfaceBuilder, SurfaceData, SurfaceResource};
+use fyrox_impl::scene::mesh::surface::{SurfaceBuilder, SurfaceResource};
 use fyrox_resource::untyped::ResourceKind;
 
-// use vw_core::{BlockId, Chunk};
-// use vw_mesh::greedy_mesh;
+use vw_core::Chunk;
+use vw_mesh::greedy_mesh;
+use vw_render_fyrox::mesh_to_surface_data;
 
 #[cfg(not(target_arch = "wasm32"))]
 use winit::dpi::PhysicalPosition;
@@ -108,6 +109,19 @@ impl VoxelPlugin {
         graph.set_global_rotation(self.camera, yaw_q * pitch_q);
     }
 
+    /// 计算从 `pos` 看向 `target` 所需的 yaw 和 pitch（弧度）。
+    /// yaw: Y轴旋转，0 表示看向 +Z，正值逆时针。
+    /// pitch: X轴旋转，0 表示水平，正值向上看。
+    fn look_at(pos: Vector3<f32>, target: Vector3<f32>) -> (f32, f32) {
+        let dx = target.x - pos.x;
+        let dy = target.y - pos.y;
+        let dz = target.z - pos.z;
+        let yaw = dx.atan2(dz);
+        let dist_xz = (dx * dx + dz * dz).sqrt();
+        let pitch = (-dy).atan2(dist_xz);
+        (yaw, pitch)
+    }
+
     fn yaw_to_compass(&self) -> &'static str {
         let deg = self.yaw.to_degrees() % 360.0;
         let deg = if deg < 0.0 { deg + 360.0 } else { deg };
@@ -154,10 +168,13 @@ impl Plugin for VoxelPlugin {
         fyrox::core::log::Log::info("[vw-game] init() start");
         let mut scene = Scene::new();
 
-        // Camera
-        self.position = Vector3::new(7.0, 32.0, 7.0);
-        self.yaw = 0.0;
-        self.pitch = 89.0f32.to_radians();
+        let (w, h, d) = (2.0, 12.0, 2.0);
+        // Camera — 参照 vox-sandbox 项目: (-2, 8, -2), 看向 (2, 8, 2)
+        self.position = Vector3::new(-w, h, -d);
+        let target = Vector3::new(w, h, d);
+        let (yaw, pitch) = Self::look_at(self.position, target);
+        self.yaw = yaw;
+        self.pitch = pitch;
 
         let camera_node = CameraBuilder::new(
             BaseBuilder::new().with_local_transform(
@@ -184,34 +201,50 @@ impl Plugin for VoxelPlugin {
         )
         .build(&mut scene.graph);
 
-        // Test cube
-        let cube_transform =
-            Matrix4::new_translation(&Vector3::new(7.0, 16.0, 7.0))
-                * Matrix4::new_nonuniform_scaling(&Vector3::new(2.0, 2.0, 2.0));
-        let cube_data = SurfaceData::make_cube(cube_transform);
-        let mut cube_material = Material::standard();
-        use fyrox::core::ImmutableString;
-        use fyrox::material::MaterialProperty;
-        cube_material.set_property(
-            ImmutableString::from("diffuseColor"),
-            MaterialProperty::Color(Color::RED),
-        );
-        let cube_material_res = MaterialResource::new_ok(
-            Uuid::new_v4(),
-            ResourceKind::Embedded,
-            cube_material,
-        );
-        MeshBuilder::new(BaseBuilder::new())
-            .with_surfaces(vec![
-                SurfaceBuilder::new(SurfaceResource::new_ok(
+        // Terrain chunks: 4x4 grid at cy=0
+        const CHUNK_GRID: i32 = 4;
+        for cz in 0..CHUNK_GRID {
+            for cx in 0..CHUNK_GRID {
+                let mut chunk = Chunk::new(cx, 0, cz);
+                chunk.generate_terrain();
+                let mesh = greedy_mesh(&chunk);
+                if mesh.is_empty() {
+                    continue;
+                }
+                let chunk_data = mesh_to_surface_data(&mesh);
+                let mut chunk_material = Material::standard();
+                use fyrox::core::ImmutableString;
+                use fyrox::material::MaterialProperty;
+                chunk_material.set_property(
+                    ImmutableString::from("diffuseColor"),
+                    MaterialProperty::Color(Color::from_rgba(120, 180, 80, 255)),
+                );
+                let chunk_material_res = MaterialResource::new_ok(
                     Uuid::new_v4(),
                     ResourceKind::Embedded,
-                    cube_data,
+                    chunk_material,
+                );
+                MeshBuilder::new(BaseBuilder::new().with_local_transform(
+                    TransformBuilder::new()
+                        .with_local_position(Vector3::new(
+                            (cx * 16) as f32,
+                            0.0,
+                            (cz * 16) as f32,
+                        ))
+                        .build(),
                 ))
-                .with_material(cube_material_res)
-                .build(),
-            ])
-            .build(&mut scene.graph);
+                .with_surfaces(vec![
+                    SurfaceBuilder::new(SurfaceResource::new_ok(
+                        Uuid::new_v4(),
+                        ResourceKind::Embedded,
+                        chunk_data,
+                    ))
+                    .with_material(chunk_material_res)
+                    .build(),
+                ])
+                .build(&mut scene.graph);
+            }
+        }
 
         self.scene = context.scenes.add(scene);
 
