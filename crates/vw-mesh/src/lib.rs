@@ -84,159 +84,77 @@ pub fn greedy_mesh(chunk: &Chunk) -> Mesh {
 /// - Handle transparent blocks separately (no face culling between transparent neighbors)
 pub fn greedy_mesh_with_neighbors(chunk: &Chunk, neighbors: Neighbors<'_>) -> Mesh {
     let mut mesh = Mesh::default();
-    const S: usize = CHUNK_SIZE;
-
-    // North (+Z)
-    let north_neighbor = neighbors[0];
-    for z in 0..S {
-        let mut grid = [[BlockId::AIR; S]; S];
-        for y in 0..S {
-            for x in 0..S {
-                let b = chunk.get(x, y, z);
-                if b == BlockId::AIR {
-                    continue;
-                }
-                let exposed = if z == S - 1 {
-                    north_neighbor.map_or(true, |n| n.get(x, y, 0) == BlockId::AIR)
-                } else {
-                    chunk.get(x, y, z + 1) == BlockId::AIR
-                };
-                if exposed {
-                    grid[y][x] = b;
-                }
-            }
-        }
-        greedy_merge_2d(&mut grid, |x, y, w, h, block| {
-            emit_indexed_quad(&mut mesh, x, y, z, w, h, Face::North, block);
-        });
+    for face in Face::ALL {
+        mesh_one_face(&mut mesh, chunk, neighbors[face as usize], face);
     }
-
-    // South (-Z)
-    let south_neighbor = neighbors[1];
-    for z in 0..S {
-        let mut grid = [[BlockId::AIR; S]; S];
-        for y in 0..S {
-            for x in 0..S {
-                let b = chunk.get(x, y, z);
-                if b == BlockId::AIR {
-                    continue;
-                }
-                let exposed = if z == 0 {
-                    south_neighbor.map_or(true, |n| n.get(x, y, S - 1) == BlockId::AIR)
-                } else {
-                    chunk.get(x, y, z - 1) == BlockId::AIR
-                };
-                if exposed {
-                    grid[y][x] = b;
-                }
-            }
-        }
-        greedy_merge_2d(&mut grid, |x, y, w, h, block| {
-            emit_indexed_quad(&mut mesh, x, y, z, w, h, Face::South, block);
-        });
-    }
-
-    // East (+X)
-    let east_neighbor = neighbors[2];
-    for x in 0..S {
-        let mut grid = [[BlockId::AIR; S]; S];
-        for y in 0..S {
-            for z in 0..S {
-                let b = chunk.get(x, y, z);
-                if b == BlockId::AIR {
-                    continue;
-                }
-                let exposed = if x == S - 1 {
-                    east_neighbor.map_or(true, |n| n.get(0, y, z) == BlockId::AIR)
-                } else {
-                    chunk.get(x + 1, y, z) == BlockId::AIR
-                };
-                if exposed {
-                    grid[y][z] = b;
-                }
-            }
-        }
-        greedy_merge_2d(&mut grid, |z, y, w, h, block| {
-            emit_indexed_quad(&mut mesh, x, y, z, w, h, Face::East, block);
-        });
-    }
-
-    // West (-X)
-    let west_neighbor = neighbors[3];
-    for x in 0..S {
-        let mut grid = [[BlockId::AIR; S]; S];
-        for y in 0..S {
-            for z in 0..S {
-                let b = chunk.get(x, y, z);
-                if b == BlockId::AIR {
-                    continue;
-                }
-                let exposed = if x == 0 {
-                    west_neighbor.map_or(true, |n| n.get(S - 1, y, z) == BlockId::AIR)
-                } else {
-                    chunk.get(x - 1, y, z) == BlockId::AIR
-                };
-                if exposed {
-                    grid[y][z] = b;
-                }
-            }
-        }
-        greedy_merge_2d(&mut grid, |z, y, w, h, block| {
-            emit_indexed_quad(&mut mesh, x, y, z, w, h, Face::West, block);
-        });
-    }
-
-    // Up (+Y)
-    let up_neighbor = neighbors[4];
-    for y in 0..S {
-        let mut grid = [[BlockId::AIR; S]; S];
-        for z in 0..S {
-            for x in 0..S {
-                let b = chunk.get(x, y, z);
-                if b == BlockId::AIR {
-                    continue;
-                }
-                let exposed = if y == S - 1 {
-                    up_neighbor.map_or(true, |n| n.get(x, 0, z) == BlockId::AIR)
-                } else {
-                    chunk.get(x, y + 1, z) == BlockId::AIR
-                };
-                if exposed {
-                    grid[z][x] = b;
-                }
-            }
-        }
-        greedy_merge_2d(&mut grid, |x, z, w, h, block| {
-            emit_indexed_quad(&mut mesh, x, y, z, w, h, Face::Up, block);
-        });
-    }
-
-    // Down (-Y)
-    let down_neighbor = neighbors[5];
-    for y in 0..S {
-        let mut grid = [[BlockId::AIR; S]; S];
-        for z in 0..S {
-            for x in 0..S {
-                let b = chunk.get(x, y, z);
-                if b == BlockId::AIR {
-                    continue;
-                }
-                let exposed = if y == 0 {
-                    down_neighbor.map_or(true, |n| n.get(x, S - 1, z) == BlockId::AIR)
-                } else {
-                    chunk.get(x, y - 1, z) == BlockId::AIR
-                };
-                if exposed {
-                    grid[z][x] = b;
-                }
-            }
-        }
-        greedy_merge_2d(&mut grid, |x, z, w, h, block| {
-            emit_indexed_quad(&mut mesh, x, y, z, w, h, Face::Down, block);
-        });
-    }
-
     mesh
+}
+
+/// 为单个面方向生成 mesh。
+///
+/// 通用化 6 个面的扫描逻辑：外层遍历面法线轴，内层扫描另外两轴。
+/// 用 `match face` 处理不同面的坐标映射差异。
+fn mesh_one_face(mesh: &mut Mesh, chunk: &Chunk, neighbor: Option<&Chunk>, face: Face) {
+    const S: usize = CHUNK_SIZE;
+    for slice in 0..S {
+        let mut grid = [[BlockId::AIR; S]; S];
+        for a in 0..S {
+            for b in 0..S {
+                let (x, y, z) = match face {
+                    Face::North | Face::South => (b, a, slice),
+                    Face::East | Face::West => (slice, a, b),
+                    Face::Up | Face::Down => (b, slice, a),
+                };
+                let block_id = chunk.get(x, y, z);
+                if block_id == BlockId::AIR {
+                    continue;
+                }
+                let exposed = match face {
+                    Face::North => if slice == S - 1 {
+                        neighbor.map_or(true, |n| n.get(b, a, 0) == BlockId::AIR)
+                    } else {
+                        chunk.get(b, a, slice + 1) == BlockId::AIR
+                    },
+                    Face::South => if slice == 0 {
+                        neighbor.map_or(true, |n| n.get(b, a, S - 1) == BlockId::AIR)
+                    } else {
+                        chunk.get(b, a, slice - 1) == BlockId::AIR
+                    },
+                    Face::East => if slice == S - 1 {
+                        neighbor.map_or(true, |n| n.get(0, a, b) == BlockId::AIR)
+                    } else {
+                        chunk.get(slice + 1, a, b) == BlockId::AIR
+                    },
+                    Face::West => if slice == 0 {
+                        neighbor.map_or(true, |n| n.get(S - 1, a, b) == BlockId::AIR)
+                    } else {
+                        chunk.get(slice - 1, a, b) == BlockId::AIR
+                    },
+                    Face::Up => if slice == S - 1 {
+                        neighbor.map_or(true, |n| n.get(b, 0, a) == BlockId::AIR)
+                    } else {
+                        chunk.get(b, slice + 1, a) == BlockId::AIR
+                    },
+                    Face::Down => if slice == 0 {
+                        neighbor.map_or(true, |n| n.get(b, S - 1, a) == BlockId::AIR)
+                    } else {
+                        chunk.get(b, slice - 1, a) == BlockId::AIR
+                    },
+                };
+                if exposed {
+                    grid[a][b] = block_id;
+                }
+            }
+        }
+        greedy_merge_2d(&mut grid, |u, v, w, h, block| match face {
+            Face::North => emit_indexed_quad(mesh, u, v, slice, w, h, Face::North, block),
+            Face::South => emit_indexed_quad(mesh, u, v, slice, w, h, Face::South, block),
+            Face::East => emit_indexed_quad(mesh, slice, v, u, w, h, Face::East, block),
+            Face::West => emit_indexed_quad(mesh, slice, v, u, w, h, Face::West, block),
+            Face::Up => emit_indexed_quad(mesh, u, slice, v, w, h, Face::Up, block),
+            Face::Down => emit_indexed_quad(mesh, u, slice, v, w, h, Face::Down, block),
+        });
+    }
 }
 
 /// 2D greedy rectangle merge on a single slice.
