@@ -188,6 +188,14 @@ pub struct ChunkState {
     pub render_handle: u64,
 }
 
+/// 增量地形生成状态。
+pub struct RegenState {
+    chunk_grid: Vec<Vec<Vec<Chunk>>>,
+    next_cy: i32,
+    next_cz: i32,
+    next_cx: i32,
+}
+
 /// 游戏主状态。
 pub struct GameState {
     pub chunks: Vec<ChunkState>,
@@ -207,6 +215,9 @@ pub struct GameState {
     position: [f32; 3],
     fps_frames: u32,
     fps_timer: f32,
+
+    /// 增量地形生成状态（None 表示没有在生成）。
+    pub regen_state: Option<RegenState>,
 }
 
 impl GameState {
@@ -243,6 +254,7 @@ impl GameState {
             position,
             fps_frames: 0,
             fps_timer: 0.0,
+            regen_state: None,
         }
     }
 
@@ -334,12 +346,131 @@ impl GameState {
         chunks
     }
 
-    pub fn regenerate_world(&mut self, world_type: WorldType) {
+    /// 开始增量地形生成。立即生成地形数据（不耗时），meshing 分帧执行。
+    pub fn start_regenerate(&mut self, world_type: WorldType) {
+        use vw_core::config::{WORLD_CX, WORLD_CY, WORLD_CZ};
+
         self.world_type = world_type;
-        self.chunks = Self::generate_chunks(world_type);
-        for chunk in &mut self.chunks {
-            chunk.render_handle = 0;
+        let mut chunk_grid: Vec<Vec<Vec<Chunk>>> =
+            Vec::with_capacity(WORLD_CY as usize);
+        for cy in 0..WORLD_CY {
+            let mut z_layer = Vec::with_capacity(WORLD_CZ as usize);
+            for cz in 0..WORLD_CZ {
+                let mut row = Vec::with_capacity(WORLD_CX as usize);
+                for cx in 0..WORLD_CX {
+                    let mut chunk = Chunk::new(cx, cy, cz);
+                    chunk.generate_terrain(world_type);
+                    row.push(chunk);
+                }
+                z_layer.push(row);
+            }
+            chunk_grid.push(z_layer);
         }
+
+        self.chunks.clear();
+        self.regen_state = Some(RegenState {
+            chunk_grid,
+            next_cy: 0,
+            next_cz: 0,
+            next_cx: 0,
+        });
+    }
+
+    /// 增量生成一批 chunks 的 mesh。返回 `(已完成的数量, 总数量)`。
+    /// 当返回 `done == total` 时，生成完成。
+    pub fn regenerate_step(&mut self, batch_size: usize) -> (usize, usize) {
+        use vw_core::config::{WORLD_CX, WORLD_CY, WORLD_CZ};
+
+        let Some(state) = &mut self.regen_state else {
+            return (self.chunks.len(), self.chunks.len());
+        };
+
+        let total = (WORLD_CX * WORLD_CY * WORLD_CZ) as usize;
+        let mut processed = 0;
+
+        while processed < batch_size {
+            let cy = state.next_cy;
+            let cz = state.next_cz;
+            let cx = state.next_cx;
+
+            if cy >= WORLD_CY {
+                // 全部完成
+                self.regen_state = None;
+                return (total, total);
+            }
+
+            let chunk = &state.chunk_grid[cy as usize][cz as usize][cx as usize];
+            let neighbors: Neighbors<'_> = [
+                if cz + 1 < WORLD_CZ {
+                    Some(&state.chunk_grid[cy as usize][(cz + 1) as usize][cx as usize])
+                } else {
+                    None
+                },
+                if cz > 0 {
+                    Some(&state.chunk_grid[cy as usize][(cz - 1) as usize][cx as usize])
+                } else {
+                    None
+                },
+                if cx + 1 < WORLD_CX {
+                    Some(&state.chunk_grid[cy as usize][cz as usize][(cx + 1) as usize])
+                } else {
+                    None
+                },
+                if cx > 0 {
+                    Some(&state.chunk_grid[cy as usize][cz as usize][(cx - 1) as usize])
+                } else {
+                    None
+                },
+                if cy + 1 < WORLD_CY {
+                    Some(&state.chunk_grid[(cy + 1) as usize][cz as usize][cx as usize])
+                } else {
+                    None
+                },
+                if cy > 0 {
+                    Some(&state.chunk_grid[(cy - 1) as usize][cz as usize][cx as usize])
+                } else {
+                    None
+                },
+            ];
+
+            let mesh = greedy_mesh_with_neighbors(chunk, neighbors);
+            let mesh_data = mesh_to_data(&mesh);
+            let transform = Transform {
+                position: [
+                    (cx * CHUNK_SIZE as i32) as f32,
+                    (cy * CHUNK_SIZE as i32) as f32,
+                    (cz * CHUNK_SIZE as i32) as f32,
+                ],
+                ..Default::default()
+            };
+
+            self.chunks.push(ChunkState {
+                chunk: chunk.clone(),
+                mesh_data,
+                transform,
+                render_handle: 0,
+            });
+
+            processed += 1;
+
+            // 推进索引
+            state.next_cx += 1;
+            if state.next_cx >= WORLD_CX {
+                state.next_cx = 0;
+                state.next_cz += 1;
+                if state.next_cz >= WORLD_CZ {
+                    state.next_cz = 0;
+                    state.next_cy += 1;
+                }
+            }
+        }
+
+        (self.chunks.len(), total)
+    }
+
+    /// 是否正在增量生成地形。
+    pub fn is_regenerating(&self) -> bool {
+        self.regen_state.is_some()
     }
 
     pub fn update(&mut self, dt: f32, input: &InputState) {
