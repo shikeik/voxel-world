@@ -720,3 +720,118 @@ fn yaw_to_compass(yaw: f32) -> &'static str {
         _ => "N",
     }
 }
+
+// ------------------------------------------------------------------
+// Tests
+// ------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn input_with_move(vec: glam::Vec2) -> InputState {
+        InputState {
+            move_vec: vec,
+            ..Default::default()
+        }
+    }
+
+    fn input_with_vertical(v: f32) -> InputState {
+        InputState {
+            vertical: v,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn test_move_vec_zero() {
+        let mut gs = GameState::new(FrameRateConfig::default());
+        gs.yaw = 0.0;
+        gs.pitch = 0.0;
+        let pos_before = gs.position;
+        gs.update(1.0, &InputState::default());
+        assert!((gs.position[0] - pos_before[0]).abs() < 0.001);
+        assert!((gs.position[1] - pos_before[1]).abs() < 0.001);
+        assert!((gs.position[2] - pos_before[2]).abs() < 0.001);
+    }
+
+    #[test]
+    fn test_move_vec_forward() {
+        let mut gs = GameState::new(FrameRateConfig::default());
+        gs.yaw = 0.0;
+        gs.pitch = 0.0;
+        let pos_before = gs.position;
+        gs.update(1.0, &input_with_move(glam::Vec2::new(0.0, 1.0)));
+        // yaw=0 => forward_xz = [0,0,1], speed = 5.0
+        assert!((gs.position[0] - pos_before[0]).abs() < 0.001);
+        assert!((gs.position[2] - (pos_before[2] + 5.0)).abs() < 0.001);
+    }
+
+    #[test]
+    fn test_move_vec_right() {
+        let mut gs = GameState::new(FrameRateConfig::default());
+        gs.yaw = 0.0;
+        gs.pitch = 0.0;
+        let pos_before = gs.position;
+        gs.update(1.0, &input_with_move(glam::Vec2::new(1.0, 0.0)));
+        // yaw=0 => forward=[0,0,1], right=[-1,0,0], speed=5.0
+        assert!((gs.position[0] - (pos_before[0] - 5.0)).abs() < 0.001);
+        assert!((gs.position[2] - pos_before[2]).abs() < 0.001);
+    }
+
+    #[test]
+    fn test_move_vec_diagonal() {
+        let mut gs = GameState::new(FrameRateConfig::default());
+        gs.yaw = 0.0;
+        gs.pitch = 0.0;
+        let pos_before = gs.position;
+        // 已归一化的对角向量
+        let diag = glam::Vec2::new(1.0, 1.0).normalize();
+        gs.update(1.0, &input_with_move(diag));
+        // move_xz = [0*diag.y + (-1)*diag.x, 0, 1*diag.y + 0*diag.x]
+        //         = [-diag.x, 0, diag.y]
+        let expected_dx = -diag.x * 5.0;
+        let expected_dz = diag.y * 5.0;
+        assert!((gs.position[0] - (pos_before[0] + expected_dx)).abs() < 0.001);
+        assert!((gs.position[2] - (pos_before[2] + expected_dz)).abs() < 0.001);
+    }
+
+    #[test]
+    fn test_vertical_up() {
+        let mut gs = GameState::new(FrameRateConfig::default());
+        let pos_before = gs.position;
+        gs.update(1.0, &input_with_vertical(1.0));
+        assert!((gs.position[1] - (pos_before[1] + 5.0)).abs() < 0.001);
+    }
+
+    #[test]
+    fn test_vertical_down() {
+        let mut gs = GameState::new(FrameRateConfig::default());
+        let pos_before = gs.position;
+        gs.update(1.0, &input_with_vertical(-1.0));
+        assert!((gs.position[1] - (pos_before[1] - 5.0)).abs() < 0.001);
+    }
+
+    #[test]
+    fn test_sprint() {
+        let mut gs = GameState::new(FrameRateConfig::default());
+        gs.yaw = 0.0;
+        gs.pitch = 0.0;
+        let pos_before = gs.position;
+        let mut input = input_with_move(glam::Vec2::new(0.0, 1.0));
+        input.sprint = true;
+        gs.update(1.0, &input);
+        // speed = 5.0 * 2.5 = 12.5
+        assert!((gs.position[2] - (pos_before[2] + 12.5)).abs() < 0.001);
+    }
+
+    #[test]
+    fn test_key_comma_toggles_cursor_lock() {
+        let mut gs = GameState::new(FrameRateConfig::default());
+        let before = gs.cursor_locked;
+        let mut input = InputState::default();
+        input.keys_pressed.insert(KeyCode::Comma);
+        gs.update(0.016, &input);
+        assert_eq!(gs.cursor_locked, !before);
+    }
+}

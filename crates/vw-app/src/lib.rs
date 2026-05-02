@@ -7,19 +7,20 @@ use std::sync::Arc;
 use winit::{
     application::ApplicationHandler,
     dpi::PhysicalSize,
-    event::{DeviceEvent, ElementState, KeyEvent, TouchPhase, WindowEvent},
+    event::{DeviceEvent, ElementState, WindowEvent},
     event_loop::{ActiveEventLoop, EventLoop},
     keyboard::{KeyCode as WinitKeyCode, PhysicalKey},
     window::{Window, WindowId},
 };
 #[cfg(target_os = "android")]
 use winit::event_loop::EventLoopBuilder;
-use vw_game::{FrameRateConfig, GameState, InputState, KeyCode};
+use vw_game::{FrameRateConfig, GameState};
 use vw_core::WorldType;
 use vw_render_wgpu::WgpuRenderer;
 
+mod input;
 mod virtual_joystick;
-use virtual_joystick::VirtualJoystick;
+use input::InputManager;
 
 #[cfg(target_arch = "wasm32")]
 use winit::platform::web::EventLoopExtWebSys;
@@ -242,59 +243,11 @@ fn set_immersive_mode_on_create(state: &android_activity::OnCreateState) {
 // App
 // ------------------------------------------------------------------
 
-/// 视角滑动追踪（非摇杆触摸的 ID + 上一帧位置）。
-#[derive(Debug, Clone, Copy)]
-struct LookTouch {
-    id: u64,
-    last_pos: glam::Vec2,
-}
-
-/// 触摸调试信息。
-#[derive(Debug, Clone, Copy, Default)]
-struct TouchDebug {
-    active: bool,
-    phys_x: f32,
-    phys_y: f32,
-    egui_raw_x: f32,
-    egui_raw_y: f32,
-    egui_screen_x: f32,
-    egui_screen_y: f32,
-}
-
-/// 触摸输入状态管理（移动端虚拟摇杆 + 视角滑动）。
-#[derive(Debug)]
-struct TouchState {
-    /// 虚拟摇杆
-    joystick: VirtualJoystick,
-    /// 当前负责视角滑动的触摸（如果有）
-    look_touch: Option<LookTouch>,
-    /// 视角滑动输出（每帧 delta）
-    look_delta: [f32; 2],
-    /// 调试：最后一个触摸点的坐标信息
-    last_touch_debug: TouchDebug,
-}
-
-impl Default for TouchState {
-    fn default() -> Self {
-        Self {
-            joystick: VirtualJoystick::new(
-                glam::Vec2::new(104.0, 1000.0),
-                80.0,
-                30.0,
-                0.15,
-            ),
-            look_touch: None,
-            look_delta: [0.0; 2],
-            last_touch_debug: TouchDebug::default(),
-        }
-    }
-}
-
 pub struct App {
     window: Option<Arc<Window>>,
     renderer: Option<WgpuRenderer>,
     game_state: Option<GameState>,
-    input_state: InputState,
+    input_manager: InputManager,
     last_update: web_time::Instant,
     title_timer: f32,
     real_fps_frames: u32,
@@ -305,9 +258,6 @@ pub struct App {
     egui_ctx: egui::Context,
     egui_winit: Option<egui_winit::State>,
     egui_renderer: Option<egui_wgpu::Renderer>,
-
-    // 触摸输入（Android/iOS）
-    touch_state: TouchState,
 
     // Android 应用句柄（用于 JNI 调用）
     #[cfg(target_os = "android")]
@@ -321,7 +271,7 @@ impl App {
             window: None,
             renderer: None,
             game_state: None,
-            input_state: InputState::default(),
+            input_manager: InputManager::new([0, 0]),
             last_update: web_time::Instant::now(),
             title_timer: 0.0,
             real_fps_frames: 0,
@@ -330,7 +280,6 @@ impl App {
             egui_ctx: egui::Context::default(),
             egui_winit: None,
             egui_renderer: None,
-            touch_state: TouchState::default(),
             #[cfg(target_os = "android")]
             android_app: None,
         }
@@ -421,22 +370,8 @@ impl ApplicationHandler for App {
                     return;
                 }
             };
-            // 初始化摇杆位置（左下角，屏幕比例）
             let size = window.inner_size();
-            let scale = window.scale_factor();
-            log::info!("[DEBUG] resumed: inner_size=({},{}) scale={}", size.width, size.height, scale);
-            let radius = size.width as f32 * 0.07;
-            let margin = size.width as f32 * 0.04;
-            let center = glam::Vec2::new(
-                radius + margin,
-                size.height as f32 - radius - margin,
-            );
-            log::info!("[DEBUG] resumed: setting joystick center=({},{}) radius={}", center.x, center.y, radius);
-            self.touch_state.joystick.set_center(center);
-            // 同时更新半径（VirtualJoystick 只存了 center，radius 是构造时定的）
-            // 注：radius 在 new() 时传入，这里需要重建或加 set_radius
-            // 先不改 struct，用固定比例重算后重建
-            self.touch_state.joystick = VirtualJoystick::new(center, radius, radius * 0.375, 0.15);
+            self.input_manager.on_resized(size);
             pollster::block_on(self.init_async(window.clone()));
         }
     }
@@ -457,64 +392,41 @@ impl ApplicationHandler for App {
             }
         }
 
-        match event {
-            WindowEvent::CloseRequested => event_loop.exit(),
+        match &event {
+            WindowEvent::CloseRequested => {
+                event_loop.exit();
+            }
             WindowEvent::Resized(new_size) => {
                 log::info!("[DEBUG] Resized: ({},{})", new_size.width, new_size.height);
                 if new_size.width > 0 && new_size.height > 0 {
                     if let Some(renderer) = &mut self.renderer {
-                        renderer.resize(new_size);
+                        renderer.resize(*new_size);
                     }
-                    // 更新摇杆位置到左下角（屏幕比例）
-                    let radius = new_size.width as f32 * 0.07;
-                    let margin = new_size.width as f32 * 0.04;
-                    let center = glam::Vec2::new(
-                        radius + margin,
-                        new_size.height as f32 - radius - margin,
-                    );
-                    log::info!("[DEBUG] Resized: setting joystick center=({},{}) radius={}", center.x, center.y, radius);
-                    self.touch_state.joystick = VirtualJoystick::new(center, radius, radius * 0.375, 0.15);
+                    self.input_manager.on_resized(*new_size);
                 }
             }
-            WindowEvent::KeyboardInput {
-                event:
-                    KeyEvent {
-                        physical_key: PhysicalKey::Code(code),
-                        state,
-                        repeat: false,
-                        ..
-                    },
-                ..
-            } => {
-                if code == WinitKeyCode::Escape {
-                    event_loop.exit();
-                    return;
-                }
-                if code == WinitKeyCode::KeyG && state == ElementState::Pressed {
-                    if let Some(renderer) = &mut self.renderer {
-                        renderer.set_show_chunk_boundaries(!renderer.show_chunk_boundaries());
+            WindowEvent::KeyboardInput { event: key_event, .. } => {
+                if let PhysicalKey::Code(code) = key_event.physical_key {
+                    if code == WinitKeyCode::Escape && key_event.state == ElementState::Pressed {
+                        event_loop.exit();
+                        return;
                     }
-                }
-                if let Some(key) = map_key(code) {
-                    match state {
-                        ElementState::Pressed => {
-                            if !self.input_state.keys_down.contains(&key) {
-                                self.input_state.keys_pressed.insert(key);
-                            }
-                            self.input_state.keys_down.insert(key);
-                        }
-                        ElementState::Released => {
-                            self.input_state.keys_down.remove(&key);
+                    if code == WinitKeyCode::KeyG
+                        && key_event.state == ElementState::Pressed
+                        && !key_event.repeat
+                    {
+                        if let Some(renderer) = &mut self.renderer {
+                            renderer.set_show_chunk_boundaries(!renderer.show_chunk_boundaries());
                         }
                     }
                 }
+                self.input_manager.on_window_event(&event);
             }
             WindowEvent::MouseInput {
                 button: winit::event::MouseButton::Left,
                 state: ElementState::Pressed,
                 ..
             } => {
-                // Click on empty area to lock cursor (all platforms)
                 if let Some(game_state) = &mut self.game_state {
                     if !game_state.cursor_locked {
                         game_state.cursor_locked = true;
@@ -522,66 +434,8 @@ impl ApplicationHandler for App {
                     }
                 }
             }
-            WindowEvent::Touch(touch) => {
-                let phys_x = touch.location.x as f32;
-                let phys_y = touch.location.y as f32;
-                let pos = glam::Vec2::new(phys_x, phys_y);
-
-                // 调试：记录坐标信息
-                if let Some(window) = &self.window {
-                    let scale = window.scale_factor() as f32;
-                    let inner = window.inner_size();
-                    let egui_raw_x = phys_x / scale;
-                    let egui_raw_y = phys_y / scale;
-                    self.touch_state.last_touch_debug = TouchDebug {
-                        active: true,
-                        phys_x,
-                        phys_y,
-                        egui_raw_x,
-                        egui_raw_y,
-                        egui_screen_x: egui_raw_x,
-                        egui_screen_y: egui_raw_y,
-                    };
-                    log::info!(
-                        "[TOUCH] phase={:?} phys=({:.1},{:.1}) inner=({},{}) scale={:.3} egui_raw=({:.1},{:.1})",
-                        touch.phase, phys_x, phys_y, inner.width, inner.height, scale, egui_raw_x, egui_raw_y
-                    );
-                }
-
-                match touch.phase {
-                    TouchPhase::Started => {
-                        if self.touch_state.joystick.on_touch_start(touch.id, pos) {
-                            return;
-                        }
-                        if self.touch_state.look_touch.is_none() {
-                            self.touch_state.look_touch = Some(LookTouch {
-                                id: touch.id,
-                                last_pos: pos,
-                            });
-                        }
-                    }
-                    TouchPhase::Moved => {
-                        self.touch_state.joystick.on_touch_move(touch.id, pos);
-                        if let Some(ref mut lt) = self.touch_state.look_touch {
-                            if lt.id == touch.id {
-                                let dx = pos.x - lt.last_pos.x;
-                                let dy = pos.y - lt.last_pos.y;
-                                self.touch_state.look_delta[0] += dx;
-                                self.touch_state.look_delta[1] += dy;
-                                lt.last_pos = pos;
-                            }
-                        }
-                    }
-                    TouchPhase::Ended | TouchPhase::Cancelled => {
-                        self.touch_state.joystick.on_touch_end(touch.id);
-                        self.touch_state.last_touch_debug.active = false;
-                        if let Some(lt) = self.touch_state.look_touch {
-                            if lt.id == touch.id {
-                                self.touch_state.look_touch = None;
-                            }
-                        }
-                    }
-                }
+            WindowEvent::Touch(_) => {
+                self.input_manager.on_window_event(&event);
             }
             WindowEvent::RedrawRequested => {
                 self.render_frame();
@@ -596,10 +450,7 @@ impl ApplicationHandler for App {
         _device_id: winit::event::DeviceId,
         event: DeviceEvent,
     ) {
-        if let DeviceEvent::MouseMotion { delta } = event {
-            self.input_state.mouse_delta[0] += delta.0 as f32;
-            self.input_state.mouse_delta[1] += delta.1 as f32;
-        }
+        self.input_manager.on_device_event(&event);
     }
 
     fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
@@ -615,14 +466,13 @@ impl App {
         let dt = (now - self.last_update).as_secs_f32();
         self.last_update = now;
 
-        // Apply touch input before game update
-        self.apply_touch_input();
+        let input = self.input_manager.build();
 
         // Update game logic
         let mut cursor_changed = false;
         if let Some(game_state) = &mut self.game_state {
             let was_locked = game_state.cursor_locked;
-            game_state.update(dt, &self.input_state);
+            game_state.update(dt, &input);
             cursor_changed = game_state.cursor_locked != was_locked;
 
             // Real FPS counter
@@ -697,7 +547,7 @@ impl App {
                 world_type_change = draw_ui(
                     ctx, game_state, renderer, self.real_fps_display,
                     #[cfg(target_os = "android")]
-                    &self.touch_state,
+                    &self.input_manager,
                     #[cfg(target_os = "android")]
                     scale_factor,
                 );
@@ -750,9 +600,7 @@ impl App {
         renderer.queue().submit(std::iter::once(encoder.finish()));
         output.present();
 
-        self.input_state.clear_frame();
-        // Reset per-frame touch deltas
-        self.touch_state.look_delta = [0.0; 2];
+        self.input_manager.clear_frame();
 
         // Handle world type change after egui render — start incremental regeneration
         if let Some(new_world_type) = world_type_change {
@@ -790,57 +638,6 @@ impl App {
 }
 
 // ------------------------------------------------------------------
-// Touch Input
-// ------------------------------------------------------------------
-
-impl App {
-    /// 将触摸输入映射到 InputState（摇杆 → WASD，视角滑动 → mouse_delta）。
-    /// 只在有活跃摇杆触摸时覆盖键盘 WASD，避免干扰桌面端键盘输入。
-    fn apply_touch_input(&mut self) {
-        // 视角滑动
-        const TOUCH_LOOK_SENSITIVITY: f32 = 0.008;
-        self.input_state.mouse_delta[0] += self.touch_state.look_delta[0] * TOUCH_LOOK_SENSITIVITY / 0.005;
-        self.input_state.mouse_delta[1] += self.touch_state.look_delta[1] * TOUCH_LOOK_SENSITIVITY / 0.005;
-
-        // Android：摇杆覆盖 WASD；摇杆不活跃时清除之前设置的 WASD
-        #[cfg(target_os = "android")]
-        {
-            if self.touch_state.joystick.is_active() {
-                let joy = self.touch_state.joystick.output();
-                let dz = self.touch_state.joystick.deadzone();
-                // 注意：屏幕坐标系 y 向下，所以 ny < 0 是向上（W），ny > 0 是向下（S）
-                if joy.y < -dz {
-                    self.input_state.keys_down.insert(KeyCode::W);
-                } else {
-                    self.input_state.keys_down.remove(&KeyCode::W);
-                }
-                if joy.y > dz {
-                    self.input_state.keys_down.insert(KeyCode::S);
-                } else {
-                    self.input_state.keys_down.remove(&KeyCode::S);
-                }
-                if joy.x < -dz {
-                    self.input_state.keys_down.insert(KeyCode::A);
-                } else {
-                    self.input_state.keys_down.remove(&KeyCode::A);
-                }
-                if joy.x > dz {
-                    self.input_state.keys_down.insert(KeyCode::D);
-                } else {
-                    self.input_state.keys_down.remove(&KeyCode::D);
-                }
-            } else {
-                // 摇杆未激活：清除之前由摇杆设置的 WASD
-                self.input_state.keys_down.remove(&KeyCode::W);
-                self.input_state.keys_down.remove(&KeyCode::S);
-                self.input_state.keys_down.remove(&KeyCode::A);
-                self.input_state.keys_down.remove(&KeyCode::D);
-            }
-        }
-    }
-}
-
-// ------------------------------------------------------------------
 // UI
 // ------------------------------------------------------------------
 
@@ -849,7 +646,7 @@ fn draw_ui(
     game_state: &GameState,
     renderer: &mut WgpuRenderer,
     real_fps: usize,
-    #[cfg(target_os = "android")] touch_state: &TouchState,
+    #[cfg(target_os = "android")] input_manager: &InputManager,
     #[cfg(target_os = "android")] scale_factor: f32,
 ) -> Option<WorldType> {
     let mut world_type_change = None;
@@ -899,7 +696,7 @@ fn draw_ui(
                             screen.width(), screen.height()
                         )).color(egui::Color32::LIGHT_BLUE));
 
-                        let touch = &touch_state.last_touch_debug;
+                        let touch = input_manager.touch_debug();
                         if touch.active {
                             let egui_x = touch.phys_x / scale_factor;
                             let egui_y = touch.phys_y / scale_factor;
@@ -977,7 +774,7 @@ fn draw_ui(
     // Android 摇杆绘制（物理坐标 → egui 逻辑坐标）
     #[cfg(target_os = "android")]
     {
-        let joy = &touch_state.joystick;
+        let joy = input_manager.joystick();
         let center = joy.center();
         let radius = joy.radius();
         let knob_r = joy.knob_radius();
@@ -1022,21 +819,4 @@ fn draw_ui(
     world_type_change
 }
 
-fn map_key(code: WinitKeyCode) -> Option<KeyCode> {
-    use winit::keyboard::KeyCode as W;
-    match code {
-        W::KeyW => Some(KeyCode::W),
-        W::KeyA => Some(KeyCode::A),
-        W::KeyS => Some(KeyCode::S),
-        W::KeyD => Some(KeyCode::D),
-        W::Space => Some(KeyCode::Space),
-        W::ShiftLeft => Some(KeyCode::ShiftLeft),
-        W::ShiftRight => Some(KeyCode::ShiftRight),
-        W::ControlLeft => Some(KeyCode::ControlLeft),
-        W::ControlRight => Some(KeyCode::ControlRight),
-        W::Comma => Some(KeyCode::Comma),
-        W::Escape => Some(KeyCode::Escape),
-        W::KeyG => Some(KeyCode::G),
-        _ => None,
-    }
-}
+

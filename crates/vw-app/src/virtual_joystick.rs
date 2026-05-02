@@ -110,7 +110,6 @@ impl VirtualJoystick {
     // ------------------------------------------------------------------
 
     /// 是否正在拖拽中。
-    #[cfg(target_os = "android")]
     pub fn is_active(&self) -> bool {
         self.touch_id.is_some()
     }
@@ -121,13 +120,11 @@ impl VirtualJoystick {
     /// y 正 = 下，y 负 = 上（屏幕坐标系）
     ///
     /// 调用方若用于 WASD 映射，注意 y 轴翻转。
-    #[cfg(target_os = "android")]
     pub fn output(&self) -> Vec2 {
         self.output
     }
 
     /// 死区阈值。
-    #[cfg(target_os = "android")]
     pub fn deadzone(&self) -> f32 {
         self.deadzone
     }
@@ -141,14 +138,12 @@ impl VirtualJoystick {
     // 绘制查询（Android 专用）
     // ------------------------------------------------------------------
 
-    /// 底盘中心（绘制用）。
-    #[cfg(target_os = "android")]
+    /// 底盘中心。
     pub fn center(&self) -> Vec2 {
         self.center
     }
 
-    /// 底盘半径（绘制用）。
-    #[cfg(target_os = "android")]
+    /// 底盘半径。
     pub fn radius(&self) -> f32 {
         self.radius
     }
