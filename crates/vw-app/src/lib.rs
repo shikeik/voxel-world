@@ -65,6 +65,7 @@ pub fn desktop_main() {
     #[cfg(not(target_arch = "wasm32"))]
     {
         let event_loop = EventLoop::new().unwrap();
+        event_loop.set_control_flow(winit::event_loop::ControlFlow::Poll);
         let window = event_loop
             .create_window(Window::default_attributes().with_inner_size(PhysicalSize::new(1280, 720)))
             .unwrap();

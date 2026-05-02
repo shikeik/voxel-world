@@ -5669,6 +5669,7 @@ version = "0.1.0"
 dependencies = [
  "vw-app",
  "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]
