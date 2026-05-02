@@ -74,6 +74,9 @@ pub struct FrameRateConfig {
     /// 是否开启垂直同步（VSync）。
     /// 仅在初始化时生效，运行时切换需重新创建窗口。
     pub vsync: bool,
+    /// Unlimited 模式下的逻辑帧率上限（默认 2000）。
+    /// Fixed 模式将使用 Fixed 的值覆盖此字段。
+    pub unlimited_rate: f32,
 }
 
 impl Default for FrameRateConfig {
@@ -81,16 +84,26 @@ impl Default for FrameRateConfig {
         Self {
             mode: FrameRateMode::Unlimited,
             vsync: false,
+            unlimited_rate: 2000.0,
         }
     }
 }
 
 impl FrameRateConfig {
+    /// 计算实际应使用的逻辑帧率（供 Executor::set_desired_update_rate 使用）。
+    pub fn logic_rate(&self) -> f32 {
+        match self.mode {
+            FrameRateMode::Unlimited => self.unlimited_rate,
+            FrameRateMode::Fixed(fps) => fps as f32,
+        }
+    }
+
     /// 常用预设：60 FPS + VSync 开启。
     pub fn vsync_60() -> Self {
         Self {
             mode: FrameRateMode::Fixed(60),
             vsync: true,
+            unlimited_rate: 2000.0,
         }
     }
 
@@ -99,6 +112,7 @@ impl FrameRateConfig {
         Self {
             mode: FrameRateMode::Fixed(120),
             vsync: false,
+            unlimited_rate: 2000.0,
         }
     }
 
@@ -107,6 +121,7 @@ impl FrameRateConfig {
         Self {
             mode: FrameRateMode::Fixed(30),
             vsync: false,
+            unlimited_rate: 2000.0,
         }
     }
 }
@@ -530,9 +545,6 @@ impl Plugin for VoxelPlugin {
             );
             let ui = context.user_interfaces.first_mut();
             ui.send(self.hud_text, TextMessage::Text(hud));
-            if self.fps_timer < 0.01 {
-                println!("[FPS] Real: {} | Logic: {:.0}", real_fps, self.fps_display);
-            }
         }
 
         // ---- PC cursor wrap (fallback when not locked) ----

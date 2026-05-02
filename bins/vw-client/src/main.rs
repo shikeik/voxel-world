@@ -27,6 +27,7 @@ fn main() {
             named_objects: false,
         },
     );
+    executor.set_desired_update_rate(frame_rate_config.logic_rate());
     executor.add_plugin(VoxelPlugin::default().with_frame_rate_config(frame_rate_config));
     executor.run();
 }
