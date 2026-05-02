@@ -247,18 +247,15 @@ impl GameState {
     }
 
     fn generate_chunks(world_type: WorldType) -> Vec<ChunkState> {
-        // ---- Generate 4x8x4 chunks (world height ~128 blocks) ----
-        const CHUNK_GRID_X: i32 = 4;
-        const CHUNK_GRID_Y: i32 = 8;
-        const CHUNK_GRID_Z: i32 = 4;
+        use vw_core::config::{WORLD_CX, WORLD_CY, WORLD_CZ};
 
         let mut chunk_grid: Vec<Vec<Vec<Chunk>>> =
-            Vec::with_capacity(CHUNK_GRID_Y as usize);
-        for cy in 0..CHUNK_GRID_Y {
-            let mut z_layer = Vec::with_capacity(CHUNK_GRID_Z as usize);
-            for cz in 0..CHUNK_GRID_Z {
-                let mut row = Vec::with_capacity(CHUNK_GRID_X as usize);
-                for cx in 0..CHUNK_GRID_X {
+            Vec::with_capacity(WORLD_CY as usize);
+        for cy in 0..WORLD_CY {
+            let mut z_layer = Vec::with_capacity(WORLD_CZ as usize);
+            for cz in 0..WORLD_CZ {
+                let mut row = Vec::with_capacity(WORLD_CX as usize);
+                for cx in 0..WORLD_CX {
                     let mut chunk = Chunk::new(cx, cy, cz);
                     chunk.generate_terrain(world_type);
                     row.push(chunk);
@@ -268,15 +265,15 @@ impl GameState {
             chunk_grid.push(z_layer);
         }
 
-        let total_chunks = (CHUNK_GRID_X * CHUNK_GRID_Y * CHUNK_GRID_Z) as usize;
+        let total_chunks = (WORLD_CX * WORLD_CY * WORLD_CZ) as usize;
         let mut chunks = Vec::with_capacity(total_chunks);
-        for cy in 0..CHUNK_GRID_Y {
-            for cz in 0..CHUNK_GRID_Z {
-                for cx in 0..CHUNK_GRID_X {
+        for cy in 0..WORLD_CY {
+            for cz in 0..WORLD_CZ {
+                for cx in 0..WORLD_CX {
                     let chunk = &chunk_grid[cy as usize][cz as usize][cx as usize];
                     let neighbors: Neighbors<'_> = [
                         // North (+Z)
-                        if cz + 1 < CHUNK_GRID_Z {
+                        if cz + 1 < WORLD_CZ {
                             Some(&chunk_grid[cy as usize][(cz + 1) as usize][cx as usize])
                         } else {
                             None
@@ -288,7 +285,7 @@ impl GameState {
                             None
                         },
                         // East (+X)
-                        if cx + 1 < CHUNK_GRID_X {
+                        if cx + 1 < WORLD_CX {
                             Some(&chunk_grid[cy as usize][cz as usize][(cx + 1) as usize])
                         } else {
                             None
@@ -300,7 +297,7 @@ impl GameState {
                             None
                         },
                         // Up (+Y)
-                        if cy + 1 < CHUNK_GRID_Y {
+                        if cy + 1 < WORLD_CY {
                             Some(&chunk_grid[(cy + 1) as usize][cz as usize][cx as usize])
                         } else {
                             None
