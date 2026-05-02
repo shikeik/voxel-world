@@ -285,126 +285,150 @@ struct LineVertex {
     color: [f32; 3],
 }
 
-/// 将顶点沿从中心向外的方向膨胀。
-fn inflate_vertex(v: [f32; 3], center: [f32; 3], amount: f32) -> [f32; 3] {
-    let dx = v[0] - center[0];
-    let dy = v[1] - center[1];
-    let dz = v[2] - center[2];
+/// 把一条线段扩展成有正方形截面的 3D 长方体（填充）。
+/// 返回 36 个顶点 = 12 个三角形 = 6 个面，用 TriangleList 绘制。
+const LINE_THICKNESS: f32 = 0.05;
+
+fn thick_line_segment(a: [f32; 3], b: [f32; 3], color: [f32; 3]) -> Vec<LineVertex> {
+    let thickness = LINE_THICKNESS;
+    let dx = b[0] - a[0];
+    let dy = b[1] - a[1];
+    let dz = b[2] - a[2];
     let len = (dx * dx + dy * dy + dz * dz).sqrt();
     if len < 0.0001 {
-        return v;
+        return Vec::new();
     }
-    let scale = 1.0 + amount / len;
-    [center[0] + dx * scale, center[1] + dy * scale, center[2] + dz * scale]
+    // 线段方向（归一化）
+    let dir = [dx / len, dy / len, dz / len];
+    // 找一个与 dir 不平行的向量作为 up
+    let up = if dir[1].abs() < 0.9 { [0.0, 1.0, 0.0] } else { [1.0, 0.0, 0.0] };
+    // u: 垂直于 dir 的一个水平方向
+    let ux = up[1] * dir[2] - up[2] * dir[1];
+    let uy = up[2] * dir[0] - up[0] * dir[2];
+    let uz = up[0] * dir[1] - up[1] * dir[0];
+    let u_len = (ux * ux + uy * uy + uz * uz).sqrt();
+    let u = [ux / u_len, uy / u_len, uz / u_len];
+    // v: 同时垂直于 dir 和 u
+    let vx = dir[1] * u[2] - dir[2] * u[1];
+    let vy = dir[2] * u[0] - dir[0] * u[2];
+    let vz = dir[0] * u[1] - dir[1] * u[0];
+    let v = [vx, vy, vz];
+
+    let h = thickness * 0.5;
+    // 8 个角点：a 端 4 个 + b 端 4 个
+    let corners: [[f32; 3]; 8] = [
+        [a[0] + u[0] * h + v[0] * h, a[1] + u[1] * h + v[1] * h, a[2] + u[2] * h + v[2] * h],
+        [a[0] - u[0] * h + v[0] * h, a[1] - u[1] * h + v[1] * h, a[2] - u[2] * h + v[2] * h],
+        [a[0] - u[0] * h - v[0] * h, a[1] - u[1] * h - v[1] * h, a[2] - u[2] * h - v[2] * h],
+        [a[0] + u[0] * h - v[0] * h, a[1] + u[1] * h - v[1] * h, a[2] + u[2] * h - v[2] * h],
+        [b[0] + u[0] * h + v[0] * h, b[1] + u[1] * h + v[1] * h, b[2] + u[2] * h + v[2] * h],
+        [b[0] - u[0] * h + v[0] * h, b[1] - u[1] * h + v[1] * h, b[2] - u[2] * h + v[2] * h],
+        [b[0] - u[0] * h - v[0] * h, b[1] - u[1] * h - v[1] * h, b[2] - u[2] * h - v[2] * h],
+        [b[0] + u[0] * h - v[0] * h, b[1] + u[1] * h - v[1] * h, b[2] + u[2] * h - v[2] * h],
+    ];
+    // 6 个面，每个面 2 个三角形（CCW）
+    let faces: [[usize; 4]; 6] = [
+        [0, 1, 2, 3], // a 端 cap
+        [4, 7, 6, 5], // b 端 cap（注意顺序保持 CCW）
+        [0, 4, 5, 1], // 侧面 1
+        [1, 5, 6, 2], // 侧面 2
+        [2, 6, 7, 3], // 侧面 3
+        [3, 7, 4, 0], // 侧面 4
+    ];
+    let mut vertices = Vec::with_capacity(36);
+    for f in &faces {
+        // tri 1: f[0], f[1], f[2]
+        vertices.push(LineVertex { position: corners[f[0]], color });
+        vertices.push(LineVertex { position: corners[f[1]], color });
+        vertices.push(LineVertex { position: corners[f[2]], color });
+        // tri 2: f[0], f[2], f[3]
+        vertices.push(LineVertex { position: corners[f[0]], color });
+        vertices.push(LineVertex { position: corners[f[2]], color });
+        vertices.push(LineVertex { position: corners[f[3]], color });
+    }
+    vertices
 }
 
-/// 生成带颜色的线框立方体顶点，支持多层膨胀加粗。
-fn wireframe_cube_vertices_colored(
-    origin: [f32; 3],
-    size: f32,
-    color: [f32; 3],
-    layers: usize,
-) -> Vec<LineVertex> {
+/// 生成填充式粗线框立方体（所有边都是填充长方体管）。
+fn thick_wireframe_cube(origin: [f32; 3], size: f32, color: [f32; 3]) -> Vec<LineVertex> {
     let [ox, oy, oz] = origin;
     let s = size;
-    let center = [ox + s * 0.5, oy + s * 0.5, oz + s * 0.5];
     let edges: [([f32; 3], [f32; 3]); 12] = [
-        // bottom
         ([ox, oy, oz], [ox + s, oy, oz]),
         ([ox + s, oy, oz], [ox + s, oy, oz + s]),
         ([ox + s, oy, oz + s], [ox, oy, oz + s]),
         ([ox, oy, oz + s], [ox, oy, oz]),
-        // top
         ([ox, oy + s, oz], [ox + s, oy + s, oz]),
         ([ox + s, oy + s, oz], [ox + s, oy + s, oz + s]),
         ([ox + s, oy + s, oz + s], [ox, oy + s, oz + s]),
         ([ox, oy + s, oz + s], [ox, oy + s, oz]),
-        // vertical
         ([ox, oy, oz], [ox, oy + s, oz]),
         ([ox + s, oy, oz], [ox + s, oy + s, oz]),
         ([ox + s, oy, oz + s], [ox + s, oy + s, oz + s]),
         ([ox, oy, oz + s], [ox, oy + s, oz + s]),
     ];
-
-    let mut vertices = Vec::with_capacity(12 * 2 * layers);
-    for layer in 0..layers {
-        let inflate = (layers - 1 - layer) as f32 * 0.012;
-        let layer_color = if layer == layers - 1 {
-            color
-        } else {
-            [color[0] * 0.6, color[1] * 0.6, color[2] * 0.6]
-        };
-        for (a, b) in &edges {
-            let va = inflate_vertex(*a, center, inflate);
-            let vb = inflate_vertex(*b, center, inflate);
-            vertices.push(LineVertex { position: va, color: layer_color });
-            vertices.push(LineVertex { position: vb, color: layer_color });
-        }
+    let mut vertices = Vec::with_capacity(12 * 36);
+    for (a, b) in &edges {
+        vertices.extend(thick_line_segment(*a, *b, color));
     }
     vertices
 }
 
-/// 生成 chunk 四个侧面的方块网格线（仅侧面，不含顶底面）。
+/// 生成 chunk 四个侧面的方块网格线（仅侧面，填充粗线）。
 fn chunk_side_grid_lines(origin: [f32; 3], size: f32, color: [f32; 3]) -> Vec<LineVertex> {
     let [ox, oy, oz] = origin;
     let s = size;
     let n = CHUNK_SIZE;
-    let mut vertices = Vec::with_capacity(n * 8 * 4);
+    let mut lines: Vec<([f32; 3], [f32; 3])> = Vec::new();
 
     // 西侧面 (x = ox)
     for i in 0..=n {
         let t = i as f32;
-        vertices.push(LineVertex { position: [ox, oy + t, oz], color });
-        vertices.push(LineVertex { position: [ox, oy + t, oz + s], color });
-        vertices.push(LineVertex { position: [ox, oy, oz + t], color });
-        vertices.push(LineVertex { position: [ox, oy + s, oz + t], color });
+        lines.push(([ox, oy + t, oz], [ox, oy + t, oz + s]));
+        lines.push(([ox, oy, oz + t], [ox, oy + s, oz + t]));
     }
     // 东侧面 (x = ox + s)
     for i in 0..=n {
         let t = i as f32;
-        vertices.push(LineVertex { position: [ox + s, oy + t, oz], color });
-        vertices.push(LineVertex { position: [ox + s, oy + t, oz + s], color });
-        vertices.push(LineVertex { position: [ox + s, oy, oz + t], color });
-        vertices.push(LineVertex { position: [ox + s, oy + s, oz + t], color });
+        lines.push(([ox + s, oy + t, oz], [ox + s, oy + t, oz + s]));
+        lines.push(([ox + s, oy, oz + t], [ox + s, oy + s, oz + t]));
     }
     // 南侧面 (z = oz)
     for i in 0..=n {
         let t = i as f32;
-        vertices.push(LineVertex { position: [ox + t, oy, oz], color });
-        vertices.push(LineVertex { position: [ox + t, oy + s, oz], color });
-        vertices.push(LineVertex { position: [ox, oy + t, oz], color });
-        vertices.push(LineVertex { position: [ox + s, oy + t, oz], color });
+        lines.push(([ox + t, oy, oz], [ox + t, oy + s, oz]));
+        lines.push(([ox, oy + t, oz], [ox + s, oy + t, oz]));
     }
     // 北侧面 (z = oz + s)
     for i in 0..=n {
         let t = i as f32;
-        vertices.push(LineVertex { position: [ox + t, oy, oz + s], color });
-        vertices.push(LineVertex { position: [ox + t, oy + s, oz + s], color });
-        vertices.push(LineVertex { position: [ox, oy + t, oz + s], color });
-        vertices.push(LineVertex { position: [ox + s, oy + t, oz + s], color });
+        lines.push(([ox + t, oy, oz + s], [ox + t, oy + s, oz + s]));
+        lines.push(([ox, oy + t, oz + s], [ox + s, oy + t, oz + s]));
     }
 
+    let mut vertices = Vec::with_capacity(lines.len() * 36);
+    for (a, b) in &lines {
+        vertices.extend(thick_line_segment(*a, *b, color));
+    }
     vertices
 }
 
-/// 生成 chunk 内部居中坐标轴线：Y黄（垂直）、X蓝（东西）、Z红（南北）。
+/// 生成 chunk 四个侧面居中的竖线：东西侧面蓝线，南北侧面红线（填充粗线）。
 fn chunk_axis_lines(origin: [f32; 3], size: f32) -> Vec<LineVertex> {
     let [ox, oy, oz] = origin;
     let s = size;
     let cx = ox + s * 0.5;
-    let cy = oy + s * 0.5;
     let cz = oz + s * 0.5;
-    vec![
-        // Y 轴方向黄线（垂直，居中）
-        LineVertex { position: [cx, oy, cz], color: [1.0, 1.0, 0.2] },
-        LineVertex { position: [cx, oy + s, cz], color: [1.0, 1.0, 0.2] },
-        // X 轴方向蓝线（东西，居中）
-        LineVertex { position: [ox, cy, cz], color: [0.2, 0.5, 1.0] },
-        LineVertex { position: [ox + s, cy, cz], color: [0.2, 0.5, 1.0] },
-        // Z 轴方向红线（南北，居中）
-        LineVertex { position: [cx, cy, oz], color: [1.0, 0.2, 0.2] },
-        LineVertex { position: [cx, cy, oz + s], color: [1.0, 0.2, 0.2] },
-    ]
+    let mut vertices = Vec::with_capacity(4 * 36);
+    // 西侧面 (x=ox) 居中竖线 — 蓝色
+    vertices.extend(thick_line_segment([ox, oy, cz], [ox, oy + s, cz], [0.2, 0.5, 1.0]));
+    // 东侧面 (x=ox+s) 居中竖线 — 蓝色
+    vertices.extend(thick_line_segment([ox + s, oy, cz], [ox + s, oy + s, cz], [0.2, 0.5, 1.0]));
+    // 南侧面 (z=oz) 居中竖线 — 红色
+    vertices.extend(thick_line_segment([cx, oy, oz], [cx, oy + s, oz], [1.0, 0.2, 0.2]));
+    // 北侧面 (z=oz+s) 居中竖线 — 红色
+    vertices.extend(thick_line_segment([cx, oy, oz + s], [cx, oy + s, oz + s], [1.0, 0.2, 0.2]));
+    vertices
 }
 
 fn colored_line_shader_wgsl() -> &'static str {
@@ -1027,7 +1051,7 @@ impl WgpuRenderer {
                 render_pass.draw_indexed(0..mesh.index_count, 0, 0..1);
             }
 
-            // Chunk boundary wireframe (F3+G style) + side grid + axis lines
+            // Chunk boundary: thick filled outline + side grid + axis lines
             if self.show_chunk_boundaries {
                 let s = CHUNK_SIZE as f32;
                 let cx = (camera.position[0] / s).floor() as i32;
@@ -1038,15 +1062,15 @@ impl WgpuRenderer {
                     let oy = cy as f32 * s;
                     let oz = cz as f32 * s;
                     let mut vertices = Vec::new();
-                    // 轮廓（黄色，3层加粗）
-                    vertices.extend(wireframe_cube_vertices_colored(
-                        [ox, oy, oz], s, [1.0, 1.0, 0.2], 3,
+                    // 轮廓（黄色填充粗线）
+                    vertices.extend(thick_wireframe_cube(
+                        [ox, oy, oz], s, [1.0, 1.0, 0.2],
                     ));
-                    // 侧面网格线（淡黄色）
+                    // 侧面网格线（淡黄色填充粗线）
                     vertices.extend(chunk_side_grid_lines(
-                        [ox, oy, oz], s, [0.9, 0.85, 0.3],
+                        [ox, oy, oz], s, [0.85, 0.8, 0.25],
                     ));
-                    // 坐标轴线（红蓝黄）
+                    // 坐标轴线（红蓝填充粗线）
                     vertices.extend(chunk_axis_lines([ox, oy, oz], s));
                     let buffer = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                         label: Some("chunk_lines_buffer"),
@@ -1065,14 +1089,14 @@ impl WgpuRenderer {
                 }
             }
 
-            // Focus block wireframe highlight (white, 3-layer thick)
+            // Focus block thick filled wireframe (white)
             if let Some(fb) = self.last_focus_block {
                 if self.focus_block_buffer.is_none() {
                     let ox = fb[0] as f32;
                     let oy = fb[1] as f32;
                     let oz = fb[2] as f32;
-                    let vertices = wireframe_cube_vertices_colored(
-                        [ox, oy, oz], 1.0, [1.0, 1.0, 1.0], 3,
+                    let vertices = thick_wireframe_cube(
+                        [ox, oy, oz], 1.0, [1.0, 1.0, 1.0],
                     );
                     let buffer = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                         label: Some("focus_block_buffer"),
@@ -1214,7 +1238,7 @@ impl WgpuRenderer {
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
             }),
             primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::LineList,
+                topology: wgpu::PrimitiveTopology::TriangleList,
                 strip_index_format: None,
                 front_face: wgpu::FrontFace::Ccw,
                 cull_mode: None,
