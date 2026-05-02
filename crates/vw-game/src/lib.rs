@@ -425,6 +425,16 @@ impl Plugin for VoxelPlugin {
         self.hud_initialized = true;
         fyrox::core::log::Log::info("[vw-game] HUD created and linked to root");
 
+        // 关闭 FXAA，恢复体素硬边缘（FXAA 会把锐利方块边糊成圆滑）
+        if let GraphicsContext::Initialized(ref mut gfx) = context.graphics_context {
+            let mut settings = gfx.renderer.get_quality_settings();
+            if settings.fxaa {
+                settings.fxaa = false;
+                fyrox::core::log::Log::verify(gfx.renderer.set_quality_settings(&settings));
+                fyrox::core::log::Log::info("[vw-game] FXAA disabled for voxel sharp edges");
+            }
+        }
+
         // PC 光标锁定
         #[cfg(not(target_arch = "wasm32"))]
         {
