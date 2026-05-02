@@ -5573,20 +5573,33 @@ dependencies = [
 ]
 
 [[package]]
-name = "vw-client"
+name = "vw-app"
 version = "0.1.0"
 dependencies = [
+ "console_error_panic_hook",
  "egui",
  "egui-wgpu",
  "egui-winit",
  "glam 0.29.3",
  "log",
  "pollster",
+ "vw-core",
  "vw-game",
  "vw-render-api",
  "vw-render-wgpu",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "web-time",
  "wgpu",
  "winit",
+]
+
+[[package]]
+name = "vw-client"
+version = "0.1.0"
+dependencies = [
+ "vw-app",
 ]
 
 [[package]]
@@ -5654,23 +5667,8 @@ dependencies = [
 name = "vw-web"
 version = "0.1.0"
 dependencies = [
- "console_error_panic_hook",
- "egui",
- "egui-wgpu",
- "egui-winit",
- "glam 0.29.3",
- "log",
- "pollster",
- "vw-core",
- "vw-game",
- "vw-render-api",
- "vw-render-wgpu",
+ "vw-app",
  "wasm-bindgen",
- "wasm-bindgen-futures",
- "web-sys",
- "web-time",
- "wgpu",
- "winit",
 ]
 
 [[package]]
