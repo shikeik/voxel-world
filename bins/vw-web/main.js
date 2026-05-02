@@ -23,7 +23,10 @@ const run = async () => {
     await context.resume()
   }
 
-  await init()
+  // 强制不缓存 wasm 文件
+  await init({
+    module_or_path: new Request('./pkg/vw_web_bg.wasm', { cache: 'no-store' }),
+  })
 
   // 启动游戏主循环（会创建 canvas）
   main()
