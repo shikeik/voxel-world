@@ -1001,12 +1001,12 @@ fn draw_ui(
                 p.circle_filled(
                     egui::pos2(kx, ky),
                     kr,
-                    egui::Color32::from_rgb(220, 220, 220),
+                    egui::Color32::from_rgba_unmultiplied(220, 220, 220, 255),
                 );
                 p.circle_stroke(
                     egui::pos2(kx, ky),
                     kr,
-                    egui::Stroke::new(2.0, egui::Color32::from_rgb(240, 240, 240)),
+                    egui::Stroke::new(2.0, egui::Color32::from_rgba_unmultiplied(240, 240, 240, 255)),
                 );
             });
     }
