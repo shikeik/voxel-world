@@ -260,7 +260,6 @@ pub struct App {
     egui_renderer: Option<egui_wgpu::Renderer>,
     settings_open: bool,
     settings_anim: f32,
-    _settings_dragging: bool,
 
     // Android 应用句柄（用于 JNI 调用）
     #[cfg(target_os = "android")]
@@ -285,7 +284,6 @@ impl App {
             egui_renderer: None,
             settings_open: false,
             settings_anim: 0.0,
-            _settings_dragging: false,
             #[cfg(target_os = "android")]
             android_app: None,
         }
@@ -306,10 +304,9 @@ impl App {
     }
 
     async fn init_async(&mut self, window: Arc<Window>) {
-        let mut renderer = WgpuRenderer::new(window.clone()).await;
-        let surface_format = renderer.surface_format();
-
         let config = GameConfig::default();
+        let mut renderer = WgpuRenderer::new(window.clone(), config.fog_near, config.fog_far).await;
+        let surface_format = renderer.surface_format();
         let mut game_state = GameState::new(config);
 
         // Upload chunk meshes to GPU (skip empty meshes)
@@ -476,13 +473,11 @@ impl App {
 
         // Animate settings panel (ease-out for snappy feel)
         let target = if self.settings_open { 1.0 } else { 0.0 };
-        if !self._settings_dragging {
-            let diff = target - self.settings_anim;
-            self.settings_anim += diff * 14.0 * dt;
-            // Snap to target when very close to avoid infinite micro-movement
-            if diff.abs() < 0.001 {
-                self.settings_anim = target;
-            }
+        let diff = target - self.settings_anim;
+        self.settings_anim += diff * 14.0 * dt;
+        // Snap to target when very close to avoid infinite micro-movement
+        if diff.abs() < 0.001 {
+            self.settings_anim = target;
         }
 
         // Update game logic
@@ -566,7 +561,6 @@ impl App {
                     ctx, game_state, renderer, self.real_fps_display,
                     &mut self.settings_open,
                     &mut self.settings_anim,
-                    &mut self._settings_dragging,
                     #[cfg(target_os = "android")]
                     &self.input_manager,
                     #[cfg(target_os = "android")]
@@ -672,7 +666,6 @@ fn draw_ui(
     real_fps: usize,
     settings_open: &mut bool,
     settings_anim: &mut f32,
-    _settings_dragging: &mut bool,
     #[cfg(target_os = "android")] input_manager: &InputManager,
     #[cfg(target_os = "android")] scale_factor: f32,
 ) -> Option<WorldType> {

@@ -480,7 +480,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
 impl WgpuRenderer {
     /// 异步初始化 wgpu。在同步上下文中可用 `pollster::block_on` 调用。
-    pub async fn new(window: std::sync::Arc<Window>) -> Self {
+    pub async fn new(window: std::sync::Arc<Window>, fog_near: f32, fog_far: f32) -> Self {
         let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
             backends: wgpu::Backends::all(),
             ..Default::default()
@@ -836,7 +836,7 @@ impl WgpuRenderer {
             cache: None,
         });
 
-        let light = LightUniform::new([0.3, -0.8, 0.5], [1.0, 1.0, 1.0], 80.0, 400.0);
+        let light = LightUniform::new([0.3, -0.8, 0.5], [1.0, 1.0, 1.0], fog_near, fog_far);
         queue.write_buffer(&light_buffer, 0, bytemuck::cast_slice(&[light]));
 
         let (depth_texture, depth_view) = Self::create_depth_texture(&device, &config);
@@ -872,8 +872,8 @@ impl WgpuRenderer {
             focus_block_vertex_count: 0,
             last_focus_block: None,
             sun_direction: [0.3, -0.8, 0.5],
-            fog_near: 80.0,
-            fog_far: 400.0,
+            fog_near,
+            fog_far,
         }
     }
 

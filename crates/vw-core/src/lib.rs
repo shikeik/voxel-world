@@ -253,6 +253,12 @@ impl Face {
 mod tests {
     use super::*;
 
+    const WORLD_CX: i32 = 8;
+    const WORLD_CZ: i32 = 8;
+    const WORLD_HEIGHT_BLOCKS: i32 = 256;
+    const WORLD_CY: i32 = WORLD_HEIGHT_BLOCKS / CHUNK_SIZE as i32;
+    const MAX_TERRAIN_HEIGHT: i32 = WORLD_HEIGHT_BLOCKS * 3 / 4;
+
     #[test]
     fn chunk_air_by_default() {
         let chunk = Chunk::new(0, 0, 0);
