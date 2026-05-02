@@ -1,6 +1,6 @@
 //! vw-game — 共享游戏逻辑（PC + Web 共用）。
 //!
-//! 包含 VoxelPlugin：FPS 相机、测试方块、Chunk Mesh、HUD、光标锁定。
+//! 包含 VoxelPlugin：FPS 相机、测试方块、Chunk Mesh、HUD、光标锁定、帧率控制。
 
 use fyrox::{
     core::{
@@ -11,6 +11,7 @@ use fyrox::{
         uuid::Uuid,
         visitor::prelude::*,
     },
+    engine::GraphicsContext,
     event::{Event, WindowEvent},
     graph::SceneGraph,
     keyboard::KeyCode,
@@ -31,7 +32,7 @@ use fyrox_impl::scene::mesh::surface::{SurfaceBuilder, SurfaceResource};
 use fyrox_resource::untyped::ResourceKind;
 
 use vw_core::Chunk;
-use vw_mesh::greedy_mesh;
+use vw_mesh::{greedy_mesh_with_neighbors, Neighbors};
 use vw_render_fyrox::mesh_to_surface_data;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -45,6 +46,70 @@ use fyrox_ui::{
     widget::WidgetBuilder,
     UiNode, UserInterface,
 };
+
+// ------------------------------------------------------------------
+// Frame Rate Configuration
+// ------------------------------------------------------------------
+
+/// 帧率控制模式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Reflect, Visit)]
+pub enum FrameRateMode {
+    /// 无限制，让引擎跑多快是多快。
+    Unlimited,
+    /// 固定目标帧率（如 30、60、120）。
+    Fixed(u32),
+}
+
+impl Default for FrameRateMode {
+    fn default() -> Self {
+        FrameRateMode::Unlimited
+    }
+}
+
+/// 帧率配置，可在初始化时传入。
+#[derive(Debug, Clone, Copy, PartialEq, Reflect, Visit)]
+pub struct FrameRateConfig {
+    /// 帧率模式，默认无限制。
+    pub mode: FrameRateMode,
+    /// 是否开启垂直同步（VSync）。
+    /// 仅在初始化时生效，运行时切换需重新创建窗口。
+    pub vsync: bool,
+}
+
+impl Default for FrameRateConfig {
+    fn default() -> Self {
+        Self {
+            mode: FrameRateMode::Unlimited,
+            vsync: false,
+        }
+    }
+}
+
+impl FrameRateConfig {
+    /// 常用预设：60 FPS + VSync 开启。
+    pub fn vsync_60() -> Self {
+        Self {
+            mode: FrameRateMode::Fixed(60),
+            vsync: true,
+        }
+    }
+
+    /// 常用预设：120 FPS，无 VSync。
+    pub fn fixed_120() -> Self {
+        Self {
+            mode: FrameRateMode::Fixed(120),
+            vsync: false,
+        }
+    }
+
+    /// 常用预设：30 FPS，无 VSync。
+    pub fn fixed_30() -> Self {
+        Self {
+            mode: FrameRateMode::Fixed(30),
+            vsync: false,
+        }
+    }
+}
 
 // ------------------------------------------------------------------
 // Plugin
@@ -68,6 +133,17 @@ pub struct VoxelPlugin {
     fps_frames: u32,
     fps_timer: f32,
     fps_display: f32,
+    // Frame rate limiting
+    frame_rate_config: FrameRateConfig,
+    frame_sleep_accumulator: f32,
+}
+
+impl VoxelPlugin {
+    /// 使用自定义帧率配置创建插件。
+    pub fn with_frame_rate_config(mut self, config: FrameRateConfig) -> Self {
+        self.frame_rate_config = config;
+        self
+    }
 }
 
 impl Default for VoxelPlugin {
@@ -85,6 +161,8 @@ impl Default for VoxelPlugin {
             fps_frames: 0,
             fps_timer: 0.0,
             fps_display: 0.0,
+            frame_rate_config: FrameRateConfig::default(),
+            frame_sleep_accumulator: 0.0,
         }
     }
 }
@@ -203,11 +281,57 @@ impl Plugin for VoxelPlugin {
 
         // Terrain chunks: 4x4 grid at cy=0
         const CHUNK_GRID: i32 = 4;
+
+        // Phase 1: Generate all chunks
+        let mut chunks: Vec<Vec<Chunk>> = Vec::with_capacity(CHUNK_GRID as usize);
         for cz in 0..CHUNK_GRID {
+            let mut row = Vec::with_capacity(CHUNK_GRID as usize);
             for cx in 0..CHUNK_GRID {
                 let mut chunk = Chunk::new(cx, 0, cz);
                 chunk.generate_terrain();
-                let mesh = greedy_mesh(&chunk);
+                row.push(chunk);
+            }
+            chunks.push(row);
+        }
+
+        // Phase 2: Mesh each chunk with its neighbors
+        for cz in 0..CHUNK_GRID {
+            for cx in 0..CHUNK_GRID {
+                let chunk = &chunks[cz as usize][cx as usize];
+
+                // Look up neighbors (North=+Z, South=-Z, East=+X, West=-X, Up=+Y, Down=-Y)
+                let neighbors: Neighbors<'_> = [
+                    // North (+Z)
+                    if cz + 1 < CHUNK_GRID {
+                        Some(&chunks[(cz + 1) as usize][cx as usize])
+                    } else {
+                        None
+                    },
+                    // South (-Z)
+                    if cz > 0 {
+                        Some(&chunks[(cz - 1) as usize][cx as usize])
+                    } else {
+                        None
+                    },
+                    // East (+X)
+                    if cx + 1 < CHUNK_GRID {
+                        Some(&chunks[cz as usize][(cx + 1) as usize])
+                    } else {
+                        None
+                    },
+                    // West (-X)
+                    if cx > 0 {
+                        Some(&chunks[cz as usize][(cx - 1) as usize])
+                    } else {
+                        None
+                    },
+                    // Up (+Y) — none at cy=0 top layer for now
+                    None,
+                    // Down (-Y) — none below cy=0 for now
+                    None,
+                ];
+
+                let mesh = greedy_mesh_with_neighbors(chunk, neighbors);
                 if mesh.is_empty() {
                     continue;
                 }
@@ -317,6 +441,22 @@ impl Plugin for VoxelPlugin {
             self.fps_timer = 0.0;
         }
 
+        // ---- Frame rate limiting (Fixed mode) ----
+        #[cfg(not(target_arch = "wasm32"))]
+        if let FrameRateMode::Fixed(target_fps) = self.frame_rate_config.mode {
+            let target_dt = 1.0 / target_fps as f32;
+            let sleep_needed = target_dt - dt;
+            if sleep_needed > 0.0 {
+                self.frame_sleep_accumulator += sleep_needed;
+                // 累积超过 1ms 才 sleep，避免过于频繁的短 sleep
+                if self.frame_sleep_accumulator >= 0.001 {
+                    let sleep_secs = self.frame_sleep_accumulator;
+                    std::thread::sleep(std::time::Duration::from_secs_f32(sleep_secs));
+                    self.frame_sleep_accumulator = 0.0;
+                }
+            }
+        }
+
         // ---- Cursor lock toggle (comma key) ----
         if input.is_key_pressed(KeyCode::Comma) {
             self.toggle_cursor_lock(context);
@@ -365,9 +505,22 @@ impl Plugin for VoxelPlugin {
 
         // ---- Update HUD ----
         if self.hud_initialized {
+            let fps_mode_str = match self.frame_rate_config.mode {
+                FrameRateMode::Unlimited => "Unlimited".to_string(),
+                FrameRateMode::Fixed(fps) => format!("{} FPS", fps),
+            };
+            let vsync_str = if self.frame_rate_config.vsync { "VSync ON" } else { "VSync OFF" };
+            let real_fps = if let GraphicsContext::Initialized(ref gfx) = context.graphics_context {
+                gfx.renderer.get_statistics().frames_per_second
+            } else {
+                self.fps_display as usize
+            };
             let hud = format!(
-                "FPS: {:.0}\nPos: [{:.1}, {:.1}, {:.1}]\nPitch: {:.1}°  Yaw: {:.1}°  {}",
+                "FPS: {} (Real) / {:.0} (Logic)\nMode: {} | {}\nPos: [{:.1}, {:.1}, {:.1}]\nPitch: {:.1}°  Yaw: {:.1}°  {}",
+                real_fps,
                 self.fps_display,
+                fps_mode_str,
+                vsync_str,
                 self.position.x,
                 self.position.y,
                 self.position.z,
@@ -377,6 +530,9 @@ impl Plugin for VoxelPlugin {
             );
             let ui = context.user_interfaces.first_mut();
             ui.send(self.hud_text, TextMessage::Text(hud));
+            if self.fps_timer < 0.01 {
+                println!("[FPS] Real: {} | Logic: {:.0}", real_fps, self.fps_display);
+            }
         }
 
         // ---- PC cursor wrap (fallback when not locked) ----

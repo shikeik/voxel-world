@@ -44,10 +44,30 @@ impl Mesh {
     }
 }
 
+/// Neighbor chunks for cross-boundary face culling.
+///
+/// Index order: `[North, South, East, West, Up, Down]` matching `Face::ALL`.
+pub type Neighbors<'a> = [Option<&'a Chunk>; 6];
+
 /// Greedy meshing: merge adjacent coplanar faces to reduce triangle count.
 ///
-/// Input: a `Chunk` (16³ blocks).
+/// This is the simple API for standalone chunks (no neighbors).
+/// Boundary faces are always considered exposed.
+///
+/// For multi-chunk worlds, use [`greedy_mesh_with_neighbors`].
+pub fn greedy_mesh(chunk: &Chunk) -> Mesh {
+    greedy_mesh_with_neighbors(chunk, [None; 6])
+}
+
+/// Greedy meshing with neighbor-aware face culling.
+///
+/// Input: a `Chunk` (16³ blocks) + optional neighbor chunks.
 /// Output: a `Mesh` with merged faces using indexed rendering.
+///
+/// When a neighbor is provided for a given direction, the mesher will
+/// query the neighbor's blocks at the shared boundary to determine
+/// whether a face is truly exposed (and should be rendered) or
+/// occluded by the neighbor (and should be culled).
 ///
 /// Algorithm overview:
 /// 1. For each of the 6 face directions, scan the chunk layer by layer.
@@ -60,17 +80,26 @@ impl Mesh {
 /// - Support block type grouping for multi-material meshes
 /// - Generate UV coordinates aligned to atlas grid
 /// - Handle transparent blocks separately (no face culling between transparent neighbors)
-pub fn greedy_mesh(chunk: &Chunk) -> Mesh {
+pub fn greedy_mesh_with_neighbors(chunk: &Chunk, neighbors: Neighbors<'_>) -> Mesh {
     let mut mesh = Mesh::default();
     const S: usize = CHUNK_SIZE;
 
     // North (+Z)
+    let north_neighbor = neighbors[0];
     for z in 0..S {
         let mut grid = [[BlockId::AIR; S]; S];
         for y in 0..S {
             for x in 0..S {
                 let b = chunk.get(x, y, z);
-                if b != BlockId::AIR && (z == S - 1 || chunk.get(x, y, z + 1) == BlockId::AIR) {
+                if b == BlockId::AIR {
+                    continue;
+                }
+                let exposed = if z == S - 1 {
+                    north_neighbor.map_or(true, |n| n.get(x, y, 0) == BlockId::AIR)
+                } else {
+                    chunk.get(x, y, z + 1) == BlockId::AIR
+                };
+                if exposed {
                     grid[y][x] = b;
                 }
             }
@@ -81,12 +110,21 @@ pub fn greedy_mesh(chunk: &Chunk) -> Mesh {
     }
 
     // South (-Z)
+    let south_neighbor = neighbors[1];
     for z in 0..S {
         let mut grid = [[BlockId::AIR; S]; S];
         for y in 0..S {
             for x in 0..S {
                 let b = chunk.get(x, y, z);
-                if b != BlockId::AIR && (z == 0 || chunk.get(x, y, z - 1) == BlockId::AIR) {
+                if b == BlockId::AIR {
+                    continue;
+                }
+                let exposed = if z == 0 {
+                    south_neighbor.map_or(true, |n| n.get(x, y, S - 1) == BlockId::AIR)
+                } else {
+                    chunk.get(x, y, z - 1) == BlockId::AIR
+                };
+                if exposed {
                     grid[y][x] = b;
                 }
             }
@@ -97,12 +135,21 @@ pub fn greedy_mesh(chunk: &Chunk) -> Mesh {
     }
 
     // East (+X)
+    let east_neighbor = neighbors[2];
     for x in 0..S {
         let mut grid = [[BlockId::AIR; S]; S];
         for y in 0..S {
             for z in 0..S {
                 let b = chunk.get(x, y, z);
-                if b != BlockId::AIR && (x == S - 1 || chunk.get(x + 1, y, z) == BlockId::AIR) {
+                if b == BlockId::AIR {
+                    continue;
+                }
+                let exposed = if x == S - 1 {
+                    east_neighbor.map_or(true, |n| n.get(0, y, z) == BlockId::AIR)
+                } else {
+                    chunk.get(x + 1, y, z) == BlockId::AIR
+                };
+                if exposed {
                     grid[y][z] = b;
                 }
             }
@@ -113,12 +160,21 @@ pub fn greedy_mesh(chunk: &Chunk) -> Mesh {
     }
 
     // West (-X)
+    let west_neighbor = neighbors[3];
     for x in 0..S {
         let mut grid = [[BlockId::AIR; S]; S];
         for y in 0..S {
             for z in 0..S {
                 let b = chunk.get(x, y, z);
-                if b != BlockId::AIR && (x == 0 || chunk.get(x - 1, y, z) == BlockId::AIR) {
+                if b == BlockId::AIR {
+                    continue;
+                }
+                let exposed = if x == 0 {
+                    west_neighbor.map_or(true, |n| n.get(S - 1, y, z) == BlockId::AIR)
+                } else {
+                    chunk.get(x - 1, y, z) == BlockId::AIR
+                };
+                if exposed {
                     grid[y][z] = b;
                 }
             }
@@ -129,12 +185,21 @@ pub fn greedy_mesh(chunk: &Chunk) -> Mesh {
     }
 
     // Up (+Y)
+    let up_neighbor = neighbors[4];
     for y in 0..S {
         let mut grid = [[BlockId::AIR; S]; S];
         for z in 0..S {
             for x in 0..S {
                 let b = chunk.get(x, y, z);
-                if b != BlockId::AIR && (y == S - 1 || chunk.get(x, y + 1, z) == BlockId::AIR) {
+                if b == BlockId::AIR {
+                    continue;
+                }
+                let exposed = if y == S - 1 {
+                    up_neighbor.map_or(true, |n| n.get(x, 0, z) == BlockId::AIR)
+                } else {
+                    chunk.get(x, y + 1, z) == BlockId::AIR
+                };
+                if exposed {
                     grid[z][x] = b;
                 }
             }
@@ -145,12 +210,21 @@ pub fn greedy_mesh(chunk: &Chunk) -> Mesh {
     }
 
     // Down (-Y)
+    let down_neighbor = neighbors[5];
     for y in 0..S {
         let mut grid = [[BlockId::AIR; S]; S];
         for z in 0..S {
             for x in 0..S {
                 let b = chunk.get(x, y, z);
-                if b != BlockId::AIR && (y == 0 || chunk.get(x, y - 1, z) == BlockId::AIR) {
+                if b == BlockId::AIR {
+                    continue;
+                }
+                let exposed = if y == 0 {
+                    down_neighbor.map_or(true, |n| n.get(x, S - 1, z) == BlockId::AIR)
+                } else {
+                    chunk.get(x, y - 1, z) == BlockId::AIR
+                };
+                if exposed {
                     grid[z][x] = b;
                 }
             }
@@ -329,6 +403,47 @@ mod tests {
         // 6 quads × 2 triangles = 12 triangles
         assert_eq!(mesh.vertex_count(), 24);
         assert_eq!(mesh.indices.len(), 36);
+        assert_eq!(mesh.triangle_count(), 12);
+    }
+
+    #[test]
+    fn adjacent_solid_chunks_cull_shared_face() {
+        // Two solid chunks side-by-side along +Z (North)
+        let mut chunk_a = Chunk::new(0, 0, 0);
+        chunk_a.fill(BlockId::STONE);
+        let mut chunk_b = Chunk::new(0, 0, 1);
+        chunk_b.fill(BlockId::STONE);
+
+        // chunk_a with chunk_b as its North neighbor
+        let neighbors: Neighbors<'_> = [Some(&chunk_b), None, None, None, None, None];
+        let mesh_a = greedy_mesh_with_neighbors(&chunk_a, neighbors);
+
+        // chunk_a should only have 5 exposed faces (North face culled by chunk_b)
+        // 5 quads × 4 vertices = 20 vertices
+        assert_eq!(mesh_a.vertex_count(), 20, "chunk_a North face should be culled by neighbor");
+        assert_eq!(mesh_a.triangle_count(), 10);
+
+        // chunk_b with chunk_a as its South neighbor
+        let neighbors: Neighbors<'_> = [None, Some(&chunk_a), None, None, None, None];
+        let mesh_b = greedy_mesh_with_neighbors(&chunk_b, neighbors);
+
+        // chunk_b should only have 5 exposed faces (South face culled by chunk_a)
+        assert_eq!(mesh_b.vertex_count(), 20, "chunk_b South face should be culled by neighbor");
+        assert_eq!(mesh_b.triangle_count(), 10);
+    }
+
+    #[test]
+    fn neighbor_air_exposes_face() {
+        // Solid chunk with air neighbor — face should be exposed
+        let mut chunk = Chunk::new(0, 0, 0);
+        chunk.fill(BlockId::STONE);
+        let air_neighbor = Chunk::new(0, 0, 1); // all air by default
+
+        let neighbors: Neighbors<'_> = [Some(&air_neighbor), None, None, None, None, None];
+        let mesh = greedy_mesh_with_neighbors(&chunk, neighbors);
+
+        // Air neighbor means North face is still exposed: 6 faces = 24 vertices
+        assert_eq!(mesh.vertex_count(), 24, "face to air neighbor should still be exposed");
         assert_eq!(mesh.triangle_count(), 12);
     }
 }
