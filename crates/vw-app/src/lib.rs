@@ -283,6 +283,19 @@ impl ApplicationHandler for App {
                     }
                 }
             }
+            WindowEvent::MouseInput {
+                button: winit::event::MouseButton::Left,
+                state: ElementState::Pressed,
+                ..
+            } => {
+                // Click on empty area to lock cursor (all platforms)
+                if let Some(game_state) = &mut self.game_state {
+                    if !game_state.cursor_locked {
+                        game_state.cursor_locked = true;
+                        self.update_cursor_lock();
+                    }
+                }
+            }
             WindowEvent::RedrawRequested => {
                 self.render_frame();
             }

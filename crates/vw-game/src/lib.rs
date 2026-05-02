@@ -245,7 +245,7 @@ impl GameState {
             frame_rate_config,
             frame_sleep_accumulator: 0.0,
             fps_display: 0.0,
-            cursor_locked: true,
+            cursor_locked: false,
             focus_block: None,
             time_of_day: 8.0,
             world_type,
