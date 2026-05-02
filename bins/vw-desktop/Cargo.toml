@@ -1,5 +1,5 @@
 [package]
-name = "vw-client"
+name = "vw-desktop"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
@@ -8,7 +8,7 @@ repository.workspace = true
 rust-version.workspace = true
 
 [[bin]]
-name = "vw-client"
+name = "vw-desktop"
 path = "src/main.rs"
 
 [dependencies]

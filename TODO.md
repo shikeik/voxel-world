@@ -29,3 +29,6 @@
 - [ ] android触控需要适配, 看vox-sandbox, 抄它的操作区布局.
 - [ ] vw-client应改名vw-desktop
 - [ ] desktop进入时没有自动锁定光标的bug, web则是进入时锁定了光标但滑动光标没有效果,要点击一次才行, 思考并修复这两个bug
+
+- [ ] 测试三端资源路径一致性问题.
+- [ ] web端需要deploy.sh部署到云端, 所以可能要升级为vite或者就是把dist给集中起来隔离, 但是deploy.sh直接上传dist 

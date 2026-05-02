@@ -7,7 +7,7 @@ members = [
     "crates/vw-mesh",
     "crates/vw-game",
     "crates/vw-app",
-    "bins/vw-client",
+    "bins/vw-desktop",
     "bins/vw-web",
     "bins/vw-android",
     "experiments/chunk-meshing",
