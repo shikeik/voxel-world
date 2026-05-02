@@ -425,7 +425,7 @@ impl ApplicationHandler for App {
             let size = window.inner_size();
             let scale = window.scale_factor();
             log::info!("[DEBUG] resumed: inner_size=({},{}) scale={}", size.width, size.height, scale);
-            let radius = size.width as f32 * 0.0;
+            let radius = size.width as f32 * 0.07;
             let margin = size.width as f32 * 0.04;
             let center = glam::Vec2::new(
                 radius + margin,
@@ -466,7 +466,7 @@ impl ApplicationHandler for App {
                         renderer.resize(new_size);
                     }
                     // 更新摇杆位置到左下角（屏幕比例）
-                    let radius = new_size.width as f32 * 0.12;
+                    let radius = new_size.width as f32 * 0.07;
                     let margin = new_size.width as f32 * 0.04;
                     let center = glam::Vec2::new(
                         radius + margin,
@@ -986,27 +986,27 @@ fn draw_ui(
             .anchor(egui::Align2::LEFT_TOP, [0.0, 0.0])
             .show(ctx, |ui| {
                 let p = ui.painter();
-                // 底盘（半透明灰底 + 边框）
+                // 底盘：极淡半透明白底 + 半透明白描边
                 p.circle_filled(
                     egui::pos2(cx, cy),
                     r,
-                    egui::Color32::from_rgba_premultiplied(255, 255, 255, 30),
+                    egui::Color32::from_rgba_unmultiplied(255, 255, 255, 12),
                 );
                 p.circle_stroke(
                     egui::pos2(cx, cy),
                     r,
-                    egui::Stroke::new(1.5, egui::Color32::from_rgba_premultiplied(255, 255, 255, 50)),
+                    egui::Stroke::new(2.5, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 140)),
                 );
-                // 旋钮（白色实体 + 边框）
+                // 旋钮：不透明白灰底 + 不透明亮灰描边
                 p.circle_filled(
                     egui::pos2(kx, ky),
                     kr,
-                    egui::Color32::from_rgba_premultiplied(255, 255, 255, 120),
+                    egui::Color32::from_rgb(220, 220, 220),
                 );
                 p.circle_stroke(
                     egui::pos2(kx, ky),
                     kr,
-                    egui::Stroke::new(1.0, egui::Color32::from_rgba_premultiplied(255, 255, 255, 180)),
+                    egui::Stroke::new(2.0, egui::Color32::from_rgb(240, 240, 240)),
                 );
             });
     }
