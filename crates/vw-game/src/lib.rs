@@ -538,6 +538,7 @@ impl GameState {
         // ---- Cursor lock toggle ----
         if input.is_key_pressed(KeyCode::Comma) {
             self.cursor_locked = !self.cursor_locked;
+            log::info!("[逗号] 光标切换: {}", if self.cursor_locked { "锁定" } else { "解锁" });
         }
 
         // ---- Mouse look ----
@@ -551,27 +552,31 @@ impl GameState {
         }
 
         let forward = forward_from_yaw_pitch(self.yaw, self.pitch);
-        // 水平 forward（只看 yaw，忽略 pitch），避免看地下时 WASD 速度为 0
-        let forward_xz = {
-            let f = [self.yaw.sin(), 0.0, self.yaw.cos()];
-            let len = (f[0] * f[0] + f[2] * f[2]).sqrt();
-            if len > 0.001 { [f[0] / len, 0.0, f[2] / len] } else { [0.0, 0.0, 1.0] }
-        };
-        let right = right_vector_xz(forward);
 
         // ---- Move (WASD / joystick) ----
-        let mut speed = self.config.move_speed * dt;
-        if input.sprint {
-            speed *= 3.0;
+        // 只有在光标锁定时才响应移动输入，避免 settings 展开时打字误触
+        if self.cursor_locked {
+            // 水平 forward（只看 yaw，忽略 pitch），避免看地下时 WASD 速度为 0
+            let forward_xz = {
+                let f = [self.yaw.sin(), 0.0, self.yaw.cos()];
+                let len = (f[0] * f[0] + f[2] * f[2]).sqrt();
+                if len > 0.001 { [f[0] / len, 0.0, f[2] / len] } else { [0.0, 0.0, 1.0] }
+            };
+            let right = right_vector_xz(forward);
+
+            let mut speed = self.config.move_speed * dt;
+            if input.sprint {
+                speed *= 3.0;
+            }
+            let move_xz = [
+                forward_xz[0] * input.move_vec.y + right[0] * input.move_vec.x,
+                0.0,
+                forward_xz[2] * input.move_vec.y + right[2] * input.move_vec.x,
+            ];
+            self.position[0] += move_xz[0] * speed;
+            self.position[2] += move_xz[2] * speed;
+            self.position[1] += input.vertical * speed;
         }
-        let move_xz = [
-            forward_xz[0] * input.move_vec.y + right[0] * input.move_vec.x,
-            0.0,
-            forward_xz[2] * input.move_vec.y + right[2] * input.move_vec.x,
-        ];
-        self.position[0] += move_xz[0] * speed;
-        self.position[2] += move_xz[2] * speed;
-        self.position[1] += input.vertical * speed;
 
         // ---- Update camera ----
         self.camera.position = self.position;

@@ -260,6 +260,7 @@ pub struct App {
     egui_renderer: Option<egui_wgpu::Renderer>,
     settings_open: bool,
     settings_anim: f32,
+    last_frame_cursor_locked: bool,
 
     // Android 应用句柄（用于 JNI 调用）
     #[cfg(target_os = "android")]
@@ -284,6 +285,7 @@ impl App {
             egui_renderer: None,
             settings_open: false,
             settings_anim: 0.0,
+            last_frame_cursor_locked: false,
             #[cfg(target_os = "android")]
             android_app: None,
         }
@@ -344,13 +346,17 @@ impl App {
         let Some(window) = &self.window else { return };
         let Some(game_state) = &self.game_state else { return };
         use winit::window::CursorGrabMode;
-        if game_state.cursor_locked {
-            // Try Locked first (hides cursor, raw input), fallback to Confined if unsupported.
-            if window.set_cursor_grab(CursorGrabMode::Locked).is_err() {
-                let _ = window.set_cursor_grab(CursorGrabMode::Confined);
-            }
+        let grab_result = if game_state.cursor_locked {
+            window.set_cursor_grab(CursorGrabMode::Locked)
+                .or_else(|_| window.set_cursor_grab(CursorGrabMode::Confined))
         } else {
-            let _ = window.set_cursor_grab(CursorGrabMode::None);
+            window.set_cursor_grab(CursorGrabMode::None)
+        };
+        match grab_result {
+            Ok(()) => log::info!("[cursor] grab={:?} visible={}",
+                if game_state.cursor_locked { "Locked/Confined" } else { "None" },
+                !game_state.cursor_locked),
+            Err(e) => log::warn!("[cursor] grab FAILED: {:?}", e),
         }
         window.set_cursor_visible(!game_state.cursor_locked);
     }
@@ -389,6 +395,10 @@ impl ApplicationHandler for App {
         if let Some(egui_winit) = &mut self.egui_winit {
             if let Some(window) = &self.window {
                 let response = egui_winit.on_window_event(window, &event);
+                // 键盘事件始终透传给游戏输入层（egui 焦点残留会导致 WASD 失效）
+                if matches!(event, WindowEvent::KeyboardInput { .. }) {
+                    self.input_manager.on_window_event(&event);
+                }
                 if response.consumed {
                     return;
                 }
@@ -422,6 +432,7 @@ impl ApplicationHandler for App {
                             renderer.set_show_chunk_boundaries(!renderer.show_chunk_boundaries());
                         }
                     }
+                    // Tab 键在 egui 内部监听（此处被 egui_winit 消费，走不到）
                 }
                 self.input_manager.on_window_event(&event);
             }
@@ -433,10 +444,10 @@ impl ApplicationHandler for App {
                 if let Some(game_state) = &mut self.game_state {
                     if !game_state.cursor_locked {
                         game_state.cursor_locked = true;
-                        self.update_cursor_lock();
                     }
                 }
             }
+
             WindowEvent::Touch(_) => {
                 self.input_manager.on_window_event(&event);
             }
@@ -481,11 +492,8 @@ impl App {
         }
 
         // Update game logic
-        let mut cursor_changed = false;
         if let Some(game_state) = &mut self.game_state {
-            let was_locked = game_state.cursor_locked;
             game_state.update(dt, &input);
-            cursor_changed = game_state.cursor_locked != was_locked;
 
             // Real FPS counter
             self.real_fps_frames += 1;
@@ -510,10 +518,6 @@ impl App {
                 }
             }
         }
-        if cursor_changed {
-            self.update_cursor_lock();
-        }
-
         // Render world + egui
         let (Some(renderer), Some(game_state), Some(window)) =
             (&mut self.renderer, &mut self.game_state, &self.window)
@@ -649,6 +653,14 @@ impl App {
                 }
             }
         }
+
+        // 统一处理光标锁定状态变化（所有路径只改状态，此处统一应用到系统）
+        if let Some(game_state) = &self.game_state {
+            if self.last_frame_cursor_locked != game_state.cursor_locked {
+                self.update_cursor_lock();
+                self.last_frame_cursor_locked = game_state.cursor_locked;
+            }
+        }
     }
 }
 
@@ -657,7 +669,7 @@ impl App {
 // ------------------------------------------------------------------
 
 /// Settings 面板总宽度（包含左右 margin）
-const SETTINGS_PANEL_WIDTH: f32 = 280.0;
+const SETTINGS_PANEL_WIDTH: f32 = 310.0;
 
 fn draw_ui(
     ctx: &egui::Context,
@@ -670,6 +682,18 @@ fn draw_ui(
     #[cfg(target_os = "android")] scale_factor: f32,
 ) -> Option<WorldType> {
     let mut world_type_change = None;
+
+    // Tab 键：toggle settings 面板 + 同步光标状态（在 egui 内部监听，避免被 egui_winit 截胡）
+    if ctx.input(|i| i.key_pressed(egui::Key::Tab)) {
+        *settings_open = !*settings_open;
+        if *settings_open {
+            game_state.cursor_locked = false;
+            log::info!("[展开] settings 面板拉出，光标解锁");
+        } else {
+            game_state.cursor_locked = true;
+            log::info!("[收起] settings 面板推回，光标锁定");
+        }
+    }
 
     // Settings side panel (slides out from left with animation)
     {
@@ -694,6 +718,8 @@ fn draw_ui(
                     .stroke(egui::Stroke::NONE),
             )
             .show(ctx, |ui| {
+                ui.set_width(ui.available_width());
+                ui.set_height(ui.available_height());
                 ui.set_min_width(content_w);
                 ui.set_max_width(content_w);
                 settings_contents(ui, game_state, renderer, &mut world_type_change, settings_open);
@@ -843,6 +869,7 @@ fn settings_contents(
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui.button("×").clicked() {
                 *settings_open = false;
+                game_state.cursor_locked = true;
             }
         });
     });
@@ -912,11 +939,11 @@ fn settings_contents(
     ui.label(egui::RichText::new("World Gen:").color(egui::Color32::WHITE));
     ui.horizontal(|ui| {
         ui.label("Chunks X:");
-        ui.add(egui::Slider::new(&mut game_state.config.world_cx, 1..=16).text(""));
+        ui.add(egui::Slider::new(&mut game_state.config.world_cx, 1..=64).text(""));
     });
     ui.horizontal(|ui| {
         ui.label("Chunks Z:");
-        ui.add(egui::Slider::new(&mut game_state.config.world_cz, 1..=16).text(""));
+        ui.add(egui::Slider::new(&mut game_state.config.world_cz, 1..=64).text(""));
     });
     ui.horizontal(|ui| {
         ui.label("Height:");
