@@ -1,4 +1,4 @@
-//! vw-client — PC 入口（winit + wgpu）。
+//! vw-client — PC 入口（winit + wgpu + egui）。
 
 use std::sync::Arc;
 use winit::{
@@ -29,6 +29,11 @@ struct App {
     real_fps_frames: u32,
     real_fps_timer: f32,
     real_fps_display: usize,
+
+    // egui
+    egui_ctx: egui::Context,
+    egui_winit: Option<egui_winit::State>,
+    egui_renderer: Option<egui_wgpu::Renderer>,
 }
 
 impl App {
@@ -43,6 +48,9 @@ impl App {
             real_fps_frames: 0,
             real_fps_timer: 0.0,
             real_fps_display: 0,
+            egui_ctx: egui::Context::default(),
+            egui_winit: None,
+            egui_renderer: None,
         }
     }
 
@@ -73,6 +81,7 @@ impl ApplicationHandler for App {
         );
 
         let mut renderer = pollster::block_on(WgpuRenderer::new(window.clone()));
+        let surface_format = renderer.surface_format();
 
         let frame_rate_config = FrameRateConfig::default();
         let mut game_state = GameState::new(frame_rate_config);
@@ -86,9 +95,26 @@ impl ApplicationHandler for App {
             chunk.render_handle = handle.0;
         }
 
+        // Init egui-winit
+        let viewport_id = self.egui_ctx.viewport_id();
+        let egui_winit = egui_winit::State::new(
+            self.egui_ctx.clone(),
+            viewport_id,
+            &window,
+            None,
+            None,
+            Some(2048),
+        );
+
+        // Init egui-wgpu renderer
+        let egui_renderer =
+            egui_wgpu::Renderer::new(renderer.device(), surface_format, None, 1, false);
+
         self.window = Some(window);
         self.renderer = Some(renderer);
         self.game_state = Some(game_state);
+        self.egui_winit = Some(egui_winit);
+        self.egui_renderer = Some(egui_renderer);
         self.last_update = std::time::Instant::now();
         self.update_cursor_lock();
     }
@@ -99,6 +125,16 @@ impl ApplicationHandler for App {
         _id: WindowId,
         event: WindowEvent,
     ) {
+        // egui eats events first
+        if let Some(egui_winit) = &mut self.egui_winit {
+            if let Some(window) = &self.window {
+                let response = egui_winit.on_window_event(window, &event);
+                if response.consumed {
+                    return;
+                }
+            }
+        }
+
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(size) => {
@@ -177,7 +213,8 @@ impl App {
             self.real_fps_frames += 1;
             self.real_fps_timer += dt;
             if self.real_fps_timer >= 0.5 {
-                self.real_fps_display = (self.real_fps_frames as f32 / self.real_fps_timer) as usize;
+                self.real_fps_display =
+                    (self.real_fps_frames as f32 / self.real_fps_timer) as usize;
                 self.real_fps_frames = 0;
                 self.real_fps_timer = 0.0;
             }
@@ -188,20 +225,122 @@ impl App {
                 self.title_timer = 0.0;
                 if let Some(window) = &self.window {
                     let hud = game_state.hud_text(self.real_fps_display);
-                    window.set_title(&format!("Voxel World — wgpu | {}", hud.lines().next().unwrap_or("")));
+                    window.set_title(&format!(
+                        "Voxel World — wgpu | {}",
+                        hud.lines().next().unwrap_or("")
+                    ));
                 }
             }
         }
         if cursor_changed {
             self.update_cursor_lock();
         }
-        // Render
-        if let (Some(renderer), Some(game_state)) = (&mut self.renderer, &self.game_state) {
-            renderer.render_frame(&game_state.camera);
+
+        // Render world + egui
+        let (Some(renderer), Some(game_state), Some(window)) =
+            (&mut self.renderer, &mut self.game_state, &self.window)
+        else {
+            return;
+        };
+
+        let output = match renderer.surface().get_current_texture() {
+            Ok(t) => t,
+            Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
+                renderer.resize(window.inner_size());
+                return;
+            }
+            Err(e) => {
+                log::error!("Surface error: {:?}", e);
+                return;
+            }
+        };
+        let view = output
+            .texture
+            .create_view(&wgpu::TextureViewDescriptor::default());
+
+        let mut encoder = renderer
+            .device()
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("render_encoder"),
+            });
+
+        // 1. World render (shadow + main)
+        renderer.render_world(&mut encoder, &game_state.camera, &view);
+
+        // 2. egui render
+        if let (Some(egui_winit), Some(egui_renderer)) =
+            (&mut self.egui_winit, &mut self.egui_renderer)
+        {
+            let raw_input = egui_winit.take_egui_input(window);
+            let full_output = self.egui_ctx.run(raw_input, |ctx| {
+                draw_hud(ctx, game_state, self.real_fps_display);
+            });
+            egui_winit.handle_platform_output(window, full_output.platform_output);
+
+            let tris = self
+                .egui_ctx
+                .tessellate(full_output.shapes, full_output.pixels_per_point);
+            let screen_descriptor = egui_wgpu::ScreenDescriptor {
+                size_in_pixels: [renderer.config().width, renderer.config().height],
+                pixels_per_point: window.scale_factor() as f32,
+            };
+
+            egui_renderer.update_buffers(
+                renderer.device(),
+                renderer.queue(),
+                &mut encoder,
+                &tris,
+                &screen_descriptor,
+            );
+
+            let mut egui_pass = encoder
+                .begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("egui_pass"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &view,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Load,
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    occlusion_query_set: None,
+                    timestamp_writes: None,
+                })
+                .forget_lifetime();
+            egui_renderer.render(&mut egui_pass, &tris, &screen_descriptor);
         }
+
+        renderer.queue().submit(std::iter::once(encoder.finish()));
+        output.present();
 
         self.input_state.clear_frame();
     }
+}
+
+fn draw_hud(ctx: &egui::Context, game_state: &GameState, real_fps: usize) {
+    egui::Window::new("Monitor")
+        .anchor(egui::Align2::LEFT_TOP, [10.0, 10.0])
+        .collapsible(false)
+        .resizable(false)
+        .title_bar(true)
+        .show(ctx, |ui| {
+            ui.label(format!(
+                "FPS: {} (Real) / {:.0} (Logic)",
+                real_fps, game_state.fps_display
+            ));
+            ui.separator();
+            let pos = game_state.camera.position;
+            ui.label(format!("Pos: [{:.1}, {:.1}, {:.1}]", pos[0], pos[1], pos[2]));
+            ui.label(format!(
+                "Yaw: {:.1}°  Pitch: {:.1}°",
+                game_state.yaw().to_degrees(),
+                game_state.pitch().to_degrees()
+            ));
+            ui.separator();
+            ui.label(format!("Chunks: {}", game_state.chunks.len()));
+        });
 }
 
 fn map_key(code: WinitKeyCode) -> Option<KeyCode> {

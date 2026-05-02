@@ -604,23 +604,19 @@ impl WgpuRenderer {
         self.chunk_meshes.remove(&handle);
     }
 
-    /// 渲染一帧。
-    pub fn render_frame(&mut self, camera: &Camera) {
-        let output = match self.surface.get_current_texture() {
-            Ok(t) => t,
-            Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
-                self.surface.configure(&self.device, &self.config);
-                return;
-            }
-            Err(e) => {
-                log::error!("Surface error: {:?}", e);
-                return;
-            }
-        };
-        let view = output
-            .texture
-            .create_view(&wgpu::TextureViewDescriptor::default());
+    /// 返回 surface 引用。
+    pub fn surface(&self) -> &wgpu::Surface<'static> {
+        &self.surface
+    }
 
+    /// 渲染世界（shadow pass + main pass）到给定的 encoder 和 output view。
+    /// 由调用方负责创建 encoder、submit 和 present。
+    pub fn render_world(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        camera: &Camera,
+        output_view: &wgpu::TextureView,
+    ) {
         // Update light MVP (shadow map uses it too)
         let light_mvp = self.build_light_view_proj();
         self.queue
@@ -631,12 +627,6 @@ impl WgpuRenderer {
         let camera_uniform = CameraUniform { view_proj: vp };
         self.queue
             .write_buffer(&self.camera_buffer, 0, bytemuck::cast_slice(&[camera_uniform]));
-
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("render_encoder"),
-            });
 
         // 1. Shadow pass
         {
@@ -671,7 +661,7 @@ impl WgpuRenderer {
             let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("chunk_render_pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &view,
+                    view: output_view,
                     resolve_target: None,
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(wgpu::Color {
@@ -706,6 +696,32 @@ impl WgpuRenderer {
                 render_pass.draw_indexed(0..mesh.index_count, 0, 0..1);
             }
         }
+    }
+
+    /// 渲染一帧（不含 egui overlay）。
+    pub fn render_frame(&mut self, camera: &Camera) {
+        let output = match self.surface.get_current_texture() {
+            Ok(t) => t,
+            Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
+                self.surface.configure(&self.device, &self.config);
+                return;
+            }
+            Err(e) => {
+                log::error!("Surface error: {:?}", e);
+                return;
+            }
+        };
+        let view = output
+            .texture
+            .create_view(&wgpu::TextureViewDescriptor::default());
+
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("render_encoder"),
+            });
+
+        self.render_world(&mut encoder, camera, &view);
 
         self.queue.submit(std::iter::once(encoder.finish()));
         output.present();
@@ -724,6 +740,11 @@ impl WgpuRenderer {
     /// 返回 queue 引用（供外部集成使用）。
     pub fn queue(&self) -> &wgpu::Queue {
         &self.queue
+    }
+
+    /// 返回 surface config（供 egui 等外部集成使用）。
+    pub fn config(&self) -> &wgpu::SurfaceConfiguration {
+        &self.config
     }
 
     fn create_depth_texture(

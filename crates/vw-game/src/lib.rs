@@ -383,6 +383,14 @@ impl GameState {
     }
 
     /// 格式化的 HUD 文本。
+    pub fn yaw(&self) -> f32 {
+        self.yaw
+    }
+
+    pub fn pitch(&self) -> f32 {
+        self.pitch
+    }
+
     pub fn hud_text(&self, real_fps: usize) -> String {
         let mode_str = match self.frame_rate_config.mode {
             FrameRateMode::Unlimited => "Unlimited".to_string(),
