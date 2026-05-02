@@ -45,12 +45,12 @@ pub struct WgpuRenderer {
     shadow_map_bind_group: wgpu::BindGroup,
     shadow_pipeline: wgpu::RenderPipeline,
 
-    // Chunk boundary wireframe
-    line_pipeline: wgpu::RenderPipeline,
-    focus_pipeline: wgpu::RenderPipeline,
+    // Colored line pipeline (chunk boundary + grid + axis + focus block)
+    colored_line_pipeline: wgpu::RenderPipeline,
     show_chunk_boundaries: bool,
-    chunk_boundary_buffer: Option<wgpu::Buffer>,
-    chunk_boundary_vertex_count: u32,
+    // Chunk boundary (outline + side grid + axis)
+    chunk_lines_buffer: Option<wgpu::Buffer>,
+    chunk_lines_vertex_count: u32,
     last_boundary_chunk: Option<(i32, i32, i32)>,
     // Focus block wireframe
     focus_block_buffer: Option<wgpu::Buffer>,
@@ -278,40 +278,146 @@ fn vs_main(in: VertexInput) -> @builtin(position) vec4<f32> {
 }
 "#;
 
-/// Generate 24 line-segment vertices for a wireframe cube.
-fn wireframe_cube_vertices(origin: [f32; 3], size: f32) -> [[f32; 3]; 24] {
+#[repr(C)]
+#[derive(Copy, Clone, Debug, bytemuck::Pod, bytemuck::Zeroable)]
+struct LineVertex {
+    position: [f32; 3],
+    color: [f32; 3],
+}
+
+/// 将顶点沿从中心向外的方向膨胀。
+fn inflate_vertex(v: [f32; 3], center: [f32; 3], amount: f32) -> [f32; 3] {
+    let dx = v[0] - center[0];
+    let dy = v[1] - center[1];
+    let dz = v[2] - center[2];
+    let len = (dx * dx + dy * dy + dz * dz).sqrt();
+    if len < 0.0001 {
+        return v;
+    }
+    let scale = 1.0 + amount / len;
+    [center[0] + dx * scale, center[1] + dy * scale, center[2] + dz * scale]
+}
+
+/// 生成带颜色的线框立方体顶点，支持多层膨胀加粗。
+fn wireframe_cube_vertices_colored(
+    origin: [f32; 3],
+    size: f32,
+    color: [f32; 3],
+    layers: usize,
+) -> Vec<LineVertex> {
     let [ox, oy, oz] = origin;
     let s = size;
-    [
+    let center = [ox + s * 0.5, oy + s * 0.5, oz + s * 0.5];
+    let edges: [([f32; 3], [f32; 3]); 12] = [
         // bottom
-        [ox, oy, oz], [ox + s, oy, oz],
-        [ox + s, oy, oz], [ox + s, oy, oz + s],
-        [ox + s, oy, oz + s], [ox, oy, oz + s],
-        [ox, oy, oz + s], [ox, oy, oz],
+        ([ox, oy, oz], [ox + s, oy, oz]),
+        ([ox + s, oy, oz], [ox + s, oy, oz + s]),
+        ([ox + s, oy, oz + s], [ox, oy, oz + s]),
+        ([ox, oy, oz + s], [ox, oy, oz]),
         // top
-        [ox, oy + s, oz], [ox + s, oy + s, oz],
-        [ox + s, oy + s, oz], [ox + s, oy + s, oz + s],
-        [ox + s, oy + s, oz + s], [ox, oy + s, oz + s],
-        [ox, oy + s, oz + s], [ox, oy + s, oz],
+        ([ox, oy + s, oz], [ox + s, oy + s, oz]),
+        ([ox + s, oy + s, oz], [ox + s, oy + s, oz + s]),
+        ([ox + s, oy + s, oz + s], [ox, oy + s, oz + s]),
+        ([ox, oy + s, oz + s], [ox, oy + s, oz]),
         // vertical
-        [ox, oy, oz], [ox, oy + s, oz],
-        [ox + s, oy, oz], [ox + s, oy + s, oz],
-        [ox + s, oy, oz + s], [ox + s, oy + s, oz + s],
-        [ox, oy, oz + s], [ox, oy + s, oz + s],
+        ([ox, oy, oz], [ox, oy + s, oz]),
+        ([ox + s, oy, oz], [ox + s, oy + s, oz]),
+        ([ox + s, oy, oz + s], [ox + s, oy + s, oz + s]),
+        ([ox, oy, oz + s], [ox, oy + s, oz + s]),
+    ];
+
+    let mut vertices = Vec::with_capacity(12 * 2 * layers);
+    for layer in 0..layers {
+        let inflate = (layers - 1 - layer) as f32 * 0.012;
+        let layer_color = if layer == layers - 1 {
+            color
+        } else {
+            [color[0] * 0.6, color[1] * 0.6, color[2] * 0.6]
+        };
+        for (a, b) in &edges {
+            let va = inflate_vertex(*a, center, inflate);
+            let vb = inflate_vertex(*b, center, inflate);
+            vertices.push(LineVertex { position: va, color: layer_color });
+            vertices.push(LineVertex { position: vb, color: layer_color });
+        }
+    }
+    vertices
+}
+
+/// 生成 chunk 四个侧面的方块网格线（仅侧面，不含顶底面）。
+fn chunk_side_grid_lines(origin: [f32; 3], size: f32, color: [f32; 3]) -> Vec<LineVertex> {
+    let [ox, oy, oz] = origin;
+    let s = size;
+    let n = CHUNK_SIZE;
+    let mut vertices = Vec::with_capacity(n * 8 * 4);
+
+    // 西侧面 (x = ox)
+    for i in 0..=n {
+        let t = i as f32;
+        vertices.push(LineVertex { position: [ox, oy + t, oz], color });
+        vertices.push(LineVertex { position: [ox, oy + t, oz + s], color });
+        vertices.push(LineVertex { position: [ox, oy, oz + t], color });
+        vertices.push(LineVertex { position: [ox, oy + s, oz + t], color });
+    }
+    // 东侧面 (x = ox + s)
+    for i in 0..=n {
+        let t = i as f32;
+        vertices.push(LineVertex { position: [ox + s, oy + t, oz], color });
+        vertices.push(LineVertex { position: [ox + s, oy + t, oz + s], color });
+        vertices.push(LineVertex { position: [ox + s, oy, oz + t], color });
+        vertices.push(LineVertex { position: [ox + s, oy + s, oz + t], color });
+    }
+    // 南侧面 (z = oz)
+    for i in 0..=n {
+        let t = i as f32;
+        vertices.push(LineVertex { position: [ox + t, oy, oz], color });
+        vertices.push(LineVertex { position: [ox + t, oy + s, oz], color });
+        vertices.push(LineVertex { position: [ox, oy + t, oz], color });
+        vertices.push(LineVertex { position: [ox + s, oy + t, oz], color });
+    }
+    // 北侧面 (z = oz + s)
+    for i in 0..=n {
+        let t = i as f32;
+        vertices.push(LineVertex { position: [ox + t, oy, oz + s], color });
+        vertices.push(LineVertex { position: [ox + t, oy + s, oz + s], color });
+        vertices.push(LineVertex { position: [ox, oy + t, oz + s], color });
+        vertices.push(LineVertex { position: [ox + s, oy + t, oz + s], color });
+    }
+
+    vertices
+}
+
+/// 生成 chunk 内部居中坐标轴线：Y黄（垂直）、X蓝（东西）、Z红（南北）。
+fn chunk_axis_lines(origin: [f32; 3], size: f32) -> Vec<LineVertex> {
+    let [ox, oy, oz] = origin;
+    let s = size;
+    let cx = ox + s * 0.5;
+    let cy = oy + s * 0.5;
+    let cz = oz + s * 0.5;
+    vec![
+        // Y 轴方向黄线（垂直，居中）
+        LineVertex { position: [cx, oy, cz], color: [1.0, 1.0, 0.2] },
+        LineVertex { position: [cx, oy + s, cz], color: [1.0, 1.0, 0.2] },
+        // X 轴方向蓝线（东西，居中）
+        LineVertex { position: [ox, cy, cz], color: [0.2, 0.5, 1.0] },
+        LineVertex { position: [ox + s, cy, cz], color: [0.2, 0.5, 1.0] },
+        // Z 轴方向红线（南北，居中）
+        LineVertex { position: [cx, cy, oz], color: [1.0, 0.2, 0.2] },
+        LineVertex { position: [cx, cy, oz + s], color: [1.0, 0.2, 0.2] },
     ]
 }
 
-fn line_shader_wgsl(color: [f32; 3]) -> String {
-    format!(r#"
-struct CameraUniform {{
+fn colored_line_shader_wgsl() -> &'static str {
+    r#"
+struct CameraUniform {
     view_proj: mat4x4<f32>,
     position: vec3<f32>,
     _pad: f32,
-}};
+};
 @group(0) @binding(0)
 var<uniform> camera: CameraUniform;
 
-struct LightUniform {{
+struct LightUniform {
     direction: vec4<f32>,
     color: vec4<f32>,
     fog_color: vec3<f32>,
@@ -319,24 +425,33 @@ struct LightUniform {{
     fog_near: f32,
     fog_far: f32,
     _pad1: vec2<f32>,
-}};
+};
 @group(0) @binding(1)
 var<uniform> light: LightUniform;
 
-struct VertexInput {{
+struct VertexInput {
     @location(0) position: vec3<f32>,
-}};
+    @location(1) color: vec3<f32>,
+};
+
+struct VertexOutput {
+    @builtin(position) clip_position: vec4<f32>,
+    @location(0) color: vec3<f32>,
+};
 
 @vertex
-fn vs_main(in: VertexInput) -> @builtin(position) vec4<f32> {{
-    return camera.view_proj * vec4<f32>(in.position, 1.0);
-}}
+fn vs_main(in: VertexInput) -> VertexOutput {
+    var out: VertexOutput;
+    out.clip_position = camera.view_proj * vec4<f32>(in.position, 1.0);
+    out.color = in.color;
+    return out;
+}
 
 @fragment
-fn fs_main() -> @location(0) vec4<f32> {{
-    return vec4<f32>({:.6}, {:.6}, {:.6}, 1.0);
-}}
-"#, color[0], color[1], color[2])
+fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
+    return vec4<f32>(in.color, 1.0);
+}
+"#
 }
 
 impl WgpuRenderer {
@@ -701,8 +816,7 @@ impl WgpuRenderer {
         queue.write_buffer(&light_buffer, 0, bytemuck::cast_slice(&[light]));
 
         let (depth_texture, depth_view) = Self::create_depth_texture(&device, &config);
-        let line_pipeline = Self::create_line_pipeline(&device, &camera_bind_group_layout, surface_format, [1.0, 1.0, 0.2]);
-        let focus_pipeline = Self::create_line_pipeline(&device, &camera_bind_group_layout, surface_format, [1.0, 1.0, 1.0]);
+        let colored_line_pipeline = Self::create_colored_line_pipeline(&device, &camera_bind_group_layout, surface_format);
 
         Self {
             surface,
@@ -725,11 +839,10 @@ impl WgpuRenderer {
             shadow_map_bind_group,
             shadow_pipeline,
 
-            line_pipeline,
-            focus_pipeline,
+            colored_line_pipeline,
             show_chunk_boundaries: false,
-            chunk_boundary_buffer: None,
-            chunk_boundary_vertex_count: 0,
+            chunk_lines_buffer: None,
+            chunk_lines_vertex_count: 0,
             last_boundary_chunk: None,
             focus_block_buffer: None,
             focus_block_vertex_count: 0,
@@ -914,51 +1027,63 @@ impl WgpuRenderer {
                 render_pass.draw_indexed(0..mesh.index_count, 0, 0..1);
             }
 
-            // Chunk boundary wireframe (F3+G style)
+            // Chunk boundary wireframe (F3+G style) + side grid + axis lines
             if self.show_chunk_boundaries {
                 let s = CHUNK_SIZE as f32;
                 let cx = (camera.position[0] / s).floor() as i32;
                 let cy = (camera.position[1] / s).floor() as i32;
                 let cz = (camera.position[2] / s).floor() as i32;
-                if self.last_boundary_chunk != Some((cx, cy, cz)) || self.chunk_boundary_buffer.is_none() {
+                if self.last_boundary_chunk != Some((cx, cy, cz)) || self.chunk_lines_buffer.is_none() {
                     let ox = cx as f32 * s;
                     let oy = cy as f32 * s;
                     let oz = cz as f32 * s;
-                    let vertices = wireframe_cube_vertices([ox, oy, oz], s);
+                    let mut vertices = Vec::new();
+                    // 轮廓（黄色，3层加粗）
+                    vertices.extend(wireframe_cube_vertices_colored(
+                        [ox, oy, oz], s, [1.0, 1.0, 0.2], 3,
+                    ));
+                    // 侧面网格线（淡黄色）
+                    vertices.extend(chunk_side_grid_lines(
+                        [ox, oy, oz], s, [0.9, 0.85, 0.3],
+                    ));
+                    // 坐标轴线（红蓝黄）
+                    vertices.extend(chunk_axis_lines([ox, oy, oz], s));
                     let buffer = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                        label: Some("chunk_boundary_buffer"),
+                        label: Some("chunk_lines_buffer"),
                         contents: bytemuck::cast_slice(&vertices),
                         usage: wgpu::BufferUsages::VERTEX,
                     });
-                    self.chunk_boundary_buffer = Some(buffer);
-                    self.chunk_boundary_vertex_count = 24;
+                    self.chunk_lines_buffer = Some(buffer);
+                    self.chunk_lines_vertex_count = vertices.len() as u32;
                     self.last_boundary_chunk = Some((cx, cy, cz));
                 }
-                if let Some(ref buf) = self.chunk_boundary_buffer {
-                    render_pass.set_pipeline(&self.line_pipeline);
+                if let Some(ref buf) = self.chunk_lines_buffer {
+                    render_pass.set_pipeline(&self.colored_line_pipeline);
                     render_pass.set_bind_group(0, &self.camera_bind_group, &[]);
                     render_pass.set_vertex_buffer(0, buf.slice(..));
-                    render_pass.draw(0..self.chunk_boundary_vertex_count, 0..1);
+                    render_pass.draw(0..self.chunk_lines_vertex_count, 0..1);
                 }
             }
 
-            // Focus block wireframe highlight (white)
+            // Focus block wireframe highlight (white, 3-layer thick)
             if let Some(fb) = self.last_focus_block {
                 if self.focus_block_buffer.is_none() {
                     let ox = fb[0] as f32;
                     let oy = fb[1] as f32;
                     let oz = fb[2] as f32;
-                    let vertices = wireframe_cube_vertices([ox, oy, oz], 1.0);
+                    let vertices = wireframe_cube_vertices_colored(
+                        [ox, oy, oz], 1.0, [1.0, 1.0, 1.0], 3,
+                    );
                     let buffer = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                         label: Some("focus_block_buffer"),
                         contents: bytemuck::cast_slice(&vertices),
                         usage: wgpu::BufferUsages::VERTEX,
                     });
                     self.focus_block_buffer = Some(buffer);
-                    self.focus_block_vertex_count = 24;
+                    self.focus_block_vertex_count = vertices.len() as u32;
                 }
                 if let Some(ref buf) = self.focus_block_buffer {
-                    render_pass.set_pipeline(&self.focus_pipeline);
+                    render_pass.set_pipeline(&self.colored_line_pipeline);
                     render_pass.set_bind_group(0, &self.camera_bind_group, &[]);
                     render_pass.set_vertex_buffer(0, buf.slice(..));
                     render_pass.draw(0..self.focus_block_vertex_count, 0..1);
@@ -1040,35 +1165,41 @@ impl WgpuRenderer {
         (texture, view)
     }
 
-    fn create_line_pipeline(
+    fn create_colored_line_pipeline(
         device: &wgpu::Device,
         camera_bind_group_layout: &wgpu::BindGroupLayout,
         format: wgpu::TextureFormat,
-        color: [f32; 3],
     ) -> wgpu::RenderPipeline {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("line_shader"),
-            source: wgpu::ShaderSource::Wgsl(line_shader_wgsl(color).into()),
+            label: Some("colored_line_shader"),
+            source: wgpu::ShaderSource::Wgsl(colored_line_shader_wgsl().into()),
         });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("line_pipeline_layout"),
+            label: Some("colored_line_pipeline_layout"),
             bind_group_layouts: &[camera_bind_group_layout],
             push_constant_ranges: &[],
         });
         device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("line_pipeline"),
+            label: Some("colored_line_pipeline"),
             layout: Some(&layout),
             vertex: wgpu::VertexState {
                 module: &shader,
                 entry_point: Some("vs_main"),
                 buffers: &[wgpu::VertexBufferLayout {
-                    array_stride: 12,
+                    array_stride: 24,
                     step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &[wgpu::VertexAttribute {
-                        offset: 0,
-                        shader_location: 0,
-                        format: wgpu::VertexFormat::Float32x3,
-                    }],
+                    attributes: &[
+                        wgpu::VertexAttribute {
+                            offset: 0,
+                            shader_location: 0,
+                            format: wgpu::VertexFormat::Float32x3,
+                        },
+                        wgpu::VertexAttribute {
+                            offset: 12,
+                            shader_location: 1,
+                            format: wgpu::VertexFormat::Float32x3,
+                        },
+                    ],
                 }],
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
             },
@@ -1093,7 +1224,7 @@ impl WgpuRenderer {
             },
             depth_stencil: Some(wgpu::DepthStencilState {
                 format: wgpu::TextureFormat::Depth32Float,
-                depth_write_enabled: true,
+                depth_write_enabled: false,
                 depth_compare: wgpu::CompareFunction::LessEqual,
                 stencil: wgpu::StencilState::default(),
                 bias: wgpu::DepthBiasState::default(),

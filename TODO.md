@@ -1,16 +1,14 @@
 # 开发待办
-- [ ] 区块边界方块网格线和红蓝线没有复刻（注意仅侧面顶底不需要）
-- [ ] 区块边界轮廓和焦点轮廓框线都太细，需要加粗一点点
 - [ ] 侧拉板的侧拉和多 tab 没有还原位置也不在左边，布局完全简化了不行要还原，以及汉堡菜单唤出
 - [ ] 右上监视信息而不是左上
 - [ ] 日夜循环默认不自动步进时间，可配置变量开启步进，拖拽条拉动 0-24 小时
-- [ ] 多层噪声地形（Perlin/Simplex + fbm octave 叠加）
-  - 当前是 4 个固定三角函数波，地形有规律波浪感
-  - 需要：frequency/lacunarity/persistence/octave 参数化
-  - 参考 vox-sandbox 的 `noise()` 多层叠加逻辑
 
 - [ ] 方块渲染大小可配置
 - [ ] rust有eslint那种语法风格检查吗, 我希望1 编译前自动检查. 2 有这个的话缩进空格我希望变tab
+- [ ] 测试三端资源路径一致性问题.
+- [ ] web-pc没问题, 但是web-android有问题, 得加个eruda看console情况. 肯定有报错,.
+- [ ] android触控需要适配, 看vox-sandbox, 抄它的操作区布局.
+- [ ] web端需要deploy.sh部署到云端, 所以可能要升级为vite或者就是把dist给集中起来隔离, 但是deploy.sh直接上传dist
 
 
 ## 已完成 ✅
@@ -24,8 +22,11 @@
 
 
 ## 进行中 / 待办 ⏳
-- [ ] web-pc没问题, 但是web-android有问题, 得加个eruda看console情况. 肯定有报错,.
-- [ ] android触控需要适配, 看vox-sandbox, 抄它的操作区布局.
-
-- [ ] 测试三端资源路径一致性问题.
-- [ ] web端需要deploy.sh部署到云端, 所以可能要升级为vite或者就是把dist给集中起来隔离, 但是deploy.sh直接上传dist 
+- [ ] 区块边界方块网格线和红蓝线没有复刻（注意仅侧面顶底不需要）
+- [ ] 区块边界轮廓和焦点轮廓框线都太细，需要加粗一点点
+- [ ] 增加雾效距离动态控制拖拽条现在的雾默认太远了根本无感
+- [ ] 拖拽条动态调整xz区块数, 世界高度限制maxHeight, 以及地形生成高度极值
+- [ ] 多层噪声地形（Perlin/Simplex + fbm octave 叠加）
+  - 当前是 4 个固定三角函数波，地形有规律波浪感
+  - 需要：frequency/lacunarity/persistence/octave 参数化
+  - 参考 vox-sandbox 的 `noise()` 多层叠加逻辑
