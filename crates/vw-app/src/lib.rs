@@ -249,6 +249,18 @@ struct LookTouch {
     last_pos: glam::Vec2,
 }
 
+/// 触摸调试信息。
+#[derive(Debug, Clone, Copy, Default)]
+struct TouchDebug {
+    active: bool,
+    phys_x: f32,
+    phys_y: f32,
+    egui_raw_x: f32,
+    egui_raw_y: f32,
+    egui_screen_x: f32,
+    egui_screen_y: f32,
+}
+
 /// 触摸输入状态管理（移动端虚拟摇杆 + 视角滑动）。
 #[derive(Debug)]
 struct TouchState {
@@ -258,12 +270,13 @@ struct TouchState {
     look_touch: Option<LookTouch>,
     /// 视角滑动输出（每帧 delta）
     look_delta: [f32; 2],
+    /// 调试：最后一个触摸点的坐标信息
+    last_touch_debug: TouchDebug,
 }
 
 impl Default for TouchState {
     fn default() -> Self {
         Self {
-            // 摇杆默认在左下角，初始化时会被 update_joystick_position 覆盖
             joystick: VirtualJoystick::new(
                 glam::Vec2::new(104.0, 1000.0),
                 80.0,
@@ -272,6 +285,7 @@ impl Default for TouchState {
             ),
             look_touch: None,
             look_delta: [0.0; 2],
+            last_touch_debug: TouchDebug::default(),
         }
     }
 }
@@ -407,6 +421,22 @@ impl ApplicationHandler for App {
                     return;
                 }
             };
+            // 初始化摇杆位置（左下角，屏幕比例）
+            let size = window.inner_size();
+            let scale = window.scale_factor();
+            log::info!("[DEBUG] resumed: inner_size=({},{}) scale={}", size.width, size.height, scale);
+            let radius = size.width as f32 * 0.0;
+            let margin = size.width as f32 * 0.04;
+            let center = glam::Vec2::new(
+                radius + margin,
+                size.height as f32 - radius - margin,
+            );
+            log::info!("[DEBUG] resumed: setting joystick center=({},{}) radius={}", center.x, center.y, radius);
+            self.touch_state.joystick.set_center(center);
+            // 同时更新半径（VirtualJoystick 只存了 center，radius 是构造时定的）
+            // 注：radius 在 new() 时传入，这里需要重建或加 set_radius
+            // 先不改 struct，用固定比例重算后重建
+            self.touch_state.joystick = VirtualJoystick::new(center, radius, radius * 0.375, 0.15);
             pollster::block_on(self.init_async(window.clone()));
         }
     }
@@ -430,16 +460,20 @@ impl ApplicationHandler for App {
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(new_size) => {
+                log::info!("[DEBUG] Resized: ({},{})", new_size.width, new_size.height);
                 if new_size.width > 0 && new_size.height > 0 {
                     if let Some(renderer) = &mut self.renderer {
                         renderer.resize(new_size);
                     }
-                    // 更新摇杆位置到左下角
+                    // 更新摇杆位置到左下角（屏幕比例）
+                    let radius = new_size.width as f32 * 0.12;
+                    let margin = new_size.width as f32 * 0.04;
                     let center = glam::Vec2::new(
-                        80.0 + 24.0,
-                        new_size.height as f32 - 80.0 - 24.0,
+                        radius + margin,
+                        new_size.height as f32 - radius - margin,
                     );
-                    self.touch_state.joystick.set_center(center);
+                    log::info!("[DEBUG] Resized: setting joystick center=({},{}) radius={}", center.x, center.y, radius);
+                    self.touch_state.joystick = VirtualJoystick::new(center, radius, radius * 0.375, 0.15);
                 }
             }
             WindowEvent::KeyboardInput {
@@ -489,14 +523,36 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::Touch(touch) => {
-                let pos = glam::Vec2::new(touch.location.x as f32, touch.location.y as f32);
+                let phys_x = touch.location.x as f32;
+                let phys_y = touch.location.y as f32;
+                let pos = glam::Vec2::new(phys_x, phys_y);
+
+                // 调试：记录坐标信息
+                if let Some(window) = &self.window {
+                    let scale = window.scale_factor() as f32;
+                    let inner = window.inner_size();
+                    let egui_raw_x = phys_x / scale;
+                    let egui_raw_y = phys_y / scale;
+                    self.touch_state.last_touch_debug = TouchDebug {
+                        active: true,
+                        phys_x,
+                        phys_y,
+                        egui_raw_x,
+                        egui_raw_y,
+                        egui_screen_x: egui_raw_x,
+                        egui_screen_y: egui_raw_y,
+                    };
+                    log::info!(
+                        "[TOUCH] phase={:?} phys=({:.1},{:.1}) inner=({},{}) scale={:.3} egui_raw=({:.1},{:.1})",
+                        touch.phase, phys_x, phys_y, inner.width, inner.height, scale, egui_raw_x, egui_raw_y
+                    );
+                }
+
                 match touch.phase {
                     TouchPhase::Started => {
-                        // 先尝试交给摇杆
                         if self.touch_state.joystick.on_touch_start(touch.id, pos) {
                             return;
                         }
-                        // 未被摇杆捕获，且没有活跃视角触摸，则作为视角滑动
                         if self.touch_state.look_touch.is_none() {
                             self.touch_state.look_touch = Some(LookTouch {
                                 id: touch.id,
@@ -518,6 +574,7 @@ impl ApplicationHandler for App {
                     }
                     TouchPhase::Ended | TouchPhase::Cancelled => {
                         self.touch_state.joystick.on_touch_end(touch.id);
+                        self.touch_state.last_touch_debug.active = false;
                         if let Some(lt) = self.touch_state.look_touch {
                             if lt.id == touch.id {
                                 self.touch_state.look_touch = None;
@@ -636,13 +693,13 @@ impl App {
             let raw_input = egui_winit.take_egui_input(window);
             let full_output = self.egui_ctx.run(raw_input, |ctx| {
                 #[cfg(target_os = "android")]
-                let screen_size = window.inner_size();
+                let scale_factor = window.scale_factor() as f32;
                 world_type_change = draw_ui(
                     ctx, game_state, renderer, self.real_fps_display,
                     #[cfg(target_os = "android")]
                     &self.touch_state,
                     #[cfg(target_os = "android")]
-                    screen_size,
+                    scale_factor,
                 );
             });
             egui_winit.handle_platform_output(window, full_output.platform_output);
@@ -745,28 +802,32 @@ impl App {
         self.input_state.mouse_delta[0] += self.touch_state.look_delta[0] * TOUCH_LOOK_SENSITIVITY / 0.005;
         self.input_state.mouse_delta[1] += self.touch_state.look_delta[1] * TOUCH_LOOK_SENSITIVITY / 0.005;
 
-        // 摇杆输出映射到 WASD
-        let joy = self.touch_state.joystick.output();
-        // 注意：屏幕坐标系 y 向下，所以 ny < 0 是向上（W），ny > 0 是向下（S）
-        if joy.y < -self.touch_state.joystick.deadzone() {
-            self.input_state.keys_down.insert(KeyCode::W);
-        } else {
-            self.input_state.keys_down.remove(&KeyCode::W);
-        }
-        if joy.y > self.touch_state.joystick.deadzone() {
-            self.input_state.keys_down.insert(KeyCode::S);
-        } else {
-            self.input_state.keys_down.remove(&KeyCode::S);
-        }
-        if joy.x < -self.touch_state.joystick.deadzone() {
-            self.input_state.keys_down.insert(KeyCode::A);
-        } else {
-            self.input_state.keys_down.remove(&KeyCode::A);
-        }
-        if joy.x > self.touch_state.joystick.deadzone() {
-            self.input_state.keys_down.insert(KeyCode::D);
-        } else {
-            self.input_state.keys_down.remove(&KeyCode::D);
+        // 只在摇杆活跃时才覆盖 WASD，否则保留键盘输入
+        #[cfg(target_os = "android")]
+        if self.touch_state.joystick.is_active() {
+            let joy = self.touch_state.joystick.output();
+            let dz = self.touch_state.joystick.deadzone();
+            // 注意：屏幕坐标系 y 向下，所以 ny < 0 是向上（W），ny > 0 是向下（S）
+            if joy.y < -dz {
+                self.input_state.keys_down.insert(KeyCode::W);
+            } else {
+                self.input_state.keys_down.remove(&KeyCode::W);
+            }
+            if joy.y > dz {
+                self.input_state.keys_down.insert(KeyCode::S);
+            } else {
+                self.input_state.keys_down.remove(&KeyCode::S);
+            }
+            if joy.x < -dz {
+                self.input_state.keys_down.insert(KeyCode::A);
+            } else {
+                self.input_state.keys_down.remove(&KeyCode::A);
+            }
+            if joy.x > dz {
+                self.input_state.keys_down.insert(KeyCode::D);
+            } else {
+                self.input_state.keys_down.remove(&KeyCode::D);
+            }
         }
     }
 }
@@ -781,7 +842,7 @@ fn draw_ui(
     renderer: &mut WgpuRenderer,
     real_fps: usize,
     #[cfg(target_os = "android")] touch_state: &TouchState,
-    #[cfg(target_os = "android")] _screen_size: PhysicalSize<u32>,
+    #[cfg(target_os = "android")] scale_factor: f32,
 ) -> Option<WorldType> {
     let mut world_type_change = None;
 
@@ -819,6 +880,33 @@ fn draw_ui(
                         egui::RichText::new(format!("Chunks: {}", game_state.chunks.len()))
                             .color(egui::Color32::WHITE),
                     );
+
+                    // Android 触摸调试信息
+                    #[cfg(target_os = "android")]
+                    {
+                        ui.separator();
+                        let screen = ctx.screen_rect();
+                        ui.label(egui::RichText::new(format!(
+                            "Screen: egui=({:.0},{:.0})",
+                            screen.width(), screen.height()
+                        )).color(egui::Color32::LIGHT_BLUE));
+
+                        let touch = &touch_state.last_touch_debug;
+                        if touch.active {
+                            let egui_x = touch.phys_x / scale_factor;
+                            let egui_y = touch.phys_y / scale_factor;
+                            ui.label(egui::RichText::new(format!(
+                                "Touch: phys=({:.0},{:.0}) egui=({:.0},{:.0})",
+                                touch.phys_x, touch.phys_y, egui_x, egui_y
+                            )).color(egui::Color32::LIGHT_GREEN));
+                            ui.label(egui::RichText::new(format!(
+                                "Circle: anchor=LEFT_BOTTOM local=({:.0},{:.0})",
+                                egui_x, egui_y
+                            )).color(egui::Color32::LIGHT_GRAY));
+                        } else {
+                            ui.label(egui::RichText::new("Touch: (released)").color(egui::Color32::GRAY));
+                        }
+                    }
                 });
         });
 
@@ -878,30 +966,48 @@ fn draw_ui(
                 });
         });
 
-    // 虚拟摇杆可视化（仅在 Android 平台显示）
+    // Android 摇杆绘制（物理坐标 → egui 逻辑坐标）
     #[cfg(target_os = "android")]
     {
         let joy = &touch_state.joystick;
-        let base_center = egui::pos2(joy.center().x, joy.center().y);
-        let base_r = joy.radius();
+        let center = joy.center();
+        let radius = joy.radius();
         let knob_r = joy.knob_radius();
-        let knob_pos = egui::pos2(joy.knob_position().x, joy.knob_position().y);
+        let knob_pos = joy.knob_position();
 
-        // 摇杆底板
-        egui::Area::new("joystick_base".into())
-            .fixed_pos(base_center)
-            .show(ctx, |ui| {
-                let painter = ui.painter();
-                painter.circle_filled(egui::pos2(0.0, 0.0), base_r, egui::Color32::from_rgba_premultiplied(255, 255, 255, 40));
-                painter.circle_stroke(egui::pos2(0.0, 0.0), base_r, egui::Stroke::new(2.0, egui::Color32::from_rgba_premultiplied(255, 255, 255, 80)));
-            });
+        let cx = center.x / scale_factor;
+        let cy = center.y / scale_factor;
+        let r = radius / scale_factor;
+        let kr = knob_r / scale_factor;
+        let kx = knob_pos.x / scale_factor;
+        let ky = knob_pos.y / scale_factor;
 
-        // 摇杆头
-        egui::Area::new("joystick_knob".into())
-            .fixed_pos(knob_pos)
+        egui::Area::new("joystick".into())
+            .anchor(egui::Align2::LEFT_TOP, [0.0, 0.0])
             .show(ctx, |ui| {
-                let painter = ui.painter();
-                painter.circle_filled(egui::pos2(0.0, 0.0), knob_r, egui::Color32::from_rgba_premultiplied(220, 220, 220, 200));
+                let p = ui.painter();
+                // 底盘（半透明灰底 + 边框）
+                p.circle_filled(
+                    egui::pos2(cx, cy),
+                    r,
+                    egui::Color32::from_rgba_premultiplied(255, 255, 255, 30),
+                );
+                p.circle_stroke(
+                    egui::pos2(cx, cy),
+                    r,
+                    egui::Stroke::new(1.5, egui::Color32::from_rgba_premultiplied(255, 255, 255, 50)),
+                );
+                // 旋钮（白色实体 + 边框）
+                p.circle_filled(
+                    egui::pos2(kx, ky),
+                    kr,
+                    egui::Color32::from_rgba_premultiplied(255, 255, 255, 120),
+                );
+                p.circle_stroke(
+                    egui::pos2(kx, ky),
+                    kr,
+                    egui::Stroke::new(1.0, egui::Color32::from_rgba_premultiplied(255, 255, 255, 180)),
+                );
             });
     }
 

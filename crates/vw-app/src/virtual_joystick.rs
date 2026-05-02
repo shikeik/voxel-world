@@ -121,11 +121,13 @@ impl VirtualJoystick {
     /// y 正 = 下，y 负 = 上（屏幕坐标系）
     ///
     /// 调用方若用于 WASD 映射，注意 y 轴翻转。
+    #[cfg(target_os = "android")]
     pub fn output(&self) -> Vec2 {
         self.output
     }
 
     /// 死区阈值。
+    #[cfg(target_os = "android")]
     pub fn deadzone(&self) -> f32 {
         self.deadzone
     }
