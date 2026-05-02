@@ -191,6 +191,7 @@ impl InputManager {
         &self.joystick
     }
 
+    #[cfg(target_os = "android")]
     pub fn touch_debug(&self) -> &TouchDebug {
         &self.touch_debug
     }

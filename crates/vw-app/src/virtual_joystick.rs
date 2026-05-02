@@ -124,26 +124,18 @@ impl VirtualJoystick {
         self.output
     }
 
-    /// 死区阈值。
-    pub fn deadzone(&self) -> f32 {
-        self.deadzone
-    }
-
-    /// 更新底盘位置（屏幕旋转/resize 时调用）。
-    pub fn set_center(&mut self, center: Vec2) {
-        self.center = center;
-    }
-
     // ------------------------------------------------------------------
     // 绘制查询（Android 专用）
     // ------------------------------------------------------------------
 
     /// 底盘中心。
+    #[allow(dead_code)]
     pub fn center(&self) -> Vec2 {
         self.center
     }
 
     /// 底盘半径。
+    #[allow(dead_code)]
     pub fn radius(&self) -> f32 {
         self.radius
     }
