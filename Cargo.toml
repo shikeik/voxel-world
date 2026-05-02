@@ -3,6 +3,8 @@ resolver = "2"
 members = [
     "crates/vw-core",
     "crates/vw-render",
+    "crates/vw-render-api",
+    "crates/vw-render-fyrox",
     "crates/vw-mesh",
     "crates/vw-game",
     "bins/vw-client",

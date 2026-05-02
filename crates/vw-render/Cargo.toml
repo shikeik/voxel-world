@@ -8,13 +8,4 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-vw-core = { path = "../vw-core" }
-vw-mesh = { path = "../vw-mesh" }
-
-# TODO: Add Fyrox engine dependency after chunk-meshing validation
-# fyrox = { workspace = true }
-
-# TODO: Add GPU compute dependencies for compute-shader-based meshing
-# wgpu = "0.20"
-
-[dev-dependencies]
+vw-render-api = { path = "../vw-render-api" }
