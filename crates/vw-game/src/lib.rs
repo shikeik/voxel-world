@@ -66,7 +66,24 @@ impl Default for FrameRateMode {
     }
 }
 
-/// 帧率配置，可在初始化时传入。
+/// 画质预设。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Reflect, Visit)]
+pub enum QualityPreset {
+    /// 全部关闭，最锐利、最高帧率。
+    Performance,
+    /// 平衡：关闭模糊类效果，保留阴影。
+    Balanced,
+    /// 全开。
+    Quality,
+}
+
+impl Default for QualityPreset {
+    fn default() -> Self {
+        QualityPreset::Performance
+    }
+}
+
+/// 帧率与画质综合配置，可在初始化时传入。
 #[derive(Debug, Clone, Copy, PartialEq, Reflect, Visit)]
 pub struct FrameRateConfig {
     /// 帧率模式，默认无限制。
@@ -77,6 +94,22 @@ pub struct FrameRateConfig {
     /// Unlimited 模式下的逻辑帧率上限（默认 2000）。
     /// Fixed 模式将使用 Fixed 的值覆盖此字段。
     pub unlimited_rate: f32,
+    /// 画质预设，决定后处理开关。
+    pub quality: QualityPreset,
+    /// 单独覆盖：是否开启 FXAA（抗锯齿，会让体素边变糊）。
+    pub fxaa: bool,
+    /// 单独覆盖：是否开启 Bloom（泛光）。
+    pub bloom: bool,
+    /// 单独覆盖：是否开启 HDR 管线。
+    pub hdr: bool,
+    /// 单独覆盖：是否开启 SSAO（环境光遮蔽，可能产生暗角模糊）。
+    pub ssao: bool,
+    /// 单独覆盖：是否开启 Light Scatter（体积光散射）。
+    pub light_scatter: bool,
+    /// 单独覆盖：是否开启 Parallax Mapping（视差映射）。
+    pub parallax_mapping: bool,
+    /// 单独覆盖：是否开启 Soft Shadows（PCF 柔化阴影）。
+    pub soft_shadows: bool,
 }
 
 impl Default for FrameRateConfig {
@@ -85,6 +118,14 @@ impl Default for FrameRateConfig {
             mode: FrameRateMode::Unlimited,
             vsync: false,
             unlimited_rate: 2000.0,
+            quality: QualityPreset::Performance,
+            fxaa: false,
+            bloom: false,
+            hdr: true,
+            ssao: true,
+            light_scatter: true,
+            parallax_mapping: true,
+            soft_shadows: true,
         }
     }
 }
@@ -103,7 +144,7 @@ impl FrameRateConfig {
         Self {
             mode: FrameRateMode::Fixed(60),
             vsync: true,
-            unlimited_rate: 2000.0,
+            ..Default::default()
         }
     }
 
@@ -112,7 +153,7 @@ impl FrameRateConfig {
         Self {
             mode: FrameRateMode::Fixed(120),
             vsync: false,
-            unlimited_rate: 2000.0,
+            ..Default::default()
         }
     }
 
@@ -121,7 +162,35 @@ impl FrameRateConfig {
         Self {
             mode: FrameRateMode::Fixed(30),
             vsync: false,
-            unlimited_rate: 2000.0,
+            ..Default::default()
+        }
+    }
+
+    /// 按预设填充其余画质字段。
+    pub fn apply_preset(&mut self) {
+        match self.quality {
+            QualityPreset::Performance => {
+                self.fxaa = false;
+                self.bloom = false;
+                // 其余字段保持引擎默认，不动
+            }
+            QualityPreset::Balanced => {
+                self.fxaa = false;
+                self.bloom = false;
+                self.ssao = false;
+                self.light_scatter = false;
+                self.parallax_mapping = false;
+                // 其余字段保持引擎默认，不动
+            }
+            QualityPreset::Quality => {
+                self.fxaa = true;
+                self.bloom = true;
+                self.hdr = true;
+                self.ssao = true;
+                self.light_scatter = true;
+                self.parallax_mapping = true;
+                self.soft_shadows = true;
+            }
         }
     }
 }
@@ -425,14 +494,21 @@ impl Plugin for VoxelPlugin {
         self.hud_initialized = true;
         fyrox::core::log::Log::info("[vw-game] HUD created and linked to root");
 
-        // 关闭 FXAA，恢复体素硬边缘（FXAA 会把锐利方块边糊成圆滑）
+        // 只修改明确导致模糊的开关（FXAA / Bloom），其余保持引擎默认。
+        // 注意：Fyrox 1.0.1 的 set_quality_settings 在关闭某些后处理组合时
+        // 可能触发纯色渲染 bug，因此不要批量关闭 SSAO/Scatter 等。
         if let GraphicsContext::Initialized(ref mut gfx) = context.graphics_context {
             let mut settings = gfx.renderer.get_quality_settings();
-            if settings.fxaa {
-                settings.fxaa = false;
-                fyrox::core::log::Log::verify(gfx.renderer.set_quality_settings(&settings));
-                fyrox::core::log::Log::info("[vw-game] FXAA disabled for voxel sharp edges");
-            }
+            let cfg = &self.frame_rate_config;
+
+            settings.fxaa = cfg.fxaa;
+            settings.hdr_settings.bloom_settings.use_bloom = cfg.bloom;
+
+            fyrox::core::log::Log::verify(gfx.renderer.set_quality_settings(&settings));
+            fyrox::core::log::Log::info(format!(
+                "[vw-game] Quality applied | FXAA:{} Bloom:{} (其余保持引擎默认)",
+                cfg.fxaa, cfg.bloom,
+            ));
         }
 
         // PC 光标锁定
@@ -540,12 +616,28 @@ impl Plugin for VoxelPlugin {
             } else {
                 self.fps_display as usize
             };
+            let quality_str = format!(
+                "Q:{} FXAA:{} Bloom:{} HDR:{} SSAO:{} Scatter:{} Parallax:{} SoftShadows:{}",
+                match self.frame_rate_config.quality {
+                    QualityPreset::Performance => "Perf",
+                    QualityPreset::Balanced => "Bal",
+                    QualityPreset::Quality => "Qual",
+                },
+                self.frame_rate_config.fxaa,
+                self.frame_rate_config.bloom,
+                self.frame_rate_config.hdr,
+                self.frame_rate_config.ssao,
+                self.frame_rate_config.light_scatter,
+                self.frame_rate_config.parallax_mapping,
+                self.frame_rate_config.soft_shadows,
+            );
             let hud = format!(
-                "FPS: {} (Real) / {:.0} (Logic)\nMode: {} | {}\nPos: [{:.1}, {:.1}, {:.1}]\nPitch: {:.1}°  Yaw: {:.1}°  {}",
+                "FPS: {} (Real) / {:.0} (Logic)\nMode: {} | {}\n{}\nPos: [{:.1}, {:.1}, {:.1}]\nPitch: {:.1}°  Yaw: {:.1}°  {}",
                 real_fps,
                 self.fps_display,
                 fps_mode_str,
                 vsync_str,
+                quality_str,
                 self.position.x,
                 self.position.y,
                 self.position.z,

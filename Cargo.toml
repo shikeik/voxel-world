@@ -33,3 +33,6 @@ fyrox = "1.0"
 
 # Logging
 # tracing = "0.1"
+
+[patch.crates-io]
+fyrox-graphics-gl = { path = ".vendor/fyrox-graphics-gl-1.0.1" }

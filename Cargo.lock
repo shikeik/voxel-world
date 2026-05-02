@@ -1554,8 +1554,6 @@ dependencies = [
 [[package]]
 name = "fyrox-graphics-gl"
 version = "1.0.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "20ef7585acdf1276d28d46cffc53ad07cce6f60bf26ec1a70596c26bf6a3a98e"
 dependencies = [
  "fxhash",
  "fyrox-core",

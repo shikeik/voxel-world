@@ -21,7 +21,7 @@ pub fn mesh_to_surface_data(mesh: &vw_mesh::Mesh) -> fyrox_impl::scene::mesh::su
         .map(|v| StaticVertex {
             position: Vector3::new(v.position[0], v.position[1], v.position[2]),
             tex_coord: Vector2::default(),
-            normal: Vector3::new(0.0, 1.0, 0.0),
+            normal: Vector3::default(), // 先置零，让 calculate_normals() 按面自动计算
             tangent: Vector4::default(),
         })
         .collect();
