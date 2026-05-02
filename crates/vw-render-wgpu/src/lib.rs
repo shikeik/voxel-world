@@ -88,6 +88,7 @@ struct VertexInput {
 struct VertexOutput {
     @builtin(position) clip_position: vec4<f32>,
     @location(0) world_normal: vec3<f32>,
+    @location(1) @interpolate(flat) block_id: u32,
 };
 
 @vertex
@@ -95,12 +96,23 @@ fn vs_main(in: VertexInput) -> VertexOutput {
     var out: VertexOutput;
     out.clip_position = camera.view_proj * vec4<f32>(in.position, 1.0);
     out.world_normal = in.normal;
+    out.block_id = in.block_id;
     return out;
+}
+
+fn block_color(block_id: u32) -> vec3<f32> {
+    switch(block_id) {
+        case 3u:  { return vec3<f32>(0.545, 0.271, 0.075); } // SOIL   #8B4513
+        case 4u:  { return vec3<f32>(0.498, 0.549, 0.553); } // STONE  #7F8C8D
+        case 9u:  { return vec3<f32>(0.180, 0.800, 0.443); } // PLANT  #2ECC71
+        case 13u: { return vec3<f32>(0.200, 0.200, 0.200); } // BEDROCK #333333
+        default:  { return vec3<f32>(0.47, 0.70, 0.31); }
+    }
 }
 
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
-    let base_color = vec3<f32>(0.47, 0.70, 0.31);
+    let base_color = block_color(in.block_id);
     let ambient = 0.3;
     let diffuse = max(dot(in.world_normal, -light.direction.xyz), 0.0);
     let lit = base_color * (ambient + diffuse * light.color.xyz);

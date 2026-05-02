@@ -77,8 +77,11 @@ impl ApplicationHandler for App {
         let frame_rate_config = FrameRateConfig::default();
         let mut game_state = GameState::new(frame_rate_config);
 
-        // Upload chunk meshes to GPU
+        // Upload chunk meshes to GPU (skip empty meshes)
         for chunk in &mut game_state.chunks {
+            if chunk.mesh_data.indices.is_empty() {
+                continue;
+            }
             let handle = renderer.upload_chunk_mesh(&chunk.mesh_data, &chunk.transform);
             chunk.render_handle = handle.0;
         }
