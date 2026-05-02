@@ -6,8 +6,8 @@
 use std::sync::Arc;
 use winit::{
     application::ApplicationHandler,
-    dpi::PhysicalSize,
-    event::{DeviceEvent, ElementState, KeyEvent, WindowEvent},
+    dpi::{PhysicalPosition, PhysicalSize},
+    event::{DeviceEvent, ElementState, KeyEvent, TouchPhase, WindowEvent},
     event_loop::{ActiveEventLoop, EventLoop},
     keyboard::{KeyCode as WinitKeyCode, PhysicalKey},
     window::{Window, WindowId},
@@ -108,6 +108,27 @@ pub fn android_main(android_app: android_activity::AndroidApp) {
 // App
 // ------------------------------------------------------------------
 
+/// 单个触摸点的跟踪状态。
+#[derive(Debug, Clone)]
+struct TouchTracker {
+    id: u64,
+    #[allow(dead_code)]
+    start_pos: PhysicalPosition<f64>,
+    last_pos: PhysicalPosition<f64>,
+    /// true = 左半屏（摇杆），false = 右半屏（视角）
+    is_joystick: bool,
+}
+
+/// 触摸输入状态管理（移动端虚拟摇杆 + 视角滑动）。
+#[derive(Debug, Default)]
+struct TouchState {
+    touches: Vec<TouchTracker>,
+    /// 摇杆输出 [-1, 1]（x=左右, y=前后）
+    joystick: [f32; 2],
+    /// 视角滑动输出（每帧 delta）
+    look_delta: [f32; 2],
+}
+
 pub struct App {
     window: Option<Arc<Window>>,
     renderer: Option<WgpuRenderer>,
@@ -123,6 +144,9 @@ pub struct App {
     egui_ctx: egui::Context,
     egui_winit: Option<egui_winit::State>,
     egui_renderer: Option<egui_wgpu::Renderer>,
+
+    // 触摸输入（Android/iOS）
+    touch_state: TouchState,
 }
 
 impl App {
@@ -141,6 +165,7 @@ impl App {
             egui_ctx: egui::Context::default(),
             egui_winit: None,
             egui_renderer: None,
+            touch_state: TouchState::default(),
         }
     }
 
@@ -296,6 +321,45 @@ impl ApplicationHandler for App {
                     }
                 }
             }
+            WindowEvent::Touch(touch) => {
+                let width = self.window.as_ref().map(|w| w.inner_size().width as f64).unwrap_or(0.0);
+                let half_w = width / 2.0;
+                match touch.phase {
+                    TouchPhase::Started => {
+                        let is_joystick = touch.location.x < half_w;
+                        self.touch_state.touches.push(TouchTracker {
+                            id: touch.id,
+                            start_pos: touch.location,
+                            last_pos: touch.location,
+                            is_joystick,
+                        });
+                    }
+                    TouchPhase::Moved => {
+                        if let Some(t) = self.touch_state.touches.iter_mut().find(|t| t.id == touch.id) {
+                            let dx = (touch.location.x - t.last_pos.x) as f32;
+                            let dy = (touch.location.y - t.last_pos.y) as f32;
+                            if t.is_joystick {
+                                // 左半屏：摇杆（累积偏移，后续归一化）
+                                self.touch_state.joystick[0] += dx;
+                                self.touch_state.joystick[1] += dy;
+                            } else {
+                                // 右半屏：视角滑动
+                                self.touch_state.look_delta[0] += dx;
+                                self.touch_state.look_delta[1] += dy;
+                            }
+                            t.last_pos = touch.location;
+                        }
+                    }
+                    TouchPhase::Ended | TouchPhase::Cancelled => {
+                        if let Some(idx) = self.touch_state.touches.iter().position(|t| t.id == touch.id) {
+                            let t = self.touch_state.touches.remove(idx);
+                            if t.is_joystick {
+                                self.touch_state.joystick = [0.0; 2];
+                            }
+                        }
+                    }
+                }
+            }
             WindowEvent::RedrawRequested => {
                 self.render_frame();
             }
@@ -327,6 +391,9 @@ impl App {
         let now = web_time::Instant::now();
         let dt = (now - self.last_update).as_secs_f32();
         self.last_update = now;
+
+        // Apply touch input before game update
+        self.apply_touch_input();
 
         // Update game logic
         let mut cursor_changed = false;
@@ -453,6 +520,8 @@ impl App {
         output.present();
 
         self.input_state.clear_frame();
+        // Reset per-frame touch deltas
+        self.touch_state.look_delta = [0.0; 2];
 
         // Handle world type change after egui render — start incremental regeneration
         if let Some(new_world_type) = world_type_change {
@@ -485,6 +554,58 @@ impl App {
                     }
                 }
             }
+        }
+    }
+}
+
+// ------------------------------------------------------------------
+// Touch Input
+// ------------------------------------------------------------------
+
+impl App {
+    /// 将触摸输入映射到 InputState（摇杆 → WASD，视角滑动 → mouse_delta）。
+    fn apply_touch_input(&mut self) {
+        // 视角滑动
+        self.input_state.mouse_delta[0] += self.touch_state.look_delta[0];
+        self.input_state.mouse_delta[1] += self.touch_state.look_delta[1];
+
+        // 摇杆归一化并映射到 WASD
+        let joy = self.touch_state.joystick;
+        let max_r = 120.0f32; // 摇杆最大有效半径（像素）
+        let dx = joy[0].clamp(-max_r, max_r) / max_r;
+        let dy = joy[1].clamp(-max_r, max_r) / max_r;
+
+        const DEADZONE: f32 = 0.15;
+        if dx.abs() > DEADZONE || dy.abs() > DEADZONE {
+            // dy < 0 = 向上拖动 = 前进 (W)
+            // dy > 0 = 向下拖动 = 后退 (S)
+            // dx < 0 = 向左拖动 = 左移 (A)
+            // dx > 0 = 向右拖动 = 右移 (D)
+            if dy < -DEADZONE {
+                self.input_state.keys_down.insert(KeyCode::W);
+            } else {
+                self.input_state.keys_down.remove(&KeyCode::W);
+            }
+            if dy > DEADZONE {
+                self.input_state.keys_down.insert(KeyCode::S);
+            } else {
+                self.input_state.keys_down.remove(&KeyCode::S);
+            }
+            if dx < -DEADZONE {
+                self.input_state.keys_down.insert(KeyCode::A);
+            } else {
+                self.input_state.keys_down.remove(&KeyCode::A);
+            }
+            if dx > DEADZONE {
+                self.input_state.keys_down.insert(KeyCode::D);
+            } else {
+                self.input_state.keys_down.remove(&KeyCode::D);
+            }
+        } else {
+            self.input_state.keys_down.remove(&KeyCode::W);
+            self.input_state.keys_down.remove(&KeyCode::S);
+            self.input_state.keys_down.remove(&KeyCode::A);
+            self.input_state.keys_down.remove(&KeyCode::D);
         }
     }
 }
