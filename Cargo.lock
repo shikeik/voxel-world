@@ -5127,6 +5127,7 @@ dependencies = [
  "fyrox-ui",
  "vw-core",
  "vw-mesh",
+ "vw-render-fyrox",
  "winit",
 ]
 
@@ -5141,8 +5142,24 @@ dependencies = [
 name = "vw-render"
 version = "0.1.0"
 dependencies = [
- "vw-core",
+ "vw-render-api",
+]
+
+[[package]]
+name = "vw-render-api"
+version = "0.1.0"
+dependencies = [
  "vw-mesh",
+]
+
+[[package]]
+name = "vw-render-fyrox"
+version = "0.1.0"
+dependencies = [
+ "fyrox",
+ "fyrox-impl",
+ "vw-mesh",
+ "vw-render-api",
 ]
 
 [[package]]
