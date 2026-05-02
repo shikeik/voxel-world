@@ -91,10 +91,30 @@ impl Chunk {
         self.data = [block; CHUNK_VOLUME];
     }
 
-    /// TODO: Generate terrain using simple noise or a heightmap.
+    /// Generate terrain using a simple sine-based heightmap.
+    ///
+    /// The height at world-column (wx, wz) is:
+    ///   h = 8 + 4 * sin(wx * 0.15) * cos(wz * 0.15)
+    ///
+    /// Blocks at y <= h are stone, above are air.
     pub fn generate_terrain(&mut self) {
-        // Stub — will be implemented with a noise library.
-        self.fill(BlockId::STONE);
+        let base_y = self.cy * CHUNK_SIZE as i32;
+        for z in 0..CHUNK_SIZE {
+            let wz = self.cz * CHUNK_SIZE as i32 + z as i32;
+            for x in 0..CHUNK_SIZE {
+                let wx = self.cx * CHUNK_SIZE as i32 + x as i32;
+                let height = 8.0 + 4.0 * (wx as f32 * 0.15).sin() * (wz as f32 * 0.15).cos();
+                let height = height.clamp(0.0, CHUNK_SIZE as f32) as usize;
+                for y in 0..CHUNK_SIZE {
+                    let wy = base_y + y as i32;
+                    if wy <= height as i32 {
+                        self.set(x, y, z, BlockId::STONE);
+                    } else {
+                        self.set(x, y, z, BlockId::AIR);
+                    }
+                }
+            }
+        }
     }
 
     /// Iterate over all non-air blocks with their local coordinates.
