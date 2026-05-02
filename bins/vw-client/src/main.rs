@@ -156,6 +156,11 @@ impl ApplicationHandler for App {
                     event_loop.exit();
                     return;
                 }
+                if code == WinitKeyCode::KeyG && state == ElementState::Pressed {
+                    if let Some(renderer) = &mut self.renderer {
+                        renderer.set_show_chunk_boundaries(!renderer.show_chunk_boundaries());
+                    }
+                }
                 if let Some(key) = map_key(code) {
                     match state {
                         ElementState::Pressed => {
@@ -265,6 +270,8 @@ impl App {
             });
 
         // 1. World render (shadow + main)
+        renderer.set_focus_block(game_state.focus_block);
+        renderer.set_sun_direction(game_state.sun_direction());
         renderer.render_world(&mut encoder, &game_state.camera, &view);
 
         // 2. egui render
@@ -273,7 +280,7 @@ impl App {
         {
             let raw_input = egui_winit.take_egui_input(window);
             let full_output = self.egui_ctx.run(raw_input, |ctx| {
-                draw_hud(ctx, game_state, self.real_fps_display);
+                draw_ui(ctx, game_state, renderer, self.real_fps_display);
             });
             egui_winit.handle_platform_output(window, full_output.platform_output);
 
@@ -327,7 +334,8 @@ impl App {
     }
 }
 
-fn draw_hud(ctx: &egui::Context, game_state: &GameState, real_fps: usize) {
+fn draw_ui(ctx: &egui::Context, game_state: &GameState, renderer: &mut WgpuRenderer, real_fps: usize) {
+    // HUD
     egui::Area::new("hud_area".into())
         .anchor(egui::Align2::LEFT_TOP, [10.0, 10.0])
         .show(ctx, |ui| {
@@ -363,6 +371,25 @@ fn draw_hud(ctx: &egui::Context, game_state: &GameState, real_fps: usize) {
                     );
                 });
         });
+
+    // Settings panel
+    egui::Area::new("settings_area".into())
+        .anchor(egui::Align2::RIGHT_TOP, [-10.0, 10.0])
+        .show(ctx, |ui| {
+            egui::Frame::dark_canvas(ui.style())
+                .fill(egui::Color32::from_rgba_premultiplied(0, 0, 0, 200))
+                .corner_radius(8.0)
+                .inner_margin(12.0)
+                .show(ui, |ui| {
+                    ui.heading("Settings");
+                    ui.separator();
+                    ui.label(format!("Time: {:.1}h", game_state.time_of_day));
+                    let mut show_chunk = renderer.show_chunk_boundaries();
+                    if ui.checkbox(&mut show_chunk, "Chunk Boundaries (G)").changed() {
+                        renderer.set_show_chunk_boundaries(show_chunk);
+                    }
+                });
+        });
 }
 
 fn map_key(code: WinitKeyCode) -> Option<KeyCode> {
@@ -379,6 +406,7 @@ fn map_key(code: WinitKeyCode) -> Option<KeyCode> {
         W::ControlRight => Some(KeyCode::ControlRight),
         W::Comma => Some(KeyCode::Comma),
         W::Escape => Some(KeyCode::Escape),
+        W::KeyG => Some(KeyCode::G),
         _ => None,
     }
 }

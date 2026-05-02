@@ -9,7 +9,9 @@
 //! - 按 block_id 着色
 
 use std::collections::HashMap;
+use vw_core::CHUNK_SIZE;
 use vw_render_api::{Camera, MeshData, Transform};
+use wgpu::util::DeviceExt;
 use winit::window::Window;
 
 /// Chunk mesh 在 GPU 侧的句柄。
@@ -42,6 +44,20 @@ pub struct WgpuRenderer {
     shadow_mvp_bind_group: wgpu::BindGroup,
     shadow_map_bind_group: wgpu::BindGroup,
     shadow_pipeline: wgpu::RenderPipeline,
+
+    // Chunk boundary wireframe
+    line_pipeline: wgpu::RenderPipeline,
+    focus_pipeline: wgpu::RenderPipeline,
+    show_chunk_boundaries: bool,
+    chunk_boundary_buffer: Option<wgpu::Buffer>,
+    chunk_boundary_vertex_count: u32,
+    last_boundary_chunk: Option<(i32, i32, i32)>,
+    // Focus block wireframe
+    focus_block_buffer: Option<wgpu::Buffer>,
+    focus_block_vertex_count: u32,
+    last_focus_block: Option<[i32; 3]>,
+    // Day/night cycle
+    sun_direction: [f32; 3],
 }
 
 struct GpuChunkMesh {
@@ -72,6 +88,8 @@ impl From<vw_mesh::Vertex> for GpuVertex {
 #[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
 struct CameraUniform {
     view_proj: [[f32; 4]; 4],
+    position: [f32; 3],
+    _pad: f32,
 }
 
 #[repr(C)]
@@ -79,11 +97,18 @@ struct CameraUniform {
 struct LightUniform {
     direction: [f32; 4],
     color: [f32; 4],
+    fog_color: [f32; 3],
+    _pad0: f32,
+    fog_near: f32,
+    fog_far: f32,
+    _pad1: [f32; 2],
 }
 
 const MAIN_SHADER_WGSL: &str = r#"
 struct CameraUniform {
     view_proj: mat4x4<f32>,
+    position: vec3<f32>,
+    _pad: f32,
 };
 @group(0) @binding(0)
 var<uniform> camera: CameraUniform;
@@ -91,6 +116,11 @@ var<uniform> camera: CameraUniform;
 struct LightUniform {
     direction: vec4<f32>,
     color: vec4<f32>,
+    fog_color: vec3<f32>,
+    _pad0: f32,
+    fog_near: f32,
+    fog_far: f32,
+    _pad1: vec2<f32>,
 };
 @group(0) @binding(1)
 var<uniform> light: LightUniform;
@@ -115,6 +145,7 @@ struct VertexOutput {
     @location(0) world_normal: vec3<f32>,
     @location(1) @interpolate(flat) block_id: u32,
     @location(2) light_position: vec3<f32>,
+    @location(3) world_pos: vec3<f32>,
 };
 
 @vertex
@@ -124,24 +155,30 @@ fn vs_main(in: VertexInput) -> VertexOutput {
     out.clip_position = camera.view_proj * vec4<f32>(world_pos, 1.0);
     out.world_normal = in.normal;
     out.block_id = in.block_id;
+    out.world_pos = world_pos;
     let lp = light_mvp * vec4<f32>(world_pos, 1.0);
     out.light_position = lp.xyz / lp.w;
     return out;
 }
 
-fn block_color(block_id: u32) -> vec3<f32> {
+fn block_color(block_id: u32, world_pos: vec3<f32>) -> vec3<f32> {
+    var base: vec3<f32>;
     switch(block_id) {
-        case 3u:  { return vec3<f32>(0.545, 0.271, 0.075); } // SOIL   #8B4513
-        case 4u:  { return vec3<f32>(0.498, 0.549, 0.553); } // STONE  #7F8C8D
-        case 9u:  { return vec3<f32>(0.180, 0.800, 0.443); } // PLANT  #2ECC71
-        case 13u: { return vec3<f32>(0.200, 0.200, 0.200); } // BEDROCK #333333
-        default:  { return vec3<f32>(0.47, 0.70, 0.31); }
+        case 3u:  { base = vec3<f32>(0.545, 0.271, 0.075); } // SOIL   #8B4513
+        case 4u:  { base = vec3<f32>(0.498, 0.549, 0.553); } // STONE  #7F8C8D
+        case 9u:  { base = vec3<f32>(0.180, 0.800, 0.443); } // PLANT  #2ECC71
+        case 13u: { base = vec3<f32>(0.200, 0.200, 0.200); } // BEDROCK #333333
+        default:  { base = vec3<f32>(0.47, 0.70, 0.31); }
     }
+    // vox-sandbox style per-block color variation
+    let h = fract(sin(dot(floor(world_pos), vec3<f32>(127.1, 311.7, 74.7))) * 43758.5453);
+    let v = (h - 0.5) * 0.08;
+    return base * (1.0 + v);
 }
 
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
-    let base_color = block_color(in.block_id);
+    let base_color = block_color(in.block_id, in.world_pos);
 
     // Shadow map lookup
     let coord = in.light_position;
@@ -159,7 +196,13 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let ambient = 0.3;
     let diffuse = max(dot(in.world_normal, -light.direction.xyz), 0.0);
     let lit = base_color * (ambient + diffuse * light.color.xyz * shadow);
-    return vec4<f32>(lit, 1.0);
+
+    // Fog
+    let dist = length(in.world_pos - camera.position);
+    let fog_factor = smoothstep(light.fog_near, light.fog_far, dist);
+    let final_color = mix(lit, light.fog_color, fog_factor);
+
+    return vec4<f32>(final_color, 1.0);
 }
 "#;
 
@@ -178,6 +221,44 @@ fn vs_main(in: VertexInput) -> @builtin(position) vec4<f32> {
     return light_mvp * vec4<f32>(in.position, 1.0);
 }
 "#;
+
+fn line_shader_wgsl(color: [f32; 3]) -> String {
+    format!(r#"
+struct CameraUniform {{
+    view_proj: mat4x4<f32>,
+    position: vec3<f32>,
+    _pad: f32,
+}};
+@group(0) @binding(0)
+var<uniform> camera: CameraUniform;
+
+struct LightUniform {{
+    direction: vec4<f32>,
+    color: vec4<f32>,
+    fog_color: vec3<f32>,
+    _pad0: f32,
+    fog_near: f32,
+    fog_far: f32,
+    _pad1: vec2<f32>,
+}};
+@group(0) @binding(1)
+var<uniform> light: LightUniform;
+
+struct VertexInput {{
+    @location(0) position: vec3<f32>,
+}};
+
+@vertex
+fn vs_main(in: VertexInput) -> @builtin(position) vec4<f32> {{
+    return camera.view_proj * vec4<f32>(in.position, 1.0);
+}}
+
+@fragment
+fn fs_main() -> @location(0) vec4<f32> {{
+    return vec4<f32>({:.6}, {:.6}, {:.6}, 1.0);
+}}
+"#, color[0], color[1], color[2])
+}
 
 impl WgpuRenderer {
     /// 异步初始化 wgpu。在同步上下文中可用 `pollster::block_on` 调用。
@@ -253,7 +334,7 @@ impl WgpuRenderer {
                 entries: &[
                     wgpu::BindGroupLayoutEntry {
                         binding: 0,
-                        visibility: wgpu::ShaderStages::VERTEX,
+                        visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
                         ty: wgpu::BindingType::Buffer {
                             ty: wgpu::BufferBindingType::Uniform,
                             has_dynamic_offset: false,
@@ -263,7 +344,7 @@ impl WgpuRenderer {
                     },
                     wgpu::BindGroupLayoutEntry {
                         binding: 1,
-                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
                         ty: wgpu::BindingType::Buffer {
                             ty: wgpu::BufferBindingType::Uniform,
                             has_dynamic_offset: false,
@@ -534,14 +615,21 @@ impl WgpuRenderer {
             cache: None,
         });
 
-        // Initialize light uniform (directional light from above-right)
+        // Initialize light uniform (directional light + fog)
         let light = LightUniform {
             direction: [0.3, -0.8, 0.5, 0.0],
             color: [1.0, 1.0, 1.0, 1.0],
+            fog_color: [0.53, 0.81, 0.92],
+            _pad0: 0.0,
+            fog_near: 80.0,
+            fog_far: 400.0,
+            _pad1: [0.0, 0.0],
         };
         queue.write_buffer(&light_buffer, 0, bytemuck::cast_slice(&[light]));
 
         let (depth_texture, depth_view) = Self::create_depth_texture(&device, &config);
+        let line_pipeline = Self::create_line_pipeline(&device, &camera_bind_group_layout, [1.0, 1.0, 0.2]);
+        let focus_pipeline = Self::create_line_pipeline(&device, &camera_bind_group_layout, [1.0, 1.0, 1.0]);
 
         Self {
             surface,
@@ -563,6 +651,17 @@ impl WgpuRenderer {
             shadow_mvp_bind_group,
             shadow_map_bind_group,
             shadow_pipeline,
+
+            line_pipeline,
+            focus_pipeline,
+            show_chunk_boundaries: false,
+            chunk_boundary_buffer: None,
+            chunk_boundary_vertex_count: 0,
+            last_boundary_chunk: None,
+            focus_block_buffer: None,
+            focus_block_vertex_count: 0,
+            last_focus_block: None,
+            sun_direction: [0.3, -0.8, 0.5],
         }
     }
 
@@ -581,8 +680,6 @@ impl WgpuRenderer {
     /// 上传 chunk mesh 到 GPU，返回句柄。
     /// 顶点会根据 `transform.position` 偏移到世界空间。
     pub fn upload_chunk_mesh(&mut self, mesh: &MeshData, transform: &Transform) -> ChunkHandle {
-        use wgpu::util::DeviceExt;
-
         let handle = ChunkHandle(self.next_handle);
         self.next_handle += 1;
 
@@ -652,9 +749,28 @@ impl WgpuRenderer {
 
         // Update camera uniform
         let vp = self.build_view_proj_matrix(camera);
-        let camera_uniform = CameraUniform { view_proj: vp };
+        let camera_uniform = CameraUniform {
+            view_proj: vp,
+            position: camera.position,
+            _pad: 0.0,
+        };
         self.queue
             .write_buffer(&self.camera_buffer, 0, bytemuck::cast_slice(&[camera_uniform]));
+
+        // Update light uniform (day/night cycle)
+        let sun_y = -self.sun_direction[1];
+        let intensity = sun_y.clamp(0.05, 1.0);
+        let light = LightUniform {
+            direction: [self.sun_direction[0], self.sun_direction[1], self.sun_direction[2], 0.0],
+            color: [intensity, intensity * 0.92, intensity * 0.75, 1.0],
+            fog_color: [0.53, 0.81, 0.92],
+            _pad0: 0.0,
+            fog_near: 80.0,
+            fog_far: 400.0,
+            _pad1: [0.0, 0.0],
+        };
+        self.queue
+            .write_buffer(&self.light_buffer, 0, bytemuck::cast_slice(&[light]));
 
         // 1. Shadow pass
         {
@@ -722,6 +838,90 @@ impl WgpuRenderer {
                 render_pass
                     .set_index_buffer(mesh.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
                 render_pass.draw_indexed(0..mesh.index_count, 0, 0..1);
+            }
+
+            // Chunk boundary wireframe (F3+G style)
+            if self.show_chunk_boundaries {
+                let s = CHUNK_SIZE as f32;
+                let cx = (camera.position[0] / s).floor() as i32;
+                let cy = (camera.position[1] / s).floor() as i32;
+                let cz = (camera.position[2] / s).floor() as i32;
+                if self.last_boundary_chunk != Some((cx, cy, cz)) || self.chunk_boundary_buffer.is_none() {
+                    let ox = cx as f32 * s;
+                    let oy = cy as f32 * s;
+                    let oz = cz as f32 * s;
+                    let vertices: [[f32; 3]; 24] = [
+                        // bottom
+                        [ox,    oy,    oz],    [ox+s,  oy,    oz],
+                        [ox+s,  oy,    oz],    [ox+s,  oy,    oz+s],
+                        [ox+s,  oy,    oz+s],  [ox,    oy,    oz+s],
+                        [ox,    oy,    oz+s],  [ox,    oy,    oz],
+                        // top
+                        [ox,    oy+s,  oz],    [ox+s,  oy+s,  oz],
+                        [ox+s,  oy+s,  oz],    [ox+s,  oy+s,  oz+s],
+                        [ox+s,  oy+s,  oz+s],  [ox,    oy+s,  oz+s],
+                        [ox,    oy+s,  oz+s],  [ox,    oy+s,  oz],
+                        // vertical
+                        [ox,    oy,    oz],    [ox,    oy+s,  oz],
+                        [ox+s,  oy,    oz],    [ox+s,  oy+s,  oz],
+                        [ox+s,  oy,    oz+s],  [ox+s,  oy+s,  oz+s],
+                        [ox,    oy,    oz+s],  [ox,    oy+s,  oz+s],
+                    ];
+                    let buffer = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some("chunk_boundary_buffer"),
+                        contents: bytemuck::cast_slice(&vertices),
+                        usage: wgpu::BufferUsages::VERTEX,
+                    });
+                    self.chunk_boundary_buffer = Some(buffer);
+                    self.chunk_boundary_vertex_count = 24;
+                    self.last_boundary_chunk = Some((cx, cy, cz));
+                }
+                if let Some(ref buf) = self.chunk_boundary_buffer {
+                    render_pass.set_pipeline(&self.line_pipeline);
+                    render_pass.set_bind_group(0, &self.camera_bind_group, &[]);
+                    render_pass.set_vertex_buffer(0, buf.slice(..));
+                    render_pass.draw(0..self.chunk_boundary_vertex_count, 0..1);
+                }
+            }
+
+            // Focus block wireframe highlight (white)
+            if let Some(fb) = self.last_focus_block {
+                if self.focus_block_buffer.is_none() {
+                    let ox = fb[0] as f32;
+                    let oy = fb[1] as f32;
+                    let oz = fb[2] as f32;
+                    let s = 1.0f32;
+                    let vertices: [[f32; 3]; 24] = [
+                        // bottom
+                        [ox,    oy,    oz],    [ox+s,  oy,    oz],
+                        [ox+s,  oy,    oz],    [ox+s,  oy,    oz+s],
+                        [ox+s,  oy,    oz+s],  [ox,    oy,    oz+s],
+                        [ox,    oy,    oz+s],  [ox,    oy,    oz],
+                        // top
+                        [ox,    oy+s,  oz],    [ox+s,  oy+s,  oz],
+                        [ox+s,  oy+s,  oz],    [ox+s,  oy+s,  oz+s],
+                        [ox+s,  oy+s,  oz+s],  [ox,    oy+s,  oz+s],
+                        [ox,    oy+s,  oz+s],  [ox,    oy+s,  oz],
+                        // vertical
+                        [ox,    oy,    oz],    [ox,    oy+s,  oz],
+                        [ox+s,  oy,    oz],    [ox+s,  oy+s,  oz],
+                        [ox+s,  oy,    oz+s],  [ox+s,  oy+s,  oz+s],
+                        [ox,    oy,    oz+s],  [ox,    oy+s,  oz+s],
+                    ];
+                    let buffer = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some("focus_block_buffer"),
+                        contents: bytemuck::cast_slice(&vertices),
+                        usage: wgpu::BufferUsages::VERTEX,
+                    });
+                    self.focus_block_buffer = Some(buffer);
+                    self.focus_block_vertex_count = 24;
+                }
+                if let Some(ref buf) = self.focus_block_buffer {
+                    render_pass.set_pipeline(&self.focus_pipeline);
+                    render_pass.set_bind_group(0, &self.camera_bind_group, &[]);
+                    render_pass.set_vertex_buffer(0, buf.slice(..));
+                    render_pass.draw(0..self.focus_block_vertex_count, 0..1);
+                }
             }
         }
     }
@@ -799,6 +999,92 @@ impl WgpuRenderer {
         (texture, view)
     }
 
+    fn create_line_pipeline(
+        device: &wgpu::Device,
+        camera_bind_group_layout: &wgpu::BindGroupLayout,
+        color: [f32; 3],
+    ) -> wgpu::RenderPipeline {
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("line_shader"),
+            source: wgpu::ShaderSource::Wgsl(line_shader_wgsl(color).into()),
+        });
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("line_pipeline_layout"),
+            bind_group_layouts: &[camera_bind_group_layout],
+            push_constant_ranges: &[],
+        });
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("line_pipeline"),
+            layout: Some(&layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_main"),
+                buffers: &[wgpu::VertexBufferLayout {
+                    array_stride: 12,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &[wgpu::VertexAttribute {
+                        offset: 0,
+                        shader_location: 0,
+                        format: wgpu::VertexFormat::Float32x3,
+                    }],
+                }],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_main"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: wgpu::TextureFormat::Bgra8UnormSrgb,
+                    blend: Some(wgpu::BlendState::REPLACE),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::LineList,
+                strip_index_format: None,
+                front_face: wgpu::FrontFace::Ccw,
+                cull_mode: None,
+                polygon_mode: wgpu::PolygonMode::Fill,
+                unclipped_depth: false,
+                conservative: false,
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: true,
+                depth_compare: wgpu::CompareFunction::LessEqual,
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        })
+    }
+
+    /// 切换区块边界线显示。
+    pub fn set_show_chunk_boundaries(&mut self, show: bool) {
+        self.show_chunk_boundaries = show;
+    }
+
+    /// 是否显示区块边界线。
+    pub fn show_chunk_boundaries(&self) -> bool {
+        self.show_chunk_boundaries
+    }
+
+    /// 设置焦点方块（DDA 射线命中），None 表示清除高亮。
+    pub fn set_focus_block(&mut self, block: Option<[i32; 3]>) {
+        if self.last_focus_block != block {
+            self.last_focus_block = block;
+            self.focus_block_buffer = None; // will be recreated on next render
+        }
+    }
+
+    /// 设置太阳方向（用于日夜循环和阴影）。
+    pub fn set_sun_direction(&mut self, dir: [f32; 3]) {
+        self.sun_direction = dir;
+    }
+
     fn build_view_proj_matrix(&self, camera: &Camera) -> [[f32; 4]; 4] {
         use glam::{Mat4, Vec3};
 
@@ -820,7 +1106,7 @@ impl WgpuRenderer {
     fn build_light_view_proj(&self) -> [[f32; 4]; 4] {
         use glam::{Mat4, Vec3};
 
-        let light_dir = Vec3::new(0.3, -0.8, 0.5).normalize();
+        let light_dir = Vec3::from_array(self.sun_direction).normalize();
         let scene_center = Vec3::new(32.0, 64.0, 32.0);
         let eye = scene_center - light_dir * 200.0;
         let target = scene_center;

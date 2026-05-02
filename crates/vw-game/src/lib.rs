@@ -4,7 +4,7 @@
 //! 不依赖任何渲染引擎。
 
 use std::collections::HashSet;
-use vw_core::{Chunk, CHUNK_SIZE};
+use vw_core::{BlockId, Chunk, CHUNK_SIZE};
 use vw_mesh::{greedy_mesh_with_neighbors, Neighbors};
 use vw_render_api::{mesh_to_data, Camera, MeshData, Transform};
 
@@ -149,6 +149,7 @@ pub enum KeyCode {
     ControlRight,
     Comma,
     Escape,
+    G,
 }
 
 /// 每帧输入状态。
@@ -195,6 +196,10 @@ pub struct GameState {
     pub frame_sleep_accumulator: f32,
     pub fps_display: f32,
     pub cursor_locked: bool,
+    /// DDA 射线命中方块（世界坐标），None 表示未命中。
+    pub focus_block: Option<[i32; 3]>,
+    /// 游戏内时间 0.0~24.0（小时）。
+    pub time_of_day: f32,
 
     yaw: f32,
     pitch: f32,
@@ -292,10 +297,9 @@ impl GameState {
             }
         }
 
-        // ---- Camera initial pose (centre of world, above terrain) ----
-        let position = [32.0, 92.0, 32.0];
-        let yaw = 45.0_f32.to_radians();
-        let pitch = 10.0_f32.to_radians();
+                // ---- Camera initial pose (-2, 12, -2) looking at (2, 12, 2) ----
+        let position = [-2.0, 12.0, -2.0];
+        let (yaw, pitch) = look_at(position, [2.0, 12.0, 2.0]);
         let forward = forward_from_yaw_pitch(yaw, pitch);
 
         let camera = Camera {
@@ -314,6 +318,8 @@ impl GameState {
             frame_sleep_accumulator: 0.0,
             fps_display: 0.0,
             cursor_locked: true,
+            focus_block: None,
+            time_of_day: 8.0,
             yaw,
             pitch,
             position,
@@ -380,6 +386,108 @@ impl GameState {
         // ---- Update camera ----
         self.camera.position = self.position;
         self.camera.forward = forward;
+
+        // ---- DDA raycast for focus block ----
+        self.focus_block = self.raycast_focus(6.0);
+
+        // ---- Day/night cycle ----
+        // 1 second real time = 0.5 hour game time (48s per full day)
+        self.time_of_day += dt * 0.5;
+        if self.time_of_day >= 24.0 {
+            self.time_of_day -= 24.0;
+        }
+    }
+
+    /// 当前太阳方向（用于阴影和光照）。
+    pub fn sun_direction(&self) -> [f32; 3] {
+        // Angle: 6:00 = east (0 rad), 12:00 = overhead (pi/2), 18:00 = west (pi), 24:00 = below (3pi/2)
+        let angle = ((self.time_of_day - 6.0) / 24.0) * std::f32::consts::TAU;
+        let dx = angle.cos();
+        let dy = -angle.sin();
+        [dx, dy, 0.2]
+    }
+
+    fn get_block_world(&self, wx: i32, wy: i32, wz: i32) -> Option<BlockId> {
+        let cx = wx.div_euclid(CHUNK_SIZE as i32);
+        let cy = wy.div_euclid(CHUNK_SIZE as i32);
+        let cz = wz.div_euclid(CHUNK_SIZE as i32);
+        let chunk = self.chunks.iter().find(|c| {
+            c.chunk.cx == cx && c.chunk.cy == cy && c.chunk.cz == cz
+        })?;
+        let lx = wx.rem_euclid(CHUNK_SIZE as i32) as usize;
+        let ly = wy.rem_euclid(CHUNK_SIZE as i32) as usize;
+        let lz = wz.rem_euclid(CHUNK_SIZE as i32) as usize;
+        Some(chunk.chunk.get(lx, ly, lz))
+    }
+
+    fn raycast_focus(&self, max_dist: f32) -> Option<[i32; 3]> {
+        let origin = self.position;
+        let dir = self.camera.forward;
+        let dir_len = (dir[0]*dir[0] + dir[1]*dir[1] + dir[2]*dir[2]).sqrt();
+        if dir_len < 0.0001 {
+            return None;
+        }
+        let rd = [dir[0]/dir_len, dir[1]/dir_len, dir[2]/dir_len];
+
+        let mut map_pos = [origin[0].floor() as i32, origin[1].floor() as i32, origin[2].floor() as i32];
+
+        let step = [
+            if rd[0] > 0.0 { 1 } else { -1 },
+            if rd[1] > 0.0 { 1 } else { -1 },
+            if rd[2] > 0.0 { 1 } else { -1 },
+        ];
+
+        let t_delta = [
+            (1.0 / rd[0]).abs(),
+            (1.0 / rd[1]).abs(),
+            (1.0 / rd[2]).abs(),
+        ];
+
+        let mut t_max = [
+            if rd[0] > 0.0 {
+                (map_pos[0] as f32 + 1.0 - origin[0]) * t_delta[0]
+            } else {
+                (origin[0] - map_pos[0] as f32) * t_delta[0]
+            },
+            if rd[1] > 0.0 {
+                (map_pos[1] as f32 + 1.0 - origin[1]) * t_delta[1]
+            } else {
+                (origin[1] - map_pos[1] as f32) * t_delta[1]
+            },
+            if rd[2] > 0.0 {
+                (map_pos[2] as f32 + 1.0 - origin[2]) * t_delta[2]
+            } else {
+                (origin[2] - map_pos[2] as f32) * t_delta[2]
+            },
+        ];
+
+        let max_steps = ((max_dist * 3.0).ceil() as i32).max(1);
+        for _ in 0..max_steps {
+            if let Some(block) = self.get_block_world(map_pos[0], map_pos[1], map_pos[2]) {
+                if block != BlockId::AIR {
+                    return Some(map_pos);
+                }
+            }
+
+            if t_max[0] < t_max[1] {
+                if t_max[0] < t_max[2] {
+                    map_pos[0] += step[0];
+                    t_max[0] += t_delta[0];
+                } else {
+                    map_pos[2] += step[2];
+                    t_max[2] += t_delta[2];
+                }
+            } else {
+                if t_max[1] < t_max[2] {
+                    map_pos[1] += step[1];
+                    t_max[1] += t_delta[1];
+                } else {
+                    map_pos[2] += step[2];
+                    t_max[2] += t_delta[2];
+                }
+            }
+        }
+        None
     }
 
     /// 格式化的 HUD 文本。
@@ -425,6 +533,16 @@ impl GameState {
 // ------------------------------------------------------------------
 // Helpers
 // ------------------------------------------------------------------
+
+fn look_at(pos: [f32; 3], target: [f32; 3]) -> (f32, f32) {
+    let dx = target[0] - pos[0];
+    let dy = target[1] - pos[1];
+    let dz = target[2] - pos[2];
+    let yaw = dx.atan2(dz);
+    let dist_xz = (dx * dx + dz * dz).sqrt();
+    let pitch = (-dy).atan2(dist_xz);
+    (yaw, pitch)
+}
 
 fn forward_from_yaw_pitch(yaw: f32, pitch: f32) -> [f32; 3] {
     let cos_pitch = pitch.cos();
