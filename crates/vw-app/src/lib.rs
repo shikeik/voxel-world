@@ -14,7 +14,7 @@ use winit::{
 };
 #[cfg(target_os = "android")]
 use winit::event_loop::EventLoopBuilder;
-use vw_game::{FrameRateConfig, GameState};
+use vw_game::{GameConfig, GameState};
 use vw_core::WorldType;
 use vw_render_wgpu::WgpuRenderer;
 
@@ -271,7 +271,7 @@ impl App {
             window: None,
             renderer: None,
             game_state: None,
-            input_manager: InputManager::new([0, 0]),
+            input_manager: InputManager::new([0, 0], GameConfig::default().touch_look_sensitivity),
             last_update: web_time::Instant::now(),
             title_timer: 0.0,
             real_fps_frames: 0,
@@ -303,8 +303,8 @@ impl App {
         let mut renderer = WgpuRenderer::new(window.clone()).await;
         let surface_format = renderer.surface_format();
 
-        let frame_rate_config = FrameRateConfig::default();
-        let mut game_state = GameState::new(frame_rate_config);
+        let config = GameConfig::default();
+        let mut game_state = GameState::new(config);
 
         // Upload chunk meshes to GPU (skip empty meshes)
         for chunk in &mut game_state.chunks {

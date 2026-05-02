@@ -39,9 +39,9 @@ impl Default for QualityPreset {
     }
 }
 
-/// 帧率与画质综合配置。
+/// 游戏统一配置。
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct FrameRateConfig {
+pub struct GameConfig {
     pub mode: FrameRateMode,
     pub vsync: bool,
     pub unlimited_rate: f32,
@@ -53,9 +53,13 @@ pub struct FrameRateConfig {
     pub light_scatter: bool,
     pub parallax_mapping: bool,
     pub soft_shadows: bool,
+    /// 桌面端鼠标视角灵敏度
+    pub mouse_sensitivity: f32,
+    /// Android 端触摸滑动视角灵敏度（乘数）
+    pub touch_look_sensitivity: f32,
 }
 
-impl Default for FrameRateConfig {
+impl Default for GameConfig {
     fn default() -> Self {
         Self {
             mode: FrameRateMode::Unlimited,
@@ -69,11 +73,13 @@ impl Default for FrameRateConfig {
             light_scatter: true,
             parallax_mapping: true,
             soft_shadows: true,
+            mouse_sensitivity: 0.005,
+            touch_look_sensitivity: 1.6,
         }
     }
 }
 
-impl FrameRateConfig {
+impl GameConfig {
     pub fn logic_rate(&self) -> f32 {
         match self.mode {
             FrameRateMode::Unlimited => self.unlimited_rate,
@@ -208,7 +214,7 @@ pub struct RegenState {
 pub struct GameState {
     pub chunks: Vec<ChunkState>,
     pub camera: Camera,
-    pub frame_rate_config: FrameRateConfig,
+    pub config: GameConfig,
     pub frame_sleep_accumulator: f32,
     pub fps_display: f32,
     pub cursor_locked: bool,
@@ -229,7 +235,7 @@ pub struct GameState {
 }
 
 impl GameState {
-    pub fn new(frame_rate_config: FrameRateConfig) -> Self {
+    pub fn new(config: GameConfig) -> Self {
         let world_type = WorldType::Flat;
         let chunks = Self::generate_chunks(world_type);
 
@@ -250,7 +256,7 @@ impl GameState {
         Self {
             chunks,
             camera,
-            frame_rate_config,
+            config,
             frame_sleep_accumulator: 0.0,
             fps_display: 0.0,
             cursor_locked: false,
@@ -497,10 +503,11 @@ impl GameState {
         }
 
         // ---- Mouse look ----
-        if self.cursor_locked {
-            let sensitivity = 0.005;
-            self.yaw -= input.mouse_delta[0] * sensitivity;
-            self.pitch += input.mouse_delta[1] * sensitivity;
+        // Android: 触摸滑动直接控制视角，不依赖 cursor_lock
+        let should_look = self.cursor_locked || cfg!(target_os = "android");
+        if should_look {
+                self.yaw -= input.mouse_delta[0] * self.config.mouse_sensitivity;
+            self.pitch += input.mouse_delta[1] * self.config.mouse_sensitivity;
             let max_pitch = 89.0_f32.to_radians();
             self.pitch = self.pitch.clamp(-max_pitch, max_pitch);
         }
@@ -645,16 +652,16 @@ impl GameState {
     }
 
     pub fn hud_text(&self, real_fps: usize) -> String {
-        let mode_str = match self.frame_rate_config.mode {
+        let mode_str = match self.config.mode {
             FrameRateMode::Unlimited => "Unlimited".to_string(),
             FrameRateMode::Fixed(fps) => format!("{} FPS", fps),
         };
-        let vsync_str = if self.frame_rate_config.vsync {
+        let vsync_str = if self.config.vsync {
             "VSync ON"
         } else {
             "VSync OFF"
         };
-        let q = self.frame_rate_config.quality;
+        let q = self.config.quality;
         format!(
             "FPS: {} (Real) / {:.0} (Logic)\nMode: {} | {}\nQ:{:?} FXAA:{} Bloom:{} HDR:{}\nPos: [{:.1}, {:.1}, {:.1}]\nPitch: {:.1}°  Yaw: {:.1}°  {}",
             real_fps,
@@ -662,9 +669,9 @@ impl GameState {
             mode_str,
             vsync_str,
             q,
-            self.frame_rate_config.fxaa,
-            self.frame_rate_config.bloom,
-            self.frame_rate_config.hdr,
+            self.config.fxaa,
+            self.config.bloom,
+            self.config.hdr,
             self.position[0],
             self.position[1],
             self.position[2],
@@ -745,7 +752,7 @@ mod tests {
 
     #[test]
     fn test_move_vec_zero() {
-        let mut gs = GameState::new(FrameRateConfig::default());
+        let mut gs = GameState::new(GameConfig::default());
         gs.yaw = 0.0;
         gs.pitch = 0.0;
         let pos_before = gs.position;
@@ -757,7 +764,7 @@ mod tests {
 
     #[test]
     fn test_move_vec_forward() {
-        let mut gs = GameState::new(FrameRateConfig::default());
+        let mut gs = GameState::new(GameConfig::default());
         gs.yaw = 0.0;
         gs.pitch = 0.0;
         let pos_before = gs.position;
@@ -769,7 +776,7 @@ mod tests {
 
     #[test]
     fn test_move_vec_right() {
-        let mut gs = GameState::new(FrameRateConfig::default());
+        let mut gs = GameState::new(GameConfig::default());
         gs.yaw = 0.0;
         gs.pitch = 0.0;
         let pos_before = gs.position;
@@ -781,7 +788,7 @@ mod tests {
 
     #[test]
     fn test_move_vec_diagonal() {
-        let mut gs = GameState::new(FrameRateConfig::default());
+        let mut gs = GameState::new(GameConfig::default());
         gs.yaw = 0.0;
         gs.pitch = 0.0;
         let pos_before = gs.position;
@@ -798,7 +805,7 @@ mod tests {
 
     #[test]
     fn test_vertical_up() {
-        let mut gs = GameState::new(FrameRateConfig::default());
+        let mut gs = GameState::new(GameConfig::default());
         let pos_before = gs.position;
         gs.update(1.0, &input_with_vertical(1.0));
         assert!((gs.position[1] - (pos_before[1] + 5.0)).abs() < 0.001);
@@ -806,7 +813,7 @@ mod tests {
 
     #[test]
     fn test_vertical_down() {
-        let mut gs = GameState::new(FrameRateConfig::default());
+        let mut gs = GameState::new(GameConfig::default());
         let pos_before = gs.position;
         gs.update(1.0, &input_with_vertical(-1.0));
         assert!((gs.position[1] - (pos_before[1] - 5.0)).abs() < 0.001);
@@ -814,7 +821,7 @@ mod tests {
 
     #[test]
     fn test_sprint() {
-        let mut gs = GameState::new(FrameRateConfig::default());
+        let mut gs = GameState::new(GameConfig::default());
         gs.yaw = 0.0;
         gs.pitch = 0.0;
         let pos_before = gs.position;
@@ -827,7 +834,7 @@ mod tests {
 
     #[test]
     fn test_key_comma_toggles_cursor_lock() {
-        let mut gs = GameState::new(FrameRateConfig::default());
+        let mut gs = GameState::new(GameConfig::default());
         let before = gs.cursor_locked;
         let mut input = InputState::default();
         input.keys_pressed.insert(KeyCode::Comma);

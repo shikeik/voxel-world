@@ -20,8 +20,6 @@ const JOYSTICK_RADIUS_RATIO: f32 = 0.07;
 const JOYSTICK_MARGIN_RATIO: f32 = 0.04;
 const KNOB_RADIUS_RATIO: f32 = 0.375;
 const JOYSTICK_DEADZONE: f32 = 0.15;
-const TOUCH_LOOK_SENSITIVITY: f32 = 1.6; // = 0.008 / 0.005
-
 // ------------------------------------------------------------------
 // InputManager
 // ------------------------------------------------------------------
@@ -55,12 +53,13 @@ pub struct InputManager {
     look_touch: Option<LookTouch>,
     touch_look_delta: [f32; 2],
     touch_debug: TouchDebug,
+    touch_look_sensitivity: f32,
 
     window_size: [u32; 2],
 }
 
 impl InputManager {
-    pub fn new(window_size: [u32; 2]) -> Self {
+    pub fn new(window_size: [u32; 2], touch_look_sensitivity: f32) -> Self {
         let joystick = create_joystick_for_size(window_size);
         Self {
             keys_down: HashSet::new(),
@@ -70,6 +69,7 @@ impl InputManager {
             look_touch: None,
             touch_look_delta: [0.0; 2],
             touch_debug: TouchDebug::default(),
+            touch_look_sensitivity,
             window_size,
         }
     }
@@ -123,8 +123,8 @@ impl InputManager {
             keys_down: self.keys_down.clone(),
             keys_pressed: self.keys_pressed.clone(),
             mouse_delta: [
-                self.raw_mouse_delta[0] + self.touch_look_delta[0] * TOUCH_LOOK_SENSITIVITY,
-                self.raw_mouse_delta[1] + self.touch_look_delta[1] * TOUCH_LOOK_SENSITIVITY,
+                self.raw_mouse_delta[0] + self.touch_look_delta[0] * self.touch_look_sensitivity,
+                self.raw_mouse_delta[1] + self.touch_look_delta[1] * self.touch_look_sensitivity,
             ],
             ..Default::default()
         };
@@ -317,7 +317,7 @@ mod tests {
 
     #[test]
     fn test_keyboard_w_to_move_vec() {
-        let mut im = InputManager::new([1280, 720]);
+        let mut im = InputManager::new([1280, 720], DEFAULT_TOUCH_LOOK_SENSITIVITY);
         im.press_key(KeyCode::W);
         let input = im.build();
         assert!(input.move_vec.y > 0.99);
@@ -326,7 +326,7 @@ mod tests {
 
     #[test]
     fn test_keyboard_ad_diagonal_clamp() {
-        let mut im = InputManager::new([1280, 720]);
+        let mut im = InputManager::new([1280, 720], DEFAULT_TOUCH_LOOK_SENSITIVITY);
         im.press_key(KeyCode::W);
         im.press_key(KeyCode::D);
         let input = im.build();
@@ -335,7 +335,7 @@ mod tests {
 
     #[test]
     fn test_joystick_y_flipped() {
-        let mut im = InputManager::new([1280, 720]);
+        let mut im = InputManager::new([1280, 720], DEFAULT_TOUCH_LOOK_SENSITIVITY);
         let center = im.joystick.center();
         let radius = im.joystick.radius();
         // 摇杆向上推（屏幕坐标系 Y 减小）
@@ -350,7 +350,7 @@ mod tests {
 
     #[test]
     fn test_joystick_override_keyboard() {
-        let mut im = InputManager::new([1280, 720]);
+        let mut im = InputManager::new([1280, 720], DEFAULT_TOUCH_LOOK_SENSITIVITY);
         // 键盘按 S（应向后）
         im.press_key(KeyCode::S);
         // 摇杆向上推（应向前）
@@ -366,7 +366,7 @@ mod tests {
 
     #[test]
     fn test_joystick_inactive_fallback_keyboard() {
-        let mut im = InputManager::new([1280, 720]);
+        let mut im = InputManager::new([1280, 720], DEFAULT_TOUCH_LOOK_SENSITIVITY);
         im.press_key(KeyCode::A);
         let input = im.build();
         assert!(input.move_vec.x < -0.99);
@@ -374,7 +374,7 @@ mod tests {
 
     #[test]
     fn test_clear_frame() {
-        let mut im = InputManager::new([1280, 720]);
+        let mut im = InputManager::new([1280, 720], DEFAULT_TOUCH_LOOK_SENSITIVITY);
         im.press_key(KeyCode::W);
         im.on_device_event(&DeviceEvent::MouseMotion { delta: (10.0, 20.0) });
         im.clear_frame();
@@ -387,20 +387,21 @@ mod tests {
 
     #[test]
     fn test_look_delta_accumulated() {
-        let mut im = InputManager::new([1280, 720]);
+        let mut im = InputManager::new([1280, 720], DEFAULT_TOUCH_LOOK_SENSITIVITY);
         let pos1 = Vec2::new(100.0, 100.0);
         let pos2 = Vec2::new(120.0, 80.0);
         // 模拟两次触摸移动
         im.on_touch(&fake_touch(1, pos1, TouchPhase::Started));
         im.on_touch(&fake_touch(1, pos2, TouchPhase::Moved));
         let input = im.build();
-        assert!((input.mouse_delta[0] - 20.0 * TOUCH_LOOK_SENSITIVITY).abs() < 0.001);
-        assert!((input.mouse_delta[1] - (-20.0) * TOUCH_LOOK_SENSITIVITY).abs() < 0.001);
+        let sens = 1.6;
+        assert!((input.mouse_delta[0] - 20.0 * sens).abs() < 0.001);
+        assert!((input.mouse_delta[1] - (-20.0) * sens).abs() < 0.001);
     }
 
     #[test]
     fn test_vertical_from_keys() {
-        let mut im = InputManager::new([1280, 720]);
+        let mut im = InputManager::new([1280, 720], DEFAULT_TOUCH_LOOK_SENSITIVITY);
         im.press_key(KeyCode::Space);
         let input = im.build();
         assert!(input.vertical > 0.99);
@@ -408,7 +409,7 @@ mod tests {
 
     #[test]
     fn test_sprint_from_shift() {
-        let mut im = InputManager::new([1280, 720]);
+        let mut im = InputManager::new([1280, 720], DEFAULT_TOUCH_LOOK_SENSITIVITY);
         im.press_key(KeyCode::ShiftLeft);
         let input = im.build();
         assert!(input.sprint);
