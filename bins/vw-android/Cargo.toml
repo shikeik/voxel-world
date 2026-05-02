@@ -10,25 +10,22 @@ rust-version.workspace = true
 [package.metadata.android]
 assets = "../../data"
 strip = "strip"
+label = "Voxel World"
+fullscreen = true
+
+[package.metadata.android.application]
+label = "Voxel World"
+
+[package.metadata.android.application.activity]
+label = "Voxel World"
+orientation = "landscape"
+config_changes = "orientation|screenSize|smallestScreenSize"
 
 [lib]
 crate-type = ["cdylib"]
 
 [dependencies]
-vw-game = { path = "../../crates/vw-game" }
-vw-render-wgpu = { path = "../../crates/vw-render-wgpu" }
-vw-render-api = { path = "../../crates/vw-render-api" }
-
-winit = "0.30"
-wgpu = "24"
-glam = "0.29"
-log = "0.4"
-web-time = "1.1"
-pollster = "0.4"
-
-egui = "0.31"
-egui-wgpu = "0.31"
-egui-winit = "0.31"
+vw-app = { path = "../../crates/vw-app" }
 
 [target.'cfg(target_os = "android")'.dependencies]
 android-activity = { version = "0.6", features = ["native-activity"] }
