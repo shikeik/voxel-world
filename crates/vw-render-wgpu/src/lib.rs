@@ -2,6 +2,11 @@
 //!
 //! 直接耦合 wgpu，没有抽象层开销。
 //! 负责：窗口 surface 管理、渲染管线、chunk mesh GPU 上传、每帧绘制。
+//!
+//! 当前支持：
+//! - Shadow map（方向光硬边阴影）
+//! - Lambert 漫反射 + 方向光
+//! - 按 block_id 着色
 
 use std::collections::HashMap;
 use vw_render_api::{Camera, MeshData, Transform};
@@ -26,6 +31,16 @@ pub struct WgpuRenderer {
     next_handle: u64,
     depth_texture: wgpu::Texture,
     depth_view: wgpu::TextureView,
+
+    // Shadow map
+    #[allow(dead_code)]
+    shadow_texture: wgpu::Texture,
+    shadow_view: wgpu::TextureView,
+    #[allow(dead_code)]
+    shadow_sampler: wgpu::Sampler,
+    light_mvp_buffer: wgpu::Buffer,
+    shadow_bind_group: wgpu::BindGroup,
+    shadow_pipeline: wgpu::RenderPipeline,
 }
 
 struct GpuChunkMesh {
@@ -65,7 +80,7 @@ struct LightUniform {
     color: [f32; 4],
 }
 
-const SHADER_WGSL: &str = r#"
+const MAIN_SHADER_WGSL: &str = r#"
 struct CameraUniform {
     view_proj: mat4x4<f32>,
 };
@@ -79,6 +94,15 @@ struct LightUniform {
 @group(0) @binding(1)
 var<uniform> light: LightUniform;
 
+@group(1) @binding(0)
+var<uniform> light_mvp: mat4x4<f32>;
+
+@group(1) @binding(1)
+var shadow_map: texture_depth_2d;
+
+@group(1) @binding(2)
+var shadow_sampler: sampler;
+
 struct VertexInput {
     @location(0) position: vec3<f32>,
     @location(1) normal: vec3<f32>,
@@ -89,14 +113,18 @@ struct VertexOutput {
     @builtin(position) clip_position: vec4<f32>,
     @location(0) world_normal: vec3<f32>,
     @location(1) @interpolate(flat) block_id: u32,
+    @location(2) light_position: vec3<f32>,
 };
 
 @vertex
 fn vs_main(in: VertexInput) -> VertexOutput {
     var out: VertexOutput;
-    out.clip_position = camera.view_proj * vec4<f32>(in.position, 1.0);
+    let world_pos = in.position;
+    out.clip_position = camera.view_proj * vec4<f32>(world_pos, 1.0);
     out.world_normal = in.normal;
     out.block_id = in.block_id;
+    let lp = light_mvp * vec4<f32>(world_pos, 1.0);
+    out.light_position = lp.xyz / lp.w;
     return out;
 }
 
@@ -113,10 +141,40 @@ fn block_color(block_id: u32) -> vec3<f32> {
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let base_color = block_color(in.block_id);
+
+    // Shadow map lookup
+    let coord = in.light_position;
+    let uv = coord.xy * vec2<f32>(0.5, -0.5) + vec2<f32>(0.5, 0.5);
+    let depth = coord.z;
+    var shadow = 1.0;
+    if (uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0 && depth <= 1.0) {
+        let sampled = textureSample(shadow_map, shadow_sampler, uv);
+        let bias = 0.005;
+        if (sampled < depth - bias) {
+            shadow = 0.0;
+        }
+    }
+
     let ambient = 0.3;
     let diffuse = max(dot(in.world_normal, -light.direction.xyz), 0.0);
-    let lit = base_color * (ambient + diffuse * light.color.xyz);
+    let lit = base_color * (ambient + diffuse * light.color.xyz * shadow);
     return vec4<f32>(lit, 1.0);
+}
+"#;
+
+const SHADOW_SHADER_WGSL: &str = r#"
+@group(0) @binding(0)
+var<uniform> light_mvp: mat4x4<f32>;
+
+struct VertexInput {
+    @location(0) position: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) block_id: u32,
+};
+
+@vertex
+fn vs_main(in: VertexInput) -> @builtin(position) vec4<f32> {
+    return light_mvp * vec4<f32>(in.position, 1.0);
 }
 "#;
 
@@ -230,48 +288,192 @@ impl WgpuRenderer {
             ],
         });
 
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("pipeline_layout"),
-            bind_group_layouts: &[&camera_bind_group_layout],
-            push_constant_ranges: &[],
+        // Shadow map (2048x2048 depth texture)
+        let shadow_extent = wgpu::Extent3d {
+            width: 2048,
+            height: 2048,
+            depth_or_array_layers: 1,
+        };
+        let shadow_texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("shadow_texture"),
+            size: shadow_extent,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Depth32Float,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let shadow_view = shadow_texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let shadow_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("shadow_sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Nearest,
+            min_filter: wgpu::FilterMode::Nearest,
+            mipmap_filter: wgpu::FilterMode::Nearest,
+            compare: None,
+            ..Default::default()
         });
 
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("chunk_shader"),
-            source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(SHADER_WGSL)),
+        let light_mvp_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("light_mvp_uniform"),
+            size: std::mem::size_of::<[[f32; 4]; 4]>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        let shadow_bind_group_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("shadow_bind_group_layout"),
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::VERTEX,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Depth,
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 2,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::NonFiltering),
+                        count: None,
+                    },
+                ],
+            });
+
+        let shadow_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("shadow_bind_group"),
+            layout: &shadow_bind_group_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: light_mvp_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&shadow_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(&shadow_sampler),
+                },
+            ],
+        });
+
+        // Shadow pipeline (depth-only)
+        let shadow_pipeline_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("shadow_pipeline_layout"),
+                bind_group_layouts: &[&shadow_bind_group_layout],
+                push_constant_ranges: &[],
+            });
+
+        let shadow_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("shadow_shader"),
+            source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(SHADOW_SHADER_WGSL)),
+        });
+
+        let vertex_buffer_layout = wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<GpuVertex>() as wgpu::BufferAddress,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &[
+                wgpu::VertexAttribute {
+                    offset: 0,
+                    shader_location: 0,
+                    format: wgpu::VertexFormat::Float32x3,
+                },
+                wgpu::VertexAttribute {
+                    offset: std::mem::size_of::<[f32; 3]>() as wgpu::BufferAddress,
+                    shader_location: 1,
+                    format: wgpu::VertexFormat::Float32x3,
+                },
+                wgpu::VertexAttribute {
+                    offset: std::mem::size_of::<[f32; 6]>() as wgpu::BufferAddress,
+                    shader_location: 2,
+                    format: wgpu::VertexFormat::Uint32,
+                },
+            ],
+        };
+
+        let shadow_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("shadow_pipeline"),
+            layout: Some(&shadow_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shadow_shader,
+                entry_point: Some("vs_main"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                buffers: &[vertex_buffer_layout.clone()],
+            },
+            fragment: None,
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                strip_index_format: None,
+                front_face: wgpu::FrontFace::Ccw,
+                cull_mode: Some(wgpu::Face::Back),
+                polygon_mode: wgpu::PolygonMode::Fill,
+                unclipped_depth: false,
+                conservative: false,
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: true,
+                depth_compare: wgpu::CompareFunction::Less,
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState {
+                    constant: 4,
+                    slope_scale: 1.5,
+                    clamp: 0.0,
+                },
+            }),
+            multisample: wgpu::MultisampleState {
+                count: 1,
+                mask: !0,
+                alpha_to_coverage_enabled: false,
+            },
+            multiview: None,
+            cache: None,
+        });
+
+        // Main pipeline
+        let main_pipeline_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("main_pipeline_layout"),
+                bind_group_layouts: &[&camera_bind_group_layout, &shadow_bind_group_layout],
+                push_constant_ranges: &[],
+            });
+
+        let main_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("main_shader"),
+            source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(MAIN_SHADER_WGSL)),
         });
 
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("chunk_pipeline"),
-            layout: Some(&pipeline_layout),
+            layout: Some(&main_pipeline_layout),
             vertex: wgpu::VertexState {
-                module: &shader,
+                module: &main_shader,
                 entry_point: Some("vs_main"),
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
-                buffers: &[wgpu::VertexBufferLayout {
-                    array_stride: std::mem::size_of::<GpuVertex>() as wgpu::BufferAddress,
-                    step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &[
-                        wgpu::VertexAttribute {
-                            offset: 0,
-                            shader_location: 0,
-                            format: wgpu::VertexFormat::Float32x3,
-                        },
-                        wgpu::VertexAttribute {
-                            offset: std::mem::size_of::<[f32; 3]>() as wgpu::BufferAddress,
-                            shader_location: 1,
-                            format: wgpu::VertexFormat::Float32x3,
-                        },
-                        wgpu::VertexAttribute {
-                            offset: std::mem::size_of::<[f32; 6]>() as wgpu::BufferAddress,
-                            shader_location: 2,
-                            format: wgpu::VertexFormat::Uint32,
-                        },
-                    ],
-                }],
+                buffers: &[vertex_buffer_layout],
             },
             fragment: Some(wgpu::FragmentState {
-                module: &shader,
+                module: &main_shader,
                 entry_point: Some("fs_main"),
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
                 targets: &[Some(wgpu::ColorTargetState {
@@ -327,6 +529,12 @@ impl WgpuRenderer {
             next_handle: 1,
             depth_texture,
             depth_view,
+            shadow_texture,
+            shadow_view,
+            shadow_sampler,
+            light_mvp_buffer,
+            shadow_bind_group,
+            shadow_pipeline,
         }
     }
 
@@ -413,6 +621,11 @@ impl WgpuRenderer {
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
 
+        // Update light MVP (shadow map uses it too)
+        let light_mvp = self.build_light_view_proj();
+        self.queue
+            .write_buffer(&self.light_mvp_buffer, 0, bytemuck::cast_slice(&[light_mvp]));
+
         // Update camera uniform
         let vp = self.build_view_proj_matrix(camera);
         let camera_uniform = CameraUniform { view_proj: vp };
@@ -425,6 +638,35 @@ impl WgpuRenderer {
                 label: Some("render_encoder"),
             });
 
+        // 1. Shadow pass
+        {
+            let mut shadow_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("shadow_pass"),
+                color_attachments: &[],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &self.shadow_view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                occlusion_query_set: None,
+                timestamp_writes: None,
+            });
+
+            shadow_pass.set_pipeline(&self.shadow_pipeline);
+            shadow_pass.set_bind_group(0, &self.shadow_bind_group, &[]);
+
+            for mesh in self.chunk_meshes.values() {
+                shadow_pass.set_vertex_buffer(0, mesh.vertex_buffer.slice(..));
+                shadow_pass
+                    .set_index_buffer(mesh.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+                shadow_pass.draw_indexed(0..mesh.index_count, 0, 0..1);
+            }
+        }
+
+        // 2. Main pass
         {
             let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("chunk_render_pass"),
@@ -455,6 +697,7 @@ impl WgpuRenderer {
 
             render_pass.set_pipeline(&self.pipeline);
             render_pass.set_bind_group(0, &self.camera_bind_group, &[]);
+            render_pass.set_bind_group(1, &self.shadow_bind_group, &[]);
 
             for mesh in self.chunk_meshes.values() {
                 render_pass.set_vertex_buffer(0, mesh.vertex_buffer.slice(..));
@@ -520,6 +763,33 @@ impl WgpuRenderer {
             self.config.width as f32 / self.config.height.max(1) as f32,
             camera.near,
             camera.far,
+        );
+
+        (proj * view).to_cols_array_2d()
+    }
+
+    fn build_light_view_proj(&self) -> [[f32; 4]; 4] {
+        use glam::{Mat4, Vec3};
+
+        let light_dir = Vec3::new(0.3, -0.8, 0.5).normalize();
+        let scene_center = Vec3::new(32.0, 64.0, 32.0);
+        let eye = scene_center - light_dir * 200.0;
+        let target = scene_center;
+        let up = Vec3::Y;
+
+        let view = Mat4::look_at_rh(eye, target, up);
+
+        // Orthographic projection covering the whole world
+        let half_size = 80.0;
+        let near = 10.0;
+        let far = 400.0;
+        let proj = Mat4::orthographic_rh(
+            -half_size,
+            half_size,
+            -half_size,
+            half_size,
+            near,
+            far,
         );
 
         (proj * view).to_cols_array_2d()
