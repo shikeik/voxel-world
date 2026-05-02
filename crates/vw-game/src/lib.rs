@@ -205,71 +205,97 @@ pub struct GameState {
 
 impl GameState {
     pub fn new(frame_rate_config: FrameRateConfig) -> Self {
-        // ---- Generate 4x4 chunks ----
-        const CHUNK_GRID: i32 = 4;
-        let mut chunk_grid: Vec<Vec<Chunk>> = Vec::with_capacity(CHUNK_GRID as usize);
-        for cz in 0..CHUNK_GRID {
-            let mut row = Vec::with_capacity(CHUNK_GRID as usize);
-            for cx in 0..CHUNK_GRID {
-                let mut chunk = Chunk::new(cx, 0, cz);
-                chunk.generate_terrain();
-                row.push(chunk);
+        // ---- Generate 4x8x4 chunks (world height ~128 blocks) ----
+        const CHUNK_GRID_X: i32 = 4;
+        const CHUNK_GRID_Y: i32 = 8;
+        const CHUNK_GRID_Z: i32 = 4;
+
+        let mut chunk_grid: Vec<Vec<Vec<Chunk>>> =
+            Vec::with_capacity(CHUNK_GRID_Y as usize);
+        for cy in 0..CHUNK_GRID_Y {
+            let mut z_layer = Vec::with_capacity(CHUNK_GRID_Z as usize);
+            for cz in 0..CHUNK_GRID_Z {
+                let mut row = Vec::with_capacity(CHUNK_GRID_X as usize);
+                for cx in 0..CHUNK_GRID_X {
+                    let mut chunk = Chunk::new(cx, cy, cz);
+                    chunk.generate_terrain();
+                    row.push(chunk);
+                }
+                z_layer.push(row);
             }
-            chunk_grid.push(row);
+            chunk_grid.push(z_layer);
         }
 
-        let mut chunks = Vec::with_capacity((CHUNK_GRID * CHUNK_GRID) as usize);
-        for cz in 0..CHUNK_GRID {
-            for cx in 0..CHUNK_GRID {
-                let chunk = &chunk_grid[cz as usize][cx as usize];
-                let neighbors: Neighbors<'_> = [
-                    if cz + 1 < CHUNK_GRID {
-                        Some(&chunk_grid[(cz + 1) as usize][cx as usize])
-                    } else {
-                        None
-                    },
-                    if cz > 0 {
-                        Some(&chunk_grid[(cz - 1) as usize][cx as usize])
-                    } else {
-                        None
-                    },
-                    if cx + 1 < CHUNK_GRID {
-                        Some(&chunk_grid[cz as usize][(cx + 1) as usize])
-                    } else {
-                        None
-                    },
-                    if cx > 0 {
-                        Some(&chunk_grid[cz as usize][(cx - 1) as usize])
-                    } else {
-                        None
-                    },
-                    None,
-                    None,
-                ];
+        let total_chunks = (CHUNK_GRID_X * CHUNK_GRID_Y * CHUNK_GRID_Z) as usize;
+        let mut chunks = Vec::with_capacity(total_chunks);
+        for cy in 0..CHUNK_GRID_Y {
+            for cz in 0..CHUNK_GRID_Z {
+                for cx in 0..CHUNK_GRID_X {
+                    let chunk = &chunk_grid[cy as usize][cz as usize][cx as usize];
+                    let neighbors: Neighbors<'_> = [
+                        // North (+Z)
+                        if cz + 1 < CHUNK_GRID_Z {
+                            Some(&chunk_grid[cy as usize][(cz + 1) as usize][cx as usize])
+                        } else {
+                            None
+                        },
+                        // South (-Z)
+                        if cz > 0 {
+                            Some(&chunk_grid[cy as usize][(cz - 1) as usize][cx as usize])
+                        } else {
+                            None
+                        },
+                        // East (+X)
+                        if cx + 1 < CHUNK_GRID_X {
+                            Some(&chunk_grid[cy as usize][cz as usize][(cx + 1) as usize])
+                        } else {
+                            None
+                        },
+                        // West (-X)
+                        if cx > 0 {
+                            Some(&chunk_grid[cy as usize][cz as usize][(cx - 1) as usize])
+                        } else {
+                            None
+                        },
+                        // Up (+Y)
+                        if cy + 1 < CHUNK_GRID_Y {
+                            Some(&chunk_grid[(cy + 1) as usize][cz as usize][cx as usize])
+                        } else {
+                            None
+                        },
+                        // Down (-Y)
+                        if cy > 0 {
+                            Some(&chunk_grid[(cy - 1) as usize][cz as usize][cx as usize])
+                        } else {
+                            None
+                        },
+                    ];
 
-                let mesh = greedy_mesh_with_neighbors(chunk, neighbors);
-                let mesh_data = mesh_to_data(&mesh);
-                let transform = Transform {
-                    position: [
-                        (cx * CHUNK_SIZE as i32) as f32,
-                        0.0,
-                        (cz * CHUNK_SIZE as i32) as f32,
-                    ],
-                    ..Default::default()
-                };
+                    let mesh = greedy_mesh_with_neighbors(chunk, neighbors);
+                    let mesh_data = mesh_to_data(&mesh);
+                    let transform = Transform {
+                        position: [
+                            (cx * CHUNK_SIZE as i32) as f32,
+                            (cy * CHUNK_SIZE as i32) as f32,
+                            (cz * CHUNK_SIZE as i32) as f32,
+                        ],
+                        ..Default::default()
+                    };
 
-                chunks.push(ChunkState {
-                    chunk: chunk.clone(),
-                    mesh_data,
-                    transform,
-                    render_handle: 0,
-                });
+                    chunks.push(ChunkState {
+                        chunk: chunk.clone(),
+                        mesh_data,
+                        transform,
+                        render_handle: 0,
+                    });
+                }
             }
         }
 
-        // ---- Camera initial pose (-2, 12, -2) looking at (2, 12, 2) ----
-        let position = [-2.0, 12.0, -2.0];
-        let (yaw, pitch) = look_at(position, [2.0, 12.0, 2.0]);
+        // ---- Camera initial pose (centre of world, above terrain) ----
+        let position = [32.0, 92.0, 32.0];
+        let yaw = 45.0_f32.to_radians();
+        let pitch = 10.0_f32.to_radians();
         let forward = forward_from_yaw_pitch(yaw, pitch);
 
         let camera = Camera {
@@ -323,8 +349,11 @@ impl GameState {
         let forward = forward_from_yaw_pitch(self.yaw, self.pitch);
         let right = right_vector_xz(forward);
 
-        // ---- WASD move ----
-        let speed = 5.0 * dt;
+        // ---- WASD move (with Shift sprint) ----
+        let mut speed = 5.0 * dt;
+        if input.is_key_down(KeyCode::ShiftLeft) || input.is_key_down(KeyCode::ShiftRight) {
+            speed *= 2.5;
+        }
         if input.is_key_down(KeyCode::W) {
             self.position[0] += forward[0] * speed;
             self.position[2] += forward[2] * speed;
@@ -388,16 +417,6 @@ impl GameState {
 // ------------------------------------------------------------------
 // Helpers
 // ------------------------------------------------------------------
-
-fn look_at(pos: [f32; 3], target: [f32; 3]) -> (f32, f32) {
-    let dx = target[0] - pos[0];
-    let dy = target[1] - pos[1];
-    let dz = target[2] - pos[2];
-    let yaw = dx.atan2(dz);
-    let dist_xz = (dx * dx + dz * dz).sqrt();
-    let pitch = (-dy).atan2(dist_xz);
-    (yaw, pitch)
-}
 
 fn forward_from_yaw_pitch(yaw: f32, pitch: f32) -> [f32; 3] {
     let cos_pitch = pitch.cos();

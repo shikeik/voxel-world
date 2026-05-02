@@ -26,14 +26,29 @@ pub struct BlockId(pub u16);
 impl BlockId {
     /// Air — the default empty block.
     pub const AIR: Self = Self(0);
-    /// Stone / dirt placeholder.
-    pub const STONE: Self = Self(1);
+    /// Soil / dirt.
+    pub const SOIL: Self = Self(3);
+    /// Stone.
+    pub const STONE: Self = Self(4);
+    /// Plant / grass surface.
+    pub const PLANT: Self = Self(9);
+    /// Bedrock — indestructible bottom layer.
+    pub const BEDROCK: Self = Self(13);
 }
 
 impl fmt::Display for BlockId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "Block({})", self.0)
     }
+}
+
+/// vox-sandbox terrain noise (ported to Rust).
+fn terrain_noise(x: f32, z: f32) -> f32 {
+    (x * 0.05).sin() * 20.0
+        + (z * 0.05).cos() * 20.0
+        + (x * 0.01 + z * 0.01).sin() * 50.0
+        + (x * 0.03 - z * 0.02).cos() * 15.0
+        + 80.0
 }
 
 /// Dense chunk storage: one BlockId per voxel in a 16³ grid.
@@ -92,24 +107,32 @@ impl Chunk {
         self.data = [block; CHUNK_VOLUME];
     }
 
-    /// Generate terrain using a simple sine-based heightmap.
+    /// Generate terrain using vox-sandbox noise + MC-style layering.
     ///
-    /// The height at world-column (wx, wz) is:
-    ///   h = 8 + 4 * sin(wx * 0.15) * cos(wz * 0.15)
-    ///
-    /// Blocks at y <= h are stone, above are air.
+    /// Layering (from bottom up):
+    ///   y == 0          → BEDROCK
+    ///   y < h - 4       → STONE
+    ///   y < h           → SOIL
+    ///   y == h          → PLANT (grass)
+    ///   y > h           → AIR
     pub fn generate_terrain(&mut self) {
         let base_y = self.cy * CHUNK_SIZE as i32;
         for z in 0..CHUNK_SIZE {
             let wz = self.cz * CHUNK_SIZE as i32 + z as i32;
             for x in 0..CHUNK_SIZE {
                 let wx = self.cx * CHUNK_SIZE as i32 + x as i32;
-                let height = 8.0 + 4.0 * (wx as f32 * 0.15).sin() * (wz as f32 * 0.15).cos();
-                let height = height.clamp(0.0, CHUNK_SIZE as f32) as usize;
+                let h = terrain_noise(wx as f32, wz as f32);
+                let h = h.max(1.0).round() as i32;
                 for y in 0..CHUNK_SIZE {
                     let wy = base_y + y as i32;
-                    if wy <= height as i32 {
+                    if wy == 0 {
+                        self.set(x, y, z, BlockId::BEDROCK);
+                    } else if wy < h - 4 {
                         self.set(x, y, z, BlockId::STONE);
+                    } else if wy < h {
+                        self.set(x, y, z, BlockId::SOIL);
+                    } else if wy == h {
+                        self.set(x, y, z, BlockId::PLANT);
                     } else {
                         self.set(x, y, z, BlockId::AIR);
                     }
