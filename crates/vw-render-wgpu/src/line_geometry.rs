@@ -201,18 +201,24 @@ pub fn chunk_boundary_lines(
         toggle = !toggle;
     }
 
-    // ---- 水平网格线（每 2 格一条，黄色） ----
-    // 东西向（沿 X，固定 Z）
-    z = oz;
-    while z <= oz + s + 0.001 {
-        add_line([ox, 0.0, z], [ox + s, 0.0, z], yellow);
+    // ---- 侧面水平网格线（每 2 格一条，黄蓝交替） ----
+    // 东西侧面（X = ox 和 X = ox+s，沿 Z 方向水平线）
+    z = oz + grid_step;
+    let mut toggle = false;
+    while z < oz + s - 0.001 {
+        let color = if toggle { blue } else { yellow };
+        add_line([ox, 0.0, z], [ox + s, 0.0, z], color);
         z += grid_step;
+        toggle = !toggle;
     }
-    // 南北向（沿 Z，固定 X）
-    x = ox;
-    while x <= ox + s + 0.001 {
-        add_line([x, 0.0, oz], [x, 0.0, oz + s], yellow);
+    // 南北侧面（Z = oz 和 Z = oz+s，沿 X 方向水平线）
+    x = ox + grid_step;
+    let mut toggle = false;
+    while x < ox + s - 0.001 {
+        let color = if toggle { blue } else { yellow };
+        add_line([x, 0.0, oz], [x, 0.0, oz + s], color);
         x += grid_step;
+        toggle = !toggle;
     }
 
     (vertices, indices)
