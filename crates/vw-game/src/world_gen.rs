@@ -19,6 +19,12 @@ pub struct WorldGenerator {
     regen_state: Option<RegenState>,
 }
 
+impl Default for WorldGenerator {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl WorldGenerator {
     pub fn new() -> Self {
         Self { regen_state: None }

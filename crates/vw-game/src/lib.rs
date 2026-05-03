@@ -20,16 +20,13 @@ use crate::world_gen::WorldGenerator;
 
 /// 帧率控制模式。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Default)]
 pub enum FrameRateMode {
+    #[default]
     Unlimited,
     Fixed(u32),
 }
 
-impl Default for FrameRateMode {
-    fn default() -> Self {
-        FrameRateMode::Unlimited
-    }
-}
 
 /// 游戏统一配置。
 #[derive(Debug, Clone, Copy, PartialEq)]

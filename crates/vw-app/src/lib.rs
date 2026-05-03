@@ -291,7 +291,7 @@ impl ApplicationHandler for App {
                         touch.location.x as f32 / scale_factor,
                         touch.location.y as f32 / scale_factor,
                     );
-                    let in_ui = self.egui_ctx.layer_id_at(egui_pos).map_or(false, |layer| {
+                    let in_ui = self.egui_ctx.layer_id_at(egui_pos).is_some_and(|layer| {
                         let is_joystick = layer.id == egui::Id::new("joystick");
                         !is_joystick && layer.order != egui::Order::Background
                     });
