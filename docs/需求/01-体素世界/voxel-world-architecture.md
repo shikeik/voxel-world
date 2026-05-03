@@ -2,7 +2,7 @@
 
 ## 项目概述
 
-基于 Fyrox 引擎开发的体素开放世界游戏，融合 Minecraft 生存元素与 Veloren 动作战斗系统，支持 PC + Android 双平台，性能优先设计。
+基于 wgpu 自研渲染层开发的体素开放世界游戏，融合 Minecraft 生存元素与 Veloren 动作战斗系统，支持 PC + Android 双平台，性能优先设计。
 
 ---
 
@@ -52,7 +52,6 @@ voxel-world/
 │   │   ├── src/
 │   │   │   ├── lib.rs
 │   │   │   ├── backend_trait.rs        # 渲染后端 trait（关键抽象）
-│   │   │   ├── fyrox_backend.rs        # Fyrox 实现
 │   │   │   ├── mesh_renderer.rs        # Mesh 提交与绘制
 │   │   │   ├── material.rs             # 材质系统
 │   │   │   └── camera.rs               # 相机控制
@@ -115,8 +114,7 @@ voxel-world/
 └── experiments/
     ├── chunk-meshing/                  # Greedy Meshing 性能验证
     ├── terrain-gen/                    # 地形生成算法验证
-    ├── combat-proto/                   # 战斗手感原型
-    └── fyrox-render/                   # Fyrox 渲染性能测试
+    └── combat-proto/                   # 战斗手感原型
 ```
 
 ---
@@ -161,14 +159,11 @@ pub trait RenderBackend {
     fn present(&mut self);
 }
 
-// Fyrox 实现
-crates/vw-render/src/fyrox_backend.rs
-// 未来可替换为 wgpu_backend.rs、bevy_backend.rs 等
+// 未来可替换为 bevy_backend.rs 等
 ```
 
 **关键设计：**
-- `vw-render` crate 不直接依赖 Fyrox，而是通过 trait 抽象
-- Fyrox 实现封装在 `fyrox_backend.rs`，可独立替换
+- `vw-render` crate 通过 trait 抽象，不直接依赖具体渲染后端
 - MeshData 是引擎无关的纯数据结构（vertices/indices/normals/uvs）
 
 ### 2.3 跨平台存档 — SaveBackend Trait
@@ -214,12 +209,12 @@ Chunk 加载策略：
 ## 4. 平台适配策略
 
 ### PC 端
-- 渲染：Fyrox OpenGL/Vulkan 后端
+- 渲染：wgpu Vulkan/DX12/Metal 后端
 - 输入：键盘 + 鼠标 + 手柄
 - 存档：本地文件系统（SQLite）
 
 ### Android 端
-- 渲染：Fyrox OpenGL ES 后端
+- 渲染：wgpu Vulkan 后端
 - 输入：虚拟摇杆 + 触摸手势
 - 存档：App 私有目录（SQLite）
 - 适配：DPI 缩放、触摸热区、性能降级（降低视距/LOD）
@@ -231,14 +226,14 @@ Chunk 加载策略：
 ### Phase 1: 地基验证（1-2 周）
 - [x] Workspace 骨架搭建
 - [ ] `chunk-meshing` 验证 crate：Greedy Meshing + bounds 计算
-- [ ] `fyrox-render` 验证 crate：16×16 chunks 平地渲染 + FPS 测试
-- [ ] 性能基准：确定 Fyrox 能否支撑万级 block 实例
+- [ ] `vw-render` 验证 crate：16×16 chunks 平地渲染 + FPS 测试
+- [ ] 性能基准：确定 wgpu 能否支撑万级 block 实例
 
 ### Phase 2: 核心系统（2-4 周）
 - [ ] `vw-core`：Chunk、BlockType、坐标系统
 - [ ] `vw-mesh`：Greedy Meshing + LOD
 - [ ] `vw-world`：地形生成 + Chunk Manager + Streaming
-- [ ] `vw-render`：Fyrox Backend + Mesh 提交
+- [ ] `vw-render`：wgpu Backend + Mesh 提交
 
 ### Phase 3: 玩法原型（4-6 周）
 - [ ] `vw-physics`：体素碰撞 + 射线检测
@@ -263,8 +258,8 @@ Chunk 加载策略：
 
 | 风险 | 影响 | 备选方案 |
 |------|------|----------|
-| Fyrox 性能不足 | 万级实例卡顿 | 切到 wgpu 自研渲染层，保留 vw-render trait |
-| Fyrox Android UI 适配差 | 移动端体验差 | 自研轻量 UI 层（egui），替换 Fyrox UI |
+| wgpu 性能瓶颈 | 万级实例卡顿 | 优化渲染管线，保留 vw-render trait |
+| Android UI 适配 | 移动端体验差 | 自研轻量 UI 层（egui） |
 | 内存占用过高 | 低端设备闪退 | 更激进的 LOD + chunk 卸载策略 |
 | 网络同步延迟高 | 多人体验差 | 客户端预测 + 服务端回放（client-side prediction） |
 

@@ -69,8 +69,6 @@ voxel-world/
 │   │       ├── camera.rs       # CameraController, DDA 射线检测
 │   │       ├── day_night.rs    # DayNightCycle
 │   │       └── world_gen.rs    # WorldGenerator, 增量地形生成
-│   └── vw-render/              # ⚠️ 兼容包，已拆分，直接依赖 vw-render-api 即可
-│       └── src/lib.rs          # pub use vw_render_api::*;
 ├── bins/                       # 可执行入口
 │   ├── vw-desktop/
 │   │   └── src/main.rs         # desktop_main() 入口

@@ -720,8 +720,8 @@ fn draw_ui(
         .show(ctx, |ui| {
             egui::Frame::dark_canvas(ui.style())
                 .fill(egui::Color32::from_rgba_premultiplied(0, 0, 0, 200))
-                .corner_radius(8.0)
-                .inner_margin(12.0)
+                .corner_radius(4.0)
+                .inner_margin(10.0)
                 .show(ui, |ui| {
                     ui.label(
                         egui::RichText::new(format!(

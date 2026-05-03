@@ -1,5 +1,10 @@
 //! 字体配置 — 支持编译期切换中文字体族与默认字号。
 
+/// 默认 UI 字号（egui Body/TextStyle）。
+pub const DEFAULT_UI_FONT_SIZE: f32 = 16.0;
+/// 默认 HUD / 调试监视信息字号。
+pub const DEFAULT_HUD_FONT_SIZE: f32 = 12.0;
+
 /// 可选中文字体族。
 #[allow(dead_code)]
 pub enum FontFamily {
@@ -29,11 +34,6 @@ impl Default for FontConfig {
         }
     }
 }
-
-/// 默认 UI 字号（egui Body/TextStyle）。
-pub const DEFAULT_UI_FONT_SIZE: f32 = 14.0;
-/// 默认 HUD / 调试监视信息字号。
-pub const DEFAULT_HUD_FONT_SIZE: f32 = 12.0;
 
 /// 根据配置加载字体字节数据。
 pub fn load_font_data(family: &FontFamily) -> Vec<u8> {
