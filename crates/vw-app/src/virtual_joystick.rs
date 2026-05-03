@@ -17,7 +17,6 @@ pub struct VirtualJoystick {
     /// 底盘半径（物理像素）
     radius: f32,
     /// 摇杆头半径（物理像素，仅用于绘制）
-    #[cfg(target_os = "android")]
     knob_radius: f32,
     /// 死区阈值（0~1，相对于 radius）
     deadzone: f32,
@@ -39,25 +38,11 @@ impl VirtualJoystick {
     /// - `radius`: 底盘半径（物理像素）
     /// - `knob_radius`: 摇杆头半径（物理像素）
     /// - `deadzone`: 死区阈值（0~1）
-    #[cfg(target_os = "android")]
     pub fn new(center: Vec2, radius: f32, knob_radius: f32, deadzone: f32) -> Self {
         Self {
             center,
             radius,
             knob_radius,
-            deadzone,
-            touch_id: None,
-            touch_start: Vec2::ZERO,
-            touch_current: Vec2::ZERO,
-            output: Vec2::ZERO,
-        }
-    }
-
-    #[cfg(not(target_os = "android"))]
-    pub fn new(center: Vec2, radius: f32, _knob_radius: f32, deadzone: f32) -> Self {
-        Self {
-            center,
-            radius,
             deadzone,
             touch_id: None,
             touch_start: Vec2::ZERO,
@@ -141,7 +126,6 @@ impl VirtualJoystick {
     }
 
     /// 摇杆头半径（绘制用）。
-    #[cfg(target_os = "android")]
     pub fn knob_radius(&self) -> f32 {
         self.knob_radius
     }
@@ -149,7 +133,6 @@ impl VirtualJoystick {
     /// 摇杆头当前位置（绘制用）。
     ///
     /// 未激活时返回底盘中心。
-    #[cfg(target_os = "android")]
     pub fn knob_position(&self) -> Vec2 {
         if self.is_active() {
             self.center + self.output * self.radius

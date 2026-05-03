@@ -566,16 +566,13 @@ impl App {
             (&mut self.egui_winit, &mut self.egui_renderer)
         {
             let raw_input = egui_winit.take_egui_input(window);
+            let scale_factor = window.scale_factor() as f32;
             let full_output = self.egui_ctx.run(raw_input, |ctx| {
-                #[cfg(target_os = "android")]
-                let scale_factor = window.scale_factor() as f32;
                 world_type_change = draw_ui(
                     ctx, game_state, renderer, self.real_fps_display,
                     &mut self.settings_open,
                     &mut self.settings_anim,
-                    #[cfg(target_os = "android")]
                     &self.input_manager,
-                    #[cfg(target_os = "android")]
                     scale_factor,
                 );
             });
@@ -685,8 +682,8 @@ fn draw_ui(
     real_fps: usize,
     settings_open: &mut bool,
     settings_anim: &mut f32,
-    #[cfg(target_os = "android")] input_manager: &InputManager,
-    #[cfg(target_os = "android")] scale_factor: f32,
+    input_manager: &InputManager,
+    scale_factor: f32,
 ) -> Option<WorldType> {
     let mut world_type_change = None;
 
@@ -789,8 +786,7 @@ fn draw_ui(
                     );
 
                     // Android 触摸调试信息
-                    #[cfg(target_os = "android")]
-                    {
+                    if cfg!(target_os = "android") {
                         ui.separator();
                         let screen = ctx.screen_rect();
                         ui.label(egui::RichText::new(format!(
@@ -818,8 +814,7 @@ fn draw_ui(
         });
 
     // Android 摇杆绘制（物理坐标 → egui 逻辑坐标）
-    #[cfg(target_os = "android")]
-    {
+    if cfg!(target_os = "android") {
         let joy = input_manager.joystick();
         let center = joy.center();
         let radius = joy.radius();

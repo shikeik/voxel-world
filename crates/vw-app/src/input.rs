@@ -186,12 +186,10 @@ impl InputManager {
     // 查询（Android UI / 绘制用）
     // ------------------------------------------------------------------
 
-    #[cfg(target_os = "android")]
     pub fn joystick(&self) -> &VirtualJoystick {
         &self.joystick
     }
 
-    #[cfg(target_os = "android")]
     pub fn touch_debug(&self) -> &TouchDebug {
         &self.touch_debug
     }
