@@ -14,26 +14,26 @@
 //!
 //! - **流（Flow）**：一条有起止的逻辑链。流处于 `Running` 状态时节点才生效。
 //! - **默认流**：handle=0 的全局共享流。快捷宏（`flow_step!` / `flow_assert!` 等）默认操作它。
-//! - **命名流**：`flow_begin_named("gen")` 返回 `u64` handle。可跨线程传递，各自独立。
+//! - **命名流**：`flow_begin_named("gen", true)` 返回 `u64` handle。可跨线程传递，各自独立。
 //! - **节点去重**：同一源码位置（`模块::函数:行号`）的 `flow_step!` / `flow_assert!` 在单轮流内只执行一次，避免日志爆炸。
 //! - **FlowVar**：流内变量存储，支持 `f32`、`i32`、`bool`、`[f32;2]`、`[f32;3]`、`String`。
 //!
 //! ## 快捷 API（默认流，单线程）
 //!
 //! ```rust,ignore
-//! vw_core::trace_log::flow_begin();
+//! vw_core::trace_log::flow_begin(true);
 //! vw_core::flow_step!("move_vec={:?}", input.move_vec);
 //! vw_core::flow_assert!("move_vec应非零", input.move_vec != Vec2::ZERO);
 //! vw_core::flow_assert!("光标已锁定", cursor_locked, "cursor_locked={}", cursor_locked);
 //! vw_core::flow_store!("joy_raw", [joy.x, joy.y]);
 //! let joy = vw_core::flow_get!("joy_raw").and_then(|v| v.as_f32_array_2());
-//! vw_core::trace_log::flow_end(); // 自动打印 END (N PASS, M FAIL)
+//! vw_core::trace_log::flow_end(); // 最后一个 step 后紧接 end，打印 END 标记与 PASS/FAIL 统计
 //! ```
 //!
 //! ## 命名流 API（跨线程 / 异步）
 //!
 //! ```rust,ignore
-//! let h = vw_core::trace_log::flow_begin_named("chunk_gen");
+//! let h = vw_core::trace_log::flow_begin_named("chunk_gen", true);
 //! vw_core::flow_step_with_handle!(h, "主线程开始生成");
 //!
 //! let handle = h;
@@ -59,7 +59,7 @@
 //!
 //! 1. **流不自动重置**：`flow_end()` 后流变成 `Done`，必须调用 `flow_reset()` 才能开始新一轮默认流。
 //!    命名流在 `flow_end_with_handle` 后自动销毁，无需手动重置。
-//! 2. **嵌套 begin 被忽略**：同一流在 `Running` 状态时再次 `flow_begin()` 无效。
+//! 2. **嵌套 begin 被忽略**：同一流在 `Running` 状态时再次 `flow_begin(true)` 无效。
 //! 3. **断言与 step 独立去重**：`flow_step!` 和 `flow_assert!` 使用独立的 key 集合，同一行可以同时写两者。
 //! 4. **性能**：全局 `Mutex<HashMap>` 保护流表，高频调用（每帧数十次）无压力，但不要在热路径（如像素级循环）中使用。
 //! 5. **函数名提取**：宏通过 `std::any::type_name::<__Marker>()` 自动获取当前函数名，闭包中显示为 `{{closure}}`。
@@ -149,6 +149,7 @@ struct Flow {
     pass_count: usize,
     fail_count: usize,
     vars: HashMap<&'static str, FlowVar>,
+    name: Option<String>,
 }
 
 impl Flow {
@@ -160,6 +161,7 @@ impl Flow {
             pass_count: 0,
             fail_count: 0,
             vars: HashMap::new(),
+            name: None,
         }
     }
 }
@@ -208,16 +210,32 @@ fn flow_prefix(handle: u64) -> String {
 // ------------------------------------------------------------------
 
 /// 开始默认流。
-pub fn flow_begin() {
+/// 条件为 false 时静默跳过，后续 flow_step! 自动无输出。
+pub fn flow_begin(cond: bool) {
+    if !cond {
+        return;
+    }
     flow_begin_with_handle(DEFAULT_FLOW_HANDLE);
 }
 
 /// 创建命名流，返回全局唯一 handle。
-pub fn flow_begin_named(name: &str) -> u64 {
-    let id = FLOW_ID_COUNTER.fetch_add(1, Ordering::Relaxed);
+/// 条件为 false 时返回 0，后续 flow_step_with_handle!(0, ...) 自动无输出。
+/// 如果已存在同名且处于 Running 状态的流，则直接返回已有 handle，防止重复创建。
+pub fn flow_begin_named(name: &str, cond: bool) -> u64 {
+    if !cond {
+        return 0;
+    }
     let mut table = lock_table();
+    // 检查是否已有同名 Running 流
+    for (id, flow) in table.iter() {
+        if flow.state == FlowState::Running && flow.name.as_deref() == Some(name) {
+            return *id;
+        }
+    }
+    let id = FLOW_ID_COUNTER.fetch_add(1, Ordering::Relaxed);
     let mut flow = Flow::new();
     flow.state = FlowState::Running;
+    flow.name = Some(name.to_owned());
     table.insert(id, flow);
     log::info!("[Flow#{}] ===== BEGIN ({}) =====", id, name);
     id
@@ -592,7 +610,7 @@ mod tests {
     #[test]
     fn test_flow_prints_once() {
         let _guard = reset();
-        flow_begin();
+        flow_begin(true);
         flow_step("A", "test", "a".into());
         flow_step("B", "test", "b".into());
         flow_step("A", "test", "a2".into());
@@ -608,7 +626,7 @@ mod tests {
     fn test_flow_no_print_before_begin() {
         let _guard = reset();
         flow_step("A", "test", "a".into());
-        flow_begin();
+        flow_begin(true);
         flow_step("A", "test", "a".into());
         flow_end();
 
@@ -620,7 +638,7 @@ mod tests {
     #[test]
     fn test_flow_no_print_after_end() {
         let _guard = reset();
-        flow_begin();
+        flow_begin(true);
         flow_step("A", "test", "a".into());
         flow_end();
         flow_step("B", "test", "b".into());
@@ -633,12 +651,12 @@ mod tests {
     #[test]
     fn test_flow_reset_allows_new_round() {
         let _guard = reset();
-        flow_begin();
+        flow_begin(true);
         flow_step("A", "test", "a".into());
         flow_end();
 
         flow_reset();
-        flow_begin();
+        flow_begin(true);
         flow_step("A", "test", "a2".into());
         flow_end();
 
@@ -652,7 +670,7 @@ mod tests {
         let _guard = reset();
         for i in 0..5 {
             if i == 2 {
-                flow_begin();
+                flow_begin(true);
             }
             flow_step("X", "test", format!("loop-{}", i));
             flow_step("Y", "test", format!("loop-{}", i));
@@ -669,7 +687,7 @@ mod tests {
     #[test]
     fn test_flow_branching() {
         let _guard = reset();
-        flow_begin();
+        flow_begin(true);
 
         let condition = true;
         if condition {
@@ -689,9 +707,9 @@ mod tests {
     #[test]
     fn test_flow_nested_begin_ignored() {
         let _guard = reset();
-        flow_begin();
+        flow_begin(true);
         flow_step("A", "test", "a".into());
-        flow_begin(); // 嵌套 begin，应被忽略
+        flow_begin(true); // 嵌套 begin，应被忽略
         flow_step("B", "test", "b".into());
         flow_end();
 
@@ -704,7 +722,7 @@ mod tests {
     #[test]
     fn test_flow_reset_without_end() {
         let _guard = reset();
-        flow_begin();
+        flow_begin(true);
         flow_step("A", "test", "a".into());
 
         flow_reset();
@@ -719,7 +737,7 @@ mod tests {
     #[test]
     fn test_flow_empty() {
         let _guard = reset();
-        flow_begin();
+        flow_begin(true);
         flow_end();
 
         let table = lock_table();
@@ -731,7 +749,7 @@ mod tests {
     #[test]
     fn test_flow_many_steps() {
         let _guard = reset();
-        flow_begin();
+        flow_begin(true);
         for i in 0..100 {
             flow_step("X", "test", format!("{}", i));
         }
@@ -747,7 +765,7 @@ mod tests {
     #[test]
     fn test_default_flow_cross_thread() {
         let _guard = reset();
-        flow_begin();
+        flow_begin(true);
         flow_step("Main", "test", "main-thread".into());
 
         let handle = thread::spawn(|| {
@@ -766,8 +784,8 @@ mod tests {
 
     #[test]
     fn test_named_flow_isolation() {
-        let h1 = flow_begin_named("flow_a");
-        let h2 = flow_begin_named("flow_b");
+        let h1 = flow_begin_named("flow_a", true);
+        let h2 = flow_begin_named("flow_b", true);
 
         flow_step_with_handle(h1, "A", "test", "a".into());
         flow_step_with_handle(h2, "B", "test", "b".into());
@@ -790,7 +808,7 @@ mod tests {
 
     #[test]
     fn test_named_flow_cross_thread() {
-        let h = flow_begin_named("cross");
+        let h = flow_begin_named("cross", true);
         flow_step_with_handle(h, "Main", "test", "step1".into());
 
         let h2 = h;
@@ -810,7 +828,7 @@ mod tests {
     #[test]
     fn test_flow_assert_pass() {
         let _guard = reset();
-        flow_begin();
+        flow_begin(true);
         flow_assert_impl("K", "test", "条件为真", true, "true", None);
         flow_end();
 
@@ -823,7 +841,7 @@ mod tests {
     #[test]
     fn test_flow_assert_fail() {
         let _guard = reset();
-        flow_begin();
+        flow_begin(true);
         flow_assert_impl("K", "test", "条件为假", false, "false", None);
         flow_end();
 
@@ -836,7 +854,7 @@ mod tests {
     #[test]
     fn test_flow_assert_once_per_key() {
         let _guard = reset();
-        flow_begin();
+        flow_begin(true);
         for _ in 0..5 {
             flow_assert_impl("K", "test", "循环断言", true, "true", None);
         }
@@ -861,7 +879,7 @@ mod tests {
     #[test]
     fn test_flow_assert_independent_from_step() {
         let _guard = reset();
-        flow_begin();
+        flow_begin(true);
         flow_step("K", "test", "step".into());
         flow_assert_impl("K", "test", "同key断言", true, "true", None);
         flow_end();
@@ -877,7 +895,7 @@ mod tests {
     #[test]
     fn test_flow_store_and_get() {
         let _guard = reset();
-        flow_begin();
+        flow_begin(true);
         flow_store_impl("joy", FlowVar::F32Array2([0.5, -0.3]));
         let v = flow_get_impl("joy");
         assert!(v.is_some());
@@ -888,7 +906,7 @@ mod tests {
     #[test]
     fn test_flow_store_overwrite() {
         let _guard = reset();
-        flow_begin();
+        flow_begin(true);
         flow_store_impl("speed", FlowVar::F32(8.0));
         flow_store_impl("speed", FlowVar::F32(16.0));
         let v = flow_get_impl("speed");
@@ -907,7 +925,7 @@ mod tests {
     #[test]
     fn test_flow_vars_cleared_on_reset() {
         let _guard = reset();
-        flow_begin();
+        flow_begin(true);
         flow_store_impl("x", FlowVar::I32(42));
         flow_end();
         flow_reset();
@@ -917,7 +935,7 @@ mod tests {
 
     #[test]
     fn test_named_flow_store_cross_thread() {
-        let h = flow_begin_named("store_test");
+        let h = flow_begin_named("store_test", true);
         flow_store_impl_with_handle(h, "data", FlowVar::I32(100));
 
         let h2 = h;
