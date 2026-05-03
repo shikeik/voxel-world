@@ -639,7 +639,9 @@ fn draw_ui(
         let total_w = SETTINGS_PANEL_WIDTH;
         let margin = 12.0;
         let content_w = total_w - margin * 2.0;
-        let offset_x = -total_w + total_w * *settings_anim;
+        // 滑入距离包含 safe_left，确保收起时面板完全藏到屏幕外（-total_w）
+        let slide_w = total_w + safe_left;
+        let offset_x = -slide_w + slide_w * *settings_anim;
         let avail_h = screen_h - safe_top - safe_bottom;
         egui::Window::new("Settings")
             .collapsible(false)
