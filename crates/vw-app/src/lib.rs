@@ -12,8 +12,6 @@ use winit::{
     keyboard::{KeyCode as WinitKeyCode, PhysicalKey},
     window::{Window, WindowId},
 };
-#[cfg(target_os = "android")]
-use winit::event_loop::EventLoopBuilder;
 use vw_game::{GameConfig, GameState};
 use vw_core::WorldType;
 use vw_render_wgpu::WgpuRenderer;
@@ -21,6 +19,10 @@ use vw_render_wgpu::WgpuRenderer;
 mod input;
 mod ui;
 mod virtual_joystick;
+#[cfg(target_os = "android")]
+mod platform;
+#[cfg(target_os = "android")]
+pub use platform::android_main;
 use input::InputManager;
 use ui::settings_contents;
 
@@ -95,153 +97,6 @@ pub fn desktop_main() {
     {
         panic!("desktop_main() should only be called on non-wasm target");
     }
-}
-
-/// Android onCreate 回调：在 UI 线程上设置沉浸模式。
-#[cfg(target_os = "android")]
-#[no_mangle]
-fn android_on_create(state: &android_activity::OnCreateState) {
-    set_immersive_mode_on_create(state);
-}
-
-/// Android 入口：延迟初始化（resumed 时创建 window/renderer）。
-#[cfg(target_os = "android")]
-pub fn android_main(android_app: android_activity::AndroidApp) {
-    android_logger::init_once(
-        android_logger::Config::default()
-            .with_max_level(log::LevelFilter::Info),
-    );
-    use winit::platform::android::EventLoopBuilderExtAndroid;
-    let mut builder = EventLoopBuilder::default();
-    builder.with_android_app(android_app.clone());
-    let event_loop = builder.build().unwrap();
-    event_loop.set_control_flow(winit::event_loop::ControlFlow::Poll);
-    let mut app = App::new_android(android_app);
-    event_loop.run_app(&mut app).unwrap();
-}
-
-/// 设置 Android 沉浸模式：隐藏状态栏、导航栏、刘海。
-/// 在 android_on_create 中调用（UI 线程）。
-#[cfg(target_os = "android")]
-fn set_immersive_mode_on_create(state: &android_activity::OnCreateState) {
-    use jni::objects::JObject;
-
-    let vm = match unsafe { jni::JavaVM::from_raw(state.vm_as_ptr() as *mut jni::sys::JavaVM) } {
-        Ok(v) => v,
-        Err(e) => {
-            log::warn!("Failed to create JavaVM: {:?}", e);
-            return;
-        }
-    };
-
-    let mut env = match vm.attach_current_thread_permanently() {
-        Ok(e) => e,
-        Err(e) => {
-            log::warn!("Failed to attach JNI thread: {:?}", e);
-            return;
-        }
-    };
-
-    let activity = unsafe { JObject::from_raw(state.activity_as_ptr() as jni::sys::jobject) };
-
-    // 1. 获取 Window: activity.getWindow()
-    let window = match env.call_method(
-        &activity,
-        "getWindow",
-        "()Landroid/view/Window;",
-        &[],
-    ) {
-        Ok(w) => match w.l() { Ok(obj) => obj, Err(e) => { log::warn!("getWindow return not object: {:?}", e); return; } },
-        Err(e) => {
-            log::warn!("getWindow failed: {:?}", e);
-            return;
-        }
-    };
-
-    // 2. 获取 DecorView: window.getDecorView()
-    let decor_view = match env.call_method(
-        &window,
-        "getDecorView",
-        "()Landroid/view/View;",
-        &[],
-    ) {
-        Ok(v) => match v.l() { Ok(obj) => obj, Err(e) => { log::warn!("getDecorView return not object: {:?}", e); return; } },
-        Err(e) => {
-            log::warn!("getDecorView failed: {:?}", e);
-            return;
-        }
-    };
-
-    // 3. 设置 SystemUiVisibility（旧版 API，兼容性好）
-    // SYSTEM_UI_FLAG_IMMERSIVE_STICKY = 0x00001000
-    // SYSTEM_UI_FLAG_FULLSCREEN       = 0x00000004
-    // SYSTEM_UI_FLAG_HIDE_NAVIGATION  = 0x00000002
-    // SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN = 0x00000400
-    // SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION = 0x00000200
-    // SYSTEM_UI_FLAG_LAYOUT_STABLE    = 0x00000100
-    let flags = 0x00001000 // IMMERSIVE_STICKY
-        | 0x00000004       // FULLSCREEN
-        | 0x00000002       // HIDE_NAVIGATION
-        | 0x00000400       // LAYOUT_FULLSCREEN
-        | 0x00000200       // LAYOUT_HIDE_NAVIGATION
-        | 0x00000100;      // LAYOUT_STABLE
-
-    if let Err(e) = env.call_method(
-        &decor_view,
-        "setSystemUiVisibility",
-        "(I)V",
-        &[jni::objects::JValue::Int(flags)],
-    ) {
-        log::warn!("setSystemUiVisibility failed: {:?}", e);
-        return;
-    }
-
-    // 4. 设置刘海模式（Android P+，API 28+）
-    // LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES = 1
-    let sdk_int = env.get_static_field(
-        "android/os/Build$VERSION",
-        "SDK_INT",
-        "I",
-    ).ok().and_then(|v| v.i().ok()).unwrap_or(0);
-
-    if sdk_int >= 28 {
-        let lp = match env.call_method(
-            &window,
-            "getAttributes",
-            "()Landroid/view/WindowManager$LayoutParams;",
-            &[],
-        ) {
-            Ok(a) => match a.l() { Ok(obj) => obj, Err(e) => { log::warn!("getAttributes return not object: {:?}", e); return; } },
-            Err(e) => {
-                log::warn!("getAttributes failed: {:?}", e);
-                return;
-            }
-        };
-
-        // layoutInDisplayCutoutMode = 1 (SHORT_EDGES)
-        if let Err(e) = env.set_field(
-            &lp,
-            "layoutInDisplayCutoutMode",
-            "I",
-            jni::objects::JValue::Int(1),
-        ) {
-            log::warn!("set layoutInDisplayCutoutMode failed: {:?}", e);
-            return;
-        }
-
-        // window.setAttributes(lp)
-        if let Err(e) = env.call_method(
-            &window,
-            "setAttributes",
-            "(Landroid/view/WindowManager$LayoutParams;)V",
-            &[jni::objects::JValue::Object(&lp)],
-        ) {
-            log::warn!("setAttributes failed: {:?}", e);
-            return;
-        }
-    }
-
-    log::info!("Immersive mode set in onCreate (SDK_INT={})", sdk_int);
 }
 
 // ------------------------------------------------------------------
@@ -373,21 +228,24 @@ impl ApplicationHandler for App {
         // Desktop/Web: already initialized in new_async.
         // Android: delay-initialize on first resumed (may fire multiple times on lifecycle changes).
         #[cfg(target_os = "android")]
-        {
-            if self.window.is_some() {
+        self.try_android_init(event_loop);
+    }
+
+    #[cfg(target_os = "android")]
+    fn try_android_init(&mut self, event_loop: &ActiveEventLoop) {
+        if self.window.is_some() {
+            return;
+        }
+        let window = match event_loop.create_window(default_window_attrs()) {
+            Ok(w) => Arc::new(w),
+            Err(e) => {
+                log::error!("Failed to create window: {:?}", e);
                 return;
             }
-            let window = match event_loop.create_window(default_window_attrs()) {
-                Ok(w) => Arc::new(w),
-                Err(e) => {
-                    log::error!("Failed to create window: {:?}", e);
-                    return;
-                }
-            };
-            let size = window.inner_size();
-            self.input_manager.on_resized(size);
-            pollster::block_on(self.init_async(window.clone()));
-        }
+        };
+        let size = window.inner_size();
+        self.input_manager.on_resized(size);
+        pollster::block_on(self.init_async(window));
     }
 
     fn window_event(
