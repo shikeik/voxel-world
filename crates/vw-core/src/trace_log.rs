@@ -16,6 +16,8 @@ enum FlowState {
 thread_local! {
     static FLOW_STATE: RefCell<FlowState> = RefCell::new(FlowState::Idle);
     static FLOW_LOGGED: RefCell<Vec<&'static str>> = RefCell::new(Vec::new());
+    static FLOW_PASS_COUNT: RefCell<usize> = RefCell::new(0);
+    static FLOW_FAIL_COUNT: RefCell<usize> = RefCell::new(0);
 }
 
 /// 开始新一轮逻辑流。如果当前不是 Idle 状态则忽略。
@@ -58,13 +60,60 @@ macro_rules! flow_step {
     };
 }
 
+/// 断言节点。自动以 `模块路径:行号` 为 key，验证条件并标记 [PASS] / [FAIL]。
+///
+/// 用法：`vw_core::flow_assert!("move_vec 应该非零", input.move_vec != glam::Vec2::ZERO);`
+#[macro_export]
+macro_rules! flow_assert {
+    ($desc:expr, $cond:expr) => {
+        $crate::trace_log::flow_assert_impl(
+            concat!(module_path!(), ":", line!()),
+            $desc,
+            $cond,
+            stringify!($cond),
+        )
+    };
+}
+
+/// 断言节点内部实现。
+pub fn flow_assert_impl(key: &'static str, desc: &'static str, cond: bool, cond_str: &'static str) {
+    FLOW_STATE.with(|s| {
+        if *s.borrow() != FlowState::Running {
+            return;
+        }
+        FLOW_LOGGED.with(|logged| {
+            let mut set = logged.borrow_mut();
+            if !set.contains(&key) {
+                if cond {
+                    log::info!("[Flow] {} | [PASS] {} | {}", key, desc, cond_str);
+                    FLOW_PASS_COUNT.with(|c| *c.borrow_mut() += 1);
+                } else {
+                    log::error!("[Flow] {} | [FAIL] {} | {}", key, desc, cond_str);
+                    FLOW_FAIL_COUNT.with(|c| *c.borrow_mut() += 1);
+                }
+                set.push(key);
+            }
+        });
+    });
+}
+
 /// 结束当前逻辑流。之后所有 `flow_step` 不再输出，直到 `flow_reset()`。
 pub fn flow_end() {
     FLOW_STATE.with(|s| {
         let mut state = s.borrow_mut();
         if *state == FlowState::Running {
             *state = FlowState::Done;
-            log::info!("[Flow] ===== END =====");
+            let pass = FLOW_PASS_COUNT.with(|c| *c.borrow());
+            let fail = FLOW_FAIL_COUNT.with(|c| *c.borrow());
+            if pass > 0 || fail > 0 {
+                if fail == 0 {
+                    log::info!("[Flow] ===== END ({} PASS) =====", pass);
+                } else {
+                    log::error!("[Flow] ===== END ({} PASS, {} FAIL) =====", pass, fail);
+                }
+            } else {
+                log::info!("[Flow] ===== END =====");
+            }
         }
     });
 }
@@ -73,6 +122,8 @@ pub fn flow_end() {
 pub fn flow_reset() {
     FLOW_STATE.with(|s| *s.borrow_mut() = FlowState::Idle);
     FLOW_LOGGED.with(|l| l.borrow_mut().clear());
+    FLOW_PASS_COUNT.with(|c| *c.borrow_mut() = 0);
+    FLOW_FAIL_COUNT.with(|c| *c.borrow_mut() = 0);
 }
 
 // ------------------------------------------------------------------
@@ -295,5 +346,52 @@ mod tests {
 
         assert_eq!(main_logged, vec!["Main"]);
         assert_eq!(child_logged, vec!["Child"]);
+    }
+
+    #[test]
+    fn test_flow_assert_pass() {
+        reset();
+        flow_begin();
+        flow_assert!("条件为真", true);
+        flow_end();
+
+        let pass = FLOW_PASS_COUNT.with(|c| *c.borrow());
+        let fail = FLOW_FAIL_COUNT.with(|c| *c.borrow());
+        assert_eq!(pass, 1);
+        assert_eq!(fail, 0);
+    }
+
+    #[test]
+    fn test_flow_assert_fail() {
+        reset();
+        flow_begin();
+        flow_assert!("条件为假", false);
+        flow_end();
+
+        let pass = FLOW_PASS_COUNT.with(|c| *c.borrow());
+        let fail = FLOW_FAIL_COUNT.with(|c| *c.borrow());
+        assert_eq!(pass, 0);
+        assert_eq!(fail, 1);
+    }
+
+    #[test]
+    fn test_flow_assert_once_per_key() {
+        reset();
+        flow_begin();
+        for _ in 0..5 {
+            flow_assert!("循环断言", true); // 同一行 key，只计数一次
+        }
+        flow_end();
+
+        let pass = FLOW_PASS_COUNT.with(|c| *c.borrow());
+        assert_eq!(pass, 1);
+    }
+
+    #[test]
+    fn test_flow_assert_no_print_outside() {
+        reset();
+        flow_assert!("未开始流", true); // 未 begin，不打印
+        assert_eq!(FLOW_PASS_COUNT.with(|c| *c.borrow()), 0);
+        assert_eq!(FLOW_FAIL_COUNT.with(|c| *c.borrow()), 0);
     }
 }
