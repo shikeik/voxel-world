@@ -14,10 +14,10 @@ pub enum RendererError {
 impl std::fmt::Display for RendererError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            RendererError::SurfaceCreate(e) => write!(f, "Failed to create surface: {}", e),
-            RendererError::AdapterNotFound => write!(f, "No compatible GPU adapter found"),
+            RendererError::SurfaceCreate(e) => write!(f, "创建 Surface 失败: {}", e),
+            RendererError::AdapterNotFound => write!(f, "未找到兼容的 GPU 适配器"),
             RendererError::DeviceRequestFailed(e) => {
-                write!(f, "Failed to request wgpu device: {}", e)
+                write!(f, "请求 wgpu 设备失败: {}", e)
             }
         }
     }

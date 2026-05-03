@@ -21,7 +21,7 @@ mod line_renderer;
 mod chunk_renderer;
 
 // ------------------------------------------------------------------
-// Constants
+// 常量
 // ------------------------------------------------------------------
 
 // 注意：AMBIENT_INTENSITY (0.3) 和 SHADOW_BIAS (0.005) 在 WGSL shader 中硬编码。
@@ -48,7 +48,7 @@ pub struct WgpuRenderer {
     depth_texture: wgpu::Texture,
     depth_view: wgpu::TextureView,
 
-    // Shadow map
+    // 阴影贴图（Shadow map）
     #[allow(dead_code)]
     shadow_texture: wgpu::Texture,
     shadow_view: wgpu::TextureView,
@@ -59,18 +59,18 @@ pub struct WgpuRenderer {
     shadow_map_bind_group: wgpu::BindGroup,
     shadow_pipeline: wgpu::RenderPipeline,
 
-    // Colored line pipeline (chunk boundary + grid + axis + focus block)
+    // 彩色线框管线（chunk 边界 + 网格 + 坐标轴 + 焦点方块）
     colored_line_pipeline: wgpu::RenderPipeline,
     show_chunk_boundaries: bool,
-    // Chunk boundary (outline + side grid + axis)
+    // Chunk 边界（轮廓 + 侧面网格 + 坐标轴）
     chunk_lines_buffer: Option<wgpu::Buffer>,
     chunk_lines_vertex_count: u32,
     last_boundary_chunk: Option<(i32, i32, i32)>,
-    // Focus block wireframe
+    // 焦点方块线框
     focus_block_buffer: Option<wgpu::Buffer>,
     focus_block_vertex_count: u32,
     last_focus_block: Option<[i32; 3]>,
-    // Day/night cycle
+    // 日夜循环
     sun_direction: [f32; 3],
     fog_near: f32,
     fog_far: f32,
@@ -198,7 +198,7 @@ impl WgpuRenderer {
         };
         surface.configure(&device, &config);
 
-        // Camera & Light uniform buffers
+        // Camera 与 Light uniform buffer
         let camera_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("camera_uniform"),
             size: std::mem::size_of::<CameraUniform>() as u64,
@@ -265,7 +265,7 @@ impl WgpuRenderer {
             mapped_at_creation: false,
         });
 
-        // Shadow MVP bind group (used by shadow pass, no texture)
+        // Shadow MVP BindGroup（shadow pass 使用，无纹理）
         let shadow_mvp_bind_group_layout =
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("shadow_mvp_bind_group_layout"),
@@ -290,7 +290,7 @@ impl WgpuRenderer {
             }],
         });
 
-        // Shadow map bind group (used by main pass fragment shader)
+        // Shadow map BindGroup（main pass 的 fragment shader 使用）
         let shadow_map_bind_group_layout =
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("shadow_map_bind_group_layout"),
@@ -343,7 +343,7 @@ impl WgpuRenderer {
             ],
         });
 
-        // Shadow pipeline (depth-only)
+        // Shadow 管线（仅深度）
         let shadow_pipeline_layout =
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("shadow_pipeline_layout"),
@@ -417,7 +417,7 @@ impl WgpuRenderer {
             cache: None,
         });
 
-        // Main pipeline
+        // 主管线
         let main_pipeline_layout =
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("main_pipeline_layout"),
@@ -540,12 +540,12 @@ impl WgpuRenderer {
         camera: &Camera,
         output_view: &wgpu::TextureView,
     ) {
-        // Update light MVP (shadow map uses it too)
+        // 更新 light MVP（shadow map 也会使用）
         let light_mvp = self.build_light_view_proj();
         self.queue
             .write_buffer(&self.light_mvp_buffer, 0, bytemuck::cast_slice(&[light_mvp]));
 
-        // Update camera uniform
+        // 更新 camera uniform
         let vp = self.build_view_proj_matrix(camera);
         let camera_uniform = CameraUniform {
             view_proj: vp,
@@ -555,7 +555,7 @@ impl WgpuRenderer {
         self.queue
             .write_buffer(&self.camera_buffer, 0, bytemuck::cast_slice(&[camera_uniform]));
 
-        // Update light uniform (day/night cycle + fog)
+        // 更新 light uniform（日夜循环 + 雾）
         let sun_y = -self.sun_direction[1];
         let intensity = sun_y.clamp(0.05, 1.0);
         let light = LightUniform::new(
@@ -623,7 +623,7 @@ impl WgpuRenderer {
                 return;
             }
             Err(e) => {
-                log::error!("Surface error: {:?}", e);
+                log::error!("Surface 错误: {:?}", e);
                 return;
             }
         };

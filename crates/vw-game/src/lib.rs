@@ -15,7 +15,7 @@ use crate::day_night::DayNightCycle;
 use crate::world_gen::WorldGenerator;
 
 // ------------------------------------------------------------------
-// Frame Rate & Quality Configuration
+// 帧率与画质配置
 // ------------------------------------------------------------------
 
 /// 帧率控制模式。
@@ -114,7 +114,7 @@ impl GameConfig {
 }
 
 // ------------------------------------------------------------------
-// Input
+// 输入
 // ------------------------------------------------------------------
 
 /// 简化的键码枚举（由前端映射后传入）。
@@ -166,7 +166,7 @@ impl InputState {
 }
 
 // ------------------------------------------------------------------
-// Game State
+// 游戏状态
 // ------------------------------------------------------------------
 
 /// Chunk 世界状态（含预生成的 mesh）。
@@ -240,7 +240,7 @@ impl GameState {
     }
 
     pub fn update(&mut self, dt: f32, input: &InputState) {
-        // ---- FPS counter ----
+        // ---- FPS 计数器 ----
         self.fps_frames += 1;
         self.fps_timer += dt;
         if self.fps_timer >= 0.5 {
@@ -249,13 +249,13 @@ impl GameState {
             self.fps_timer = 0.0;
         }
 
-        // ---- Cursor lock toggle ----
+        // ---- 光标锁定切换 ----
         if input.is_key_pressed(KeyCode::Comma) {
             self.cursor_locked = !self.cursor_locked;
             log::info!("[逗号] 光标切换: {}", if self.cursor_locked { "锁定" } else { "解锁" });
         }
 
-        // ---- Camera update ----
+        // ---- 相机更新 ----
         self.camera_controller.update(
             dt,
             input,
@@ -264,10 +264,10 @@ impl GameState {
             self.config.mouse_sensitivity,
         );
 
-        // ---- DDA raycast for focus block ----
+        // ---- DDA 射线检测焦点方块 ----
         self.focus_block = self.camera_controller.raycast_focus(&self.chunks, crate::camera::RAYCAST_MAX_DIST);
 
-        // ---- Day/night cycle ----
+        // ---- 日夜循环 ----
         self.day_night.update(dt);
     }
 
@@ -286,17 +286,17 @@ impl GameState {
 
     pub fn hud_text(&self, real_fps: usize) -> String {
         let mode_str = match self.config.mode {
-            FrameRateMode::Unlimited => "Unlimited".to_string(),
+            FrameRateMode::Unlimited => "无限制".to_string(),
             FrameRateMode::Fixed(fps) => format!("{} FPS", fps),
         };
         let vsync_str = if self.config.vsync {
-            "VSync ON"
+            "垂直同步开"
         } else {
-            "VSync OFF"
+            "垂直同步关"
         };
         let pos = self.camera_controller.position();
         format!(
-            "FPS: {} (Real) / {:.0} (Logic)\nMode: {} | {}\nPos: [{:.1}, {:.1}, {:.1}]\nPitch: {:.1}°  Yaw: {:.1}°  {}",
+            "FPS: {} (实际) / {:.0} (逻辑)\n模式: {} | {}\n位置: [{:.1}, {:.1}, {:.1}]\n俯仰: {:.1}°  偏航: {:.1}°  {}",
             real_fps,
             self.fps_display,
             mode_str,
@@ -312,7 +312,7 @@ impl GameState {
 }
 
 // ------------------------------------------------------------------
-// Tests
+// 测试
 // ------------------------------------------------------------------
 
 #[cfg(test)]

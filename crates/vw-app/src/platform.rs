@@ -32,7 +32,7 @@ fn set_immersive_mode_on_create(state: &android_activity::OnCreateState) {
     let vm = match unsafe { jni::JavaVM::from_raw(state.vm_as_ptr() as *mut jni::sys::JavaVM) } {
         Ok(v) => v,
         Err(e) => {
-            log::warn!("Failed to create JavaVM: {:?}", e);
+            log::warn!("创建 JavaVM 失败: {:?}", e);
             return;
         }
     };
@@ -40,7 +40,7 @@ fn set_immersive_mode_on_create(state: &android_activity::OnCreateState) {
     let mut env = match vm.attach_current_thread_permanently() {
         Ok(e) => e,
         Err(e) => {
-            log::warn!("Failed to attach JNI thread: {:?}", e);
+            log::warn!("附加 JNI 线程失败: {:?}", e);
             return;
         }
     };
@@ -54,9 +54,9 @@ fn set_immersive_mode_on_create(state: &android_activity::OnCreateState) {
         "()Landroid/view/Window;",
         &[],
     ) {
-        Ok(w) => match w.l() { Ok(obj) => obj, Err(e) => { log::warn!("getWindow return not object: {:?}", e); return; } },
+        Ok(w) => match w.l() { Ok(obj) => obj, Err(e) => { log::warn!("getWindow 返回值不是对象: {:?}", e); return; } },
         Err(e) => {
-            log::warn!("getWindow failed: {:?}", e);
+            log::warn!("getWindow 失败: {:?}", e);
             return;
         }
     };
@@ -68,9 +68,9 @@ fn set_immersive_mode_on_create(state: &android_activity::OnCreateState) {
         "()Landroid/view/View;",
         &[],
     ) {
-        Ok(v) => match v.l() { Ok(obj) => obj, Err(e) => { log::warn!("getDecorView return not object: {:?}", e); return; } },
+        Ok(v) => match v.l() { Ok(obj) => obj, Err(e) => { log::warn!("getDecorView 返回值不是对象: {:?}", e); return; } },
         Err(e) => {
-            log::warn!("getDecorView failed: {:?}", e);
+            log::warn!("getDecorView 失败: {:?}", e);
             return;
         }
     };
@@ -89,7 +89,7 @@ fn set_immersive_mode_on_create(state: &android_activity::OnCreateState) {
         "(I)V",
         &[jni::objects::JValue::Int(flags)],
     ) {
-        log::warn!("setSystemUiVisibility failed: {:?}", e);
+        log::warn!("setSystemUiVisibility 失败: {:?}", e);
         return;
     }
 
@@ -107,9 +107,9 @@ fn set_immersive_mode_on_create(state: &android_activity::OnCreateState) {
             "()Landroid/view/WindowManager$LayoutParams;",
             &[],
         ) {
-            Ok(a) => match a.l() { Ok(obj) => obj, Err(e) => { log::warn!("getAttributes return not object: {:?}", e); return; } },
+            Ok(a) => match a.l() { Ok(obj) => obj, Err(e) => { log::warn!("getAttributes 返回值不是对象: {:?}", e); return; } },
             Err(e) => {
-                log::warn!("getAttributes failed: {:?}", e);
+                log::warn!("getAttributes 失败: {:?}", e);
                 return;
             }
         };
@@ -120,7 +120,7 @@ fn set_immersive_mode_on_create(state: &android_activity::OnCreateState) {
             "I",
             jni::objects::JValue::Int(1),
         ) {
-            log::warn!("set layoutInDisplayCutoutMode failed: {:?}", e);
+            log::warn!("设置 layoutInDisplayCutoutMode 失败: {:?}", e);
             return;
         }
 
@@ -130,10 +130,10 @@ fn set_immersive_mode_on_create(state: &android_activity::OnCreateState) {
             "(Landroid/view/WindowManager$LayoutParams;)V",
             &[jni::objects::JValue::Object(&lp)],
         ) {
-            log::warn!("setAttributes failed: {:?}", e);
+            log::warn!("setAttributes 失败: {:?}", e);
             return;
         }
     }
 
-    log::info!("Immersive mode set in onCreate (SDK_INT={})", sdk_int);
+    log::info!("onCreate 中已设置沉浸模式 (SDK_INT={})", sdk_int);
 }

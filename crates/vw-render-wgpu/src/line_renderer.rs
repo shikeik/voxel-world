@@ -21,13 +21,13 @@ impl WgpuRenderer {
     pub fn set_focus_block(&mut self, block: Option<[i32; 3]>) {
         if self.last_focus_block != block {
             self.last_focus_block = block;
-            self.focus_block_buffer = None; // will be recreated on next render
+            self.focus_block_buffer = None; // 下次渲染时重新创建
         }
     }
 
     /// 在已有的 main render pass 中绘制线框（chunk boundary + focus block）。
     pub(crate) fn line_pass(&mut self, render_pass: &mut wgpu::RenderPass<'_>, camera: &vw_render_api::Camera) {
-        // Chunk boundary: thick filled outline + side grid + axis lines
+        // Chunk 边界：填充粗线轮廓 + 侧面网格 + 坐标轴
         if self.show_chunk_boundaries {
             let s = CHUNK_SIZE as f32;
             let cx = (camera.position[0] / s).floor() as i32;
@@ -62,7 +62,7 @@ impl WgpuRenderer {
             }
         }
 
-        // Focus block thick filled wireframe (white)
+        // 焦点方块填充粗线线框（白色）
         if let Some(fb) = self.last_focus_block {
             if self.focus_block_buffer.is_none() {
                 let ox = fb[0] as f32;

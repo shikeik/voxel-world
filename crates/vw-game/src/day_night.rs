@@ -23,7 +23,7 @@ impl DayNightCycle {
 
     /// 当前太阳方向（用于阴影和光照）。
     pub fn sun_direction(&self) -> [f32; 3] {
-        // Angle: 6:00 = east (0 rad), 12:00 = overhead (pi/2), 18:00 = west (pi), 24:00 = below (3pi/2)
+        // 角度：6:00 = 东方 (0 rad)，12:00 = 头顶 (pi/2)，18:00 = 西方 (pi)，24:00 = 下方 (3pi/2)
         let angle = ((self.time_of_day - 6.0) / 24.0) * std::f32::consts::TAU;
         let dx = angle.cos();
         let dy = -angle.sin();

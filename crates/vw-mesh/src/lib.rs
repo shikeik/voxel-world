@@ -1,31 +1,30 @@
-//! Voxel Mesh — Greedy meshing and mesh generation algorithms.
+//! Voxel Mesh — 贪婪网格合并和网格生成算法。
 //!
-//! This crate takes `Chunk` data from `voxel-core` and produces
-//! optimized triangle meshes by merging coplanar faces.
+//! 此 crate 从 `voxel-core` 获取 `Chunk` 数据，并通过合并共面来生成优化的三角形网格。
 //!
 //! TODO:
-//! - Add texture coordinate generation per block face
-//! - Add per-face normal vectors for lighting
-//! - Add ambient occlusion vertex coloring
+//! - 添加逐方块面的纹理坐标生成
+//! - 添加逐面法线向量用于光照
+//! - 添加环境光遮蔽顶点着色
 
 use vw_core::{BlockId, Chunk, CHUNK_SIZE, Face};
 
-/// A single vertex in the mesh.
+/// 网格中的单个顶点。
 ///
 /// TODO:
-/// - Add `normal: [f32; 3]` for lighting calculations
-/// - Add `uv: [f32; 2]` for texture mapping
-/// - Add `ao: f32` for ambient occlusion
+/// - 为光照计算添加 `normal: [f32; 3]`
+/// - 为纹理映射添加 `uv: [f32; 2]`
+/// - 为环境光遮蔽添加 `ao: f32`
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Vertex {
     pub position: [f32; 3],
     pub normal: [f32; 3],
-    /// TODO: Block ID for texture atlas lookup.
+    /// TODO: 用于纹理图集查找的方块 ID。
     pub block_id: u32,
 }
 
-/// A triangle mesh produced from a chunk.
+/// 从 Chunk 生成的三角形网格。
 #[derive(Debug, Default)]
 pub struct Mesh {
     pub vertices: Vec<Vertex>,
@@ -46,42 +45,39 @@ impl Mesh {
     }
 }
 
-/// Neighbor chunks for cross-boundary face culling.
+/// 用于跨边界面剔除的邻居 Chunk。
 ///
-/// Index order: `[North, South, East, West, Up, Down]` matching `Face::ALL`.
+/// 索引顺序：`[North, South, East, West, Up, Down]`，与 `Face::ALL` 匹配。
 pub type Neighbors<'a> = [Option<&'a Chunk>; 6];
 
-/// Greedy meshing: merge adjacent coplanar faces to reduce triangle count.
+/// 贪婪网格合并：合并相邻共面以减少三角形数量。
 ///
-/// This is the simple API for standalone chunks (no neighbors).
-/// Boundary faces are always considered exposed.
+/// 这是独立 Chunk（无邻居）的简单 API。
+/// 边界面始终被视为暴露的。
 ///
-/// For multi-chunk worlds, use [`greedy_mesh_with_neighbors`].
+/// 对于多 Chunk 世界，请使用 [`greedy_mesh_with_neighbors`]。
 pub fn greedy_mesh(chunk: &Chunk) -> Mesh {
     greedy_mesh_with_neighbors(chunk, [None; 6])
 }
 
-/// Greedy meshing with neighbor-aware face culling.
+/// 支持邻居感知的贪婪网格合并与面剔除。
 ///
-/// Input: a `Chunk` (16³ blocks) + optional neighbor chunks.
-/// Output: a `Mesh` with merged faces using indexed rendering.
+/// 输入：一个 `Chunk`（16³ 个方块）+ 可选的邻居 Chunk。
+/// 输出：一个使用索引渲染的合并面 `Mesh`。
 ///
-/// When a neighbor is provided for a given direction, the mesher will
-/// query the neighbor's blocks at the shared boundary to determine
-/// whether a face is truly exposed (and should be rendered) or
-/// occluded by the neighbor (and should be culled).
+/// 当为某个方向提供了邻居时，网格生成器会查询邻居在共享边界处的方块，
+/// 以确定某个面是真正暴露的（应渲染）还是被邻居遮挡的（应剔除）。
 ///
-/// Algorithm overview:
-/// 1. For each of the 6 face directions, scan the chunk layer by layer.
-/// 2. Within each layer, perform 2D greedy rectangle merging on exposed faces
-///    of the same block type.
-/// 3. Emit one indexed quad (4 vertices + 6 indices) per merged rectangle.
+/// 算法概述：
+/// 1. 对 6 个面方向中的每一个，逐层扫描 Chunk。
+/// 2. 在每一层内，对相同方块类型的暴露面执行 2D 贪婪矩形合并。
+/// 3. 为每个合并后的矩形发出一个索引四边形（4 个顶点 + 6 个索引）。
 ///
 /// TODO:
-/// - Optimize with bitmasks or integral images for faster region merging
-/// - Support block type grouping for multi-material meshes
-/// - Generate UV coordinates aligned to atlas grid
-/// - Handle transparent blocks separately (no face culling between transparent neighbors)
+/// - 使用位掩码或积分图像优化区域合并
+/// - 支持多材质网格的方块类型分组
+/// - 生成与图集网格对齐的 UV 坐标
+/// - 单独处理透明方块（透明邻居之间不进行面剔除）
 pub fn greedy_mesh_with_neighbors(chunk: &Chunk, neighbors: Neighbors<'_>) -> Mesh {
     let mut mesh = Mesh::default();
     for face in Face::ALL {
@@ -157,11 +153,11 @@ fn mesh_one_face(mesh: &mut Mesh, chunk: &Chunk, neighbor: Option<&Chunk>, face:
     }
 }
 
-/// 2D greedy rectangle merge on a single slice.
+/// 单层上的 2D 贪婪矩形合并。
 ///
-/// Scans rows left-to-right, top-to-bottom. At each unvisited exposed cell,
-/// expands width as far as possible, then height as far as possible,
-/// marks the rectangle consumed, and emits it via `emit`.
+/// 从左到右、从上到下扫描行。在每个未访问的暴露单元格处，
+/// 尽可能扩展宽度，然后尽可能扩展高度，
+/// 标记该矩形已消费，并通过 `emit` 发出。
 fn greedy_merge_2d(
     grid: &mut [[BlockId; CHUNK_SIZE]; CHUNK_SIZE],
     mut emit: impl FnMut(usize, usize, usize, usize, BlockId),
@@ -173,12 +169,12 @@ fn greedy_merge_2d(
             if block == BlockId::AIR {
                 continue;
             }
-            // Expand width (same row)
+            // 扩展宽度（同一行）
             let mut w = 1;
             while x + w < S && grid[y][x + w] == block {
                 w += 1;
             }
-            // Expand height (full width must match)
+            // 扩展高度（整行必须匹配）
             let mut h = 1;
             'expand_h: while y + h < S {
                 for dx in 0..w {
@@ -188,7 +184,7 @@ fn greedy_merge_2d(
                 }
                 h += 1;
             }
-            // Mark consumed
+            // 标记已消费
             for dy in 0..h {
                 for dx in 0..w {
                     grid[y + dy][x + dx] = BlockId::AIR;
@@ -199,11 +195,11 @@ fn greedy_merge_2d(
     }
 }
 
-/// Emit a single indexed quad (4 vertices + 6 indices) into the mesh.
+/// 向网格发出单个索引四边形（4 个顶点 + 6 个索引）。
 ///
 /// TODO:
-/// - Generate proper UVs for texture atlas
-/// - Add per-vertex normals
+/// - 为纹理图集生成正确的 UV
+/// - 添加逐顶点法线
 fn emit_indexed_quad(
     mesh: &mut Mesh,
     x: usize,
@@ -319,11 +315,11 @@ mod tests {
         let mut chunk = Chunk::new(0, 0, 0);
         chunk.fill(BlockId::STONE);
         let mesh = greedy_mesh(&chunk);
-        // A fully solid chunk has 6 exposed faces.
-        // With greedy merging, each face is one 16×16 quad.
-        // 6 quads × 4 vertices = 24 vertices
-        // 6 quads × 6 indices = 36 indices
-        // 6 quads × 2 triangles = 12 triangles
+        // 一个完全实心的 Chunk 有 6 个暴露面。
+        // 使用贪婪合并后，每个面是一个 16×16 的四边形。
+        // 6 个四边形 × 4 个顶点 = 24 个顶点
+        // 6 个四边形 × 6 个索引 = 36 个索引
+        // 6 个四边形 × 2 个三角形 = 12 个三角形
         assert_eq!(mesh.vertex_count(), 24);
         assert_eq!(mesh.indices.len(), 36);
         assert_eq!(mesh.triangle_count(), 12);
@@ -331,41 +327,41 @@ mod tests {
 
     #[test]
     fn adjacent_solid_chunks_cull_shared_face() {
-        // Two solid chunks side-by-side along +Z (North)
+        // 两个沿 +Z（北）并排放置的实心 Chunk
         let mut chunk_a = Chunk::new(0, 0, 0);
         chunk_a.fill(BlockId::STONE);
         let mut chunk_b = Chunk::new(0, 0, 1);
         chunk_b.fill(BlockId::STONE);
 
-        // chunk_a with chunk_b as its North neighbor
+        // chunk_a 以 chunk_b 作为其北邻居
         let neighbors: Neighbors<'_> = [Some(&chunk_b), None, None, None, None, None];
         let mesh_a = greedy_mesh_with_neighbors(&chunk_a, neighbors);
 
-        // chunk_a should only have 5 exposed faces (North face culled by chunk_b)
+        // chunk_a 应该只有 5 个暴露面（北面被 chunk_b 剔除）
         // 5 quads × 4 vertices = 20 vertices
         assert_eq!(mesh_a.vertex_count(), 20, "chunk_a North face should be culled by neighbor");
         assert_eq!(mesh_a.triangle_count(), 10);
 
-        // chunk_b with chunk_a as its South neighbor
+        // chunk_b 以 chunk_a 作为其南邻居
         let neighbors: Neighbors<'_> = [None, Some(&chunk_a), None, None, None, None];
         let mesh_b = greedy_mesh_with_neighbors(&chunk_b, neighbors);
 
-        // chunk_b should only have 5 exposed faces (South face culled by chunk_a)
+        // chunk_b 应该只有 5 个暴露面（南面被 chunk_a 剔除）
         assert_eq!(mesh_b.vertex_count(), 20, "chunk_b South face should be culled by neighbor");
         assert_eq!(mesh_b.triangle_count(), 10);
     }
 
     #[test]
     fn neighbor_air_exposes_face() {
-        // Solid chunk with air neighbor — face should be exposed
+        // 空气邻居的实心 Chunk —— 面应该暴露
         let mut chunk = Chunk::new(0, 0, 0);
         chunk.fill(BlockId::STONE);
-        let air_neighbor = Chunk::new(0, 0, 1); // all air by default
+        let air_neighbor = Chunk::new(0, 0, 1); // 默认全为空气
 
         let neighbors: Neighbors<'_> = [Some(&air_neighbor), None, None, None, None, None];
         let mesh = greedy_mesh_with_neighbors(&chunk, neighbors);
 
-        // Air neighbor means North face is still exposed: 6 faces = 24 vertices
+        // 空气邻居意味着北面仍然暴露：6 个面 = 24 个顶点
         assert_eq!(mesh.vertex_count(), 24, "face to air neighbor should still be exposed");
         assert_eq!(mesh.triangle_count(), 12);
     }

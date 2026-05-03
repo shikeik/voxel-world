@@ -30,7 +30,7 @@ use ui::settings_contents;
 use winit::platform::web::EventLoopExtWebSys;
 
 // ------------------------------------------------------------------
-// Public API: 平台入口
+// 公共 API：平台入口
 // ------------------------------------------------------------------
 
 /// Web 入口：创建 event loop，挂载 canvas，启动 App。
@@ -63,7 +63,7 @@ async fn web_run() {
         .create_window(default_window_attrs())
         .unwrap_or_else(|e| panic!("Failed to create window: {:?}", e));
 
-    // Attach canvas to DOM
+    // 将 canvas 挂载到 DOM
     {
         use winit::platform::web::WindowExtWebSys;
         let canvas = window.canvas().unwrap();
@@ -100,7 +100,7 @@ pub fn desktop_main() {
 }
 
 // ------------------------------------------------------------------
-// App
+// 应用
 // ------------------------------------------------------------------
 
 pub struct App {
@@ -130,6 +130,28 @@ pub struct App {
 impl App {
     /// 通用初始化。
     pub fn new() -> Self {
+        let egui_ctx = egui::Context::default();
+        let mut fonts = egui::FontDefinitions::default();
+        fonts.font_data.insert(
+            "pixel_font".to_owned(),
+            egui::FontData::from_owned(
+                include_bytes!("../../../data/fonts/ark-pixel-10px-monospaced-zh_cn.ttf")
+                    .to_vec(),
+            )
+            .into(),
+        );
+        fonts
+            .families
+            .entry(egui::FontFamily::Proportional)
+            .or_default()
+            .insert(0, "pixel_font".to_owned());
+        fonts
+            .families
+            .entry(egui::FontFamily::Monospace)
+            .or_default()
+            .insert(0, "pixel_font".to_owned());
+        egui_ctx.set_fonts(fonts);
+
         Self {
             window: None,
             renderer: None,
@@ -140,7 +162,7 @@ impl App {
             real_fps_frames: 0,
             real_fps_timer: 0.0,
             real_fps_display: 0,
-            egui_ctx: egui::Context::default(),
+            egui_ctx,
             egui_winit: None,
             egui_renderer: None,
             settings_open: false,
@@ -169,11 +191,11 @@ impl App {
         let config = GameConfig::default();
         let mut renderer = WgpuRenderer::new(window.clone(), config.fog_near, config.fog_far)
             .await
-            .expect("Failed to initialize renderer");
+            .expect("渲染器初始化失败");
         let surface_format = renderer.surface_format();
         let mut game_state = GameState::new(config);
 
-        // Upload chunk meshes to GPU (skip empty meshes)
+        // 将区块网格上传到 GPU（跳过空网格）
         for chunk in &mut game_state.chunks {
             if chunk.mesh_data.indices.is_empty() {
                 continue;
@@ -215,10 +237,10 @@ impl App {
             window.set_cursor_grab(CursorGrabMode::None)
         };
         match grab_result {
-            Ok(()) => log::info!("[cursor] grab={:?} visible={}",
+            Ok(()) => log::info!("[光标] 捕获={:?} 可见={}",
                 if game_state.cursor_locked { "Locked/Confined" } else { "None" },
                 !game_state.cursor_locked),
-            Err(e) => log::warn!("[cursor] grab FAILED: {:?}", e),
+            Err(e) => log::warn!("[光标] 捕获失败: {:?}", e),
         }
         window.set_cursor_visible(!game_state.cursor_locked);
     }
@@ -231,7 +253,7 @@ impl App {
         let window = match event_loop.create_window(default_window_attrs()) {
             Ok(w) => Arc::new(w),
             Err(e) => {
-                log::error!("Failed to create window: {:?}", e);
+                log::error!("创建窗口失败: {:?}", e);
                 return;
             }
         };
@@ -244,8 +266,8 @@ impl App {
 impl ApplicationHandler for App {
     #[allow(unused_variables)]
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        // Desktop/Web: already initialized in new_async.
-        // Android: delay-initialize on first resumed (may fire multiple times on lifecycle changes).
+        // Desktop/Web：已在 new_async 中初始化。
+        // Android：首次 resumed 时延迟初始化（生命周期变化时可能会多次触发）。
         #[cfg(target_os = "android")]
         self.try_android_init(event_loop);
     }
@@ -256,7 +278,7 @@ impl ApplicationHandler for App {
         _id: WindowId,
         event: WindowEvent,
     ) {
-        // egui eats events first
+        // egui 优先消费事件
         if let Some(egui_winit) = &mut self.egui_winit {
             if let Some(window) = &self.window {
                 let response = egui_winit.on_window_event(window, &event);
@@ -275,7 +297,7 @@ impl ApplicationHandler for App {
                 event_loop.exit();
             }
             WindowEvent::Resized(new_size) => {
-                log::info!("[DEBUG] Resized: ({},{})", new_size.width, new_size.height);
+                log::info!("[调试] 尺寸变化: ({},{})", new_size.width, new_size.height);
                 if new_size.width > 0 && new_size.height > 0 {
                     if let Some(renderer) = &mut self.renderer {
                         renderer.resize(*new_size);
@@ -315,7 +337,7 @@ impl ApplicationHandler for App {
 
             WindowEvent::Touch(_) => {
                 self.input_manager.on_window_event(&event);
-                // Android: touch anywhere enables operation input (equivalent to desktop click-lock)
+                // Android：触摸任意位置启用操作输入（等效于桌面端点击锁定）
                 if cfg!(target_os = "android") {
                     if let Some(game_state) = &mut self.game_state {
                         if !game_state.cursor_locked {
@@ -355,22 +377,22 @@ impl App {
 
         let input = self.input_manager.build();
 
-        // Animate settings panel (ease-out for snappy feel)
+        // 设置面板动画（ease-out，带来干脆的手感）
         let target = if self.settings_open { 1.0 } else { 0.0 };
         let diff = target - self.settings_anim;
         const SETTINGS_ANIM_SPEED: f32 = 14.0;
         const SETTINGS_ANIM_SNAP: f32 = 0.001;
         self.settings_anim += diff * SETTINGS_ANIM_SPEED * dt;
-        // Snap to target when very close to avoid infinite micro-movement
+        // 非常接近目标时直接吸附，避免无限微动
         if diff.abs() < SETTINGS_ANIM_SNAP {
             self.settings_anim = target;
         }
 
-        // Update game logic
+        // 更新游戏逻辑
         if let Some(game_state) = &mut self.game_state {
             game_state.update(dt, &input);
 
-            // Real FPS counter
+            // 实际 FPS 计数器
             self.real_fps_frames += 1;
             self.real_fps_timer += dt;
             const FPS_UPDATE_INTERVAL: f32 = 0.5;
@@ -381,7 +403,7 @@ impl App {
                 self.real_fps_timer = 0.0;
             }
 
-            // Update window title with FPS every 0.5s
+            // 每 0.5 秒用 FPS 更新窗口标题
             self.title_timer += dt;
             if self.title_timer >= FPS_UPDATE_INTERVAL {
                 self.title_timer = 0.0;
@@ -394,7 +416,7 @@ impl App {
                 }
             }
         }
-        // Render world + egui
+        // 渲染世界 + egui
         let (Some(renderer), Some(game_state), Some(window)) =
             (&mut self.renderer, &mut self.game_state, &self.window)
         else {
@@ -408,7 +430,7 @@ impl App {
                 return;
             }
             Err(e) => {
-                log::error!("Surface error: {:?}", e);
+                log::error!("Surface 错误: {:?}", e);
                 return;
             }
         };
@@ -422,13 +444,13 @@ impl App {
                 label: Some("render_encoder"),
             });
 
-        // 1. World render (shadow + main)
+        // 1. 世界渲染（阴影 + 主渲染）
         renderer.set_focus_block(game_state.focus_block);
         renderer.set_sun_direction(game_state.day_night.sun_direction());
         renderer.set_fog_distance(game_state.config.fog_near, game_state.config.fog_far);
         renderer.render_world(&mut encoder, game_state.camera(), &view);
 
-        // 2. egui render
+        // 2. egui 渲染
         let mut world_type_change: Option<WorldType> = None;
         if let (Some(egui_winit), Some(egui_renderer)) =
             (&mut self.egui_winit, &mut self.egui_renderer)
@@ -494,7 +516,7 @@ impl App {
 
         self.input_manager.clear_frame();
 
-        // Handle world type change after egui render — start incremental regeneration
+        // 在 egui 渲染后处理世界类型变更 —— 开始增量式重新生成
         if let Some(new_world_type) = world_type_change {
             if let Some(game_state) = &mut self.game_state {
                 if let Some(renderer) = &mut self.renderer {
@@ -504,13 +526,13 @@ impl App {
             }
         }
 
-        // Incremental chunk mesh generation — process a small batch per frame
+        // 增量式区块网格生成 —— 每帧处理一小批
         if let Some(game_state) = &mut self.game_state {
             if game_state.is_regenerating() {
                 if let Some(renderer) = &mut self.renderer {
                     const BATCH_SIZE: usize = 16;
                     let (done, total) = game_state.regenerate_step(BATCH_SIZE);
-                    // Upload newly generated chunks to GPU
+                    // 将新生成的区块上传到 GPU
                     let start_idx = done.saturating_sub(BATCH_SIZE);
                     for i in start_idx..done {
                         let chunk = &mut game_state.chunks[i];
@@ -521,7 +543,7 @@ impl App {
                         chunk.render_handle = handle;
                     }
                     if done >= total {
-                        log::info!("World regeneration complete: {} chunks", total);
+                        log::info!("世界重生成完成: {} 个区块", total);
                     }
                 }
             }
@@ -567,7 +589,7 @@ fn draw_ui(
         }
     }
 
-    // Settings side panel (slides out from left with animation)
+    // 设置侧边面板（带动画从左侧滑出）
     {
         let screen_h = ctx.screen_rect().height();
         let total_w = SETTINGS_PANEL_WIDTH;
@@ -598,7 +620,7 @@ fn draw_ui(
             });
     }
 
-    // Hamburger button (visible when panel is closed / animating out)
+    // 汉堡按钮（面板关闭/滑出动画时可见）
     const HAMBURGER_SHOW_THRESHOLD: f32 = 0.99;
     const HAMBURGER_POS: [f32; 2] = [10.0, 10.0];
     if *settings_anim < HAMBURGER_SHOW_THRESHOLD {
@@ -617,7 +639,7 @@ fn draw_ui(
             });
     }
 
-    // HUD (monitoring info)
+    // HUD（监控信息）
     const HUD_POS: [f32; 2] = [-10.0, 10.0];
     egui::Area::new("hud_area".into())
         .anchor(egui::Align2::RIGHT_TOP, HUD_POS)

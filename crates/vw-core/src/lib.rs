@@ -1,12 +1,11 @@
-//! Voxel Core — Chunk data structures, block types, and generation algorithms.
+//! Voxel Core — Chunk 数据结构、方块类型和生成算法。
 //!
-//! This crate is engine-agnostic. It defines the fundamental data model
-//! that all rendering and meshing backends consume.
+//! 此 crate 与引擎无关。它定义了所有渲染和网格后端消费的基础数据模型。
 //!
 //! TODO:
-//! - Add LOD (Level of Detail) variants for distant chunks
-//! - Add block metadata system (light emission, hardness, etc.)
-//! - Add chunk dirty flags for incremental updates
+//! - 为远处 Chunk 添加 LOD（细节层次）变体
+//! - 添加方块元数据系统（光照发射、硬度等）
+//! - 添加 Chunk 脏标记以支持增量更新
 
 pub mod config;
 
@@ -14,25 +13,25 @@ use std::fmt;
 pub use config::CHUNK_SIZE;
 pub use config::CHUNK_VOLUME;
 
-/// A single block type.
+/// 单个方块类型。
 ///
-/// TODO: Expand to a richer block registry with:
-/// - Block properties (opaque, translucent, solid, liquid)
-/// - Block state variants (orientation, powered, etc.)
-/// - Runtime block registration for mods
+/// TODO: 扩展为更丰富的方块注册表，包括：
+/// - 方块属性（不透明、半透明、实心、液体）
+/// - 方块状态变体（朝向、充能等）
+/// - 支持模组的运行时方块注册
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct BlockId(pub u16);
 
 impl BlockId {
-    /// Air — the default empty block.
+    /// 空气 —— 默认的空方块。
     pub const AIR: Self = Self(0);
-    /// Soil / dirt.
+    /// 土壤 / 泥土。
     pub const SOIL: Self = Self(3);
-    /// Stone.
+    /// 石头。
     pub const STONE: Self = Self(4);
-    /// Plant / grass surface.
+    /// 植物 / 草皮表面。
     pub const PLANT: Self = Self(9);
-    /// Bedrock — indestructible bottom layer.
+    /// 基岩 —— 不可破坏的底层。
     pub const BEDROCK: Self = Self(13);
 }
 
@@ -52,36 +51,36 @@ pub enum WorldType {
     Nature,
 }
 
-/// vox-sandbox terrain noise (ported to Rust).
-/// Returns a value in [0, 1] representing the relative terrain elevation.
+/// vox-sandbox 地形噪声（移植到 Rust）。
+/// 返回一个 [0, 1] 范围内的值，表示相对地形高度。
 fn terrain_noise(x: f32, z: f32) -> f32 {
     let n = (x * 0.05).sin() * 20.0
         + (z * 0.05).cos() * 20.0
         + (x * 0.01 + z * 0.01).sin() * 50.0
         + (x * 0.03 - z * 0.02).cos() * 15.0;
-    // Normalize from theoretical range [-105, 105] to [0, 1]
+    // 从理论范围 [-105, 105] 归一化到 [0, 1]
     ((n + 105.0) / 210.0).clamp(0.0, 1.0)
 }
 
-/// Dense chunk storage: one BlockId per voxel in a 16³ grid.
+/// 稠密 Chunk 存储：16³ 网格中每个体素对应一个 BlockId。
 ///
 /// TODO:
-/// - Explore sparse representations (e.g. palette + RLE) for mostly-air chunks
-/// - Add heightmap caching for surface queries
-/// - Add per-block light levels
+/// - 探索稀疏表示（例如调色板 + RLE）用于 mostly-air 的 Chunk
+/// - 添加高度图缓存用于表面查询
+/// - 添加逐方块光照等级
 #[derive(Clone)]
 pub struct Chunk {
     data: [BlockId; CHUNK_VOLUME],
-    /// Chunk world-space origin (in chunk coordinates, not block coordinates).
+    /// Chunk 在世界空间中的原点（以 Chunk 坐标计，非方块坐标）。
     pub cx: i32,
     pub cy: i32,
     pub cz: i32,
-    /// TODO: LOD level for this chunk (0 = full detail, higher = simplified)
+    /// TODO: 此 Chunk 的 LOD 等级（0 = 完整细节，越高 = 越简化）
     pub lod: u8,
 }
 
 impl Chunk {
-    /// Create a new chunk filled with air.
+    /// 创建一个充满空气的新 Chunk。
     pub fn new(cx: i32, cy: i32, cz: i32) -> Self {
         Self {
             data: [BlockId::AIR; CHUNK_VOLUME],
@@ -92,40 +91,40 @@ impl Chunk {
         }
     }
 
-    /// Convert 3D block-local coordinates to flat index.
+    /// 将 3D 方块局部坐标转换为扁平索引。
     #[inline]
     fn index(x: usize, y: usize, z: usize) -> usize {
         x + y * CHUNK_SIZE + z * CHUNK_SIZE * CHUNK_SIZE
     }
 
-    /// Get the block at local coordinates.
+    /// 获取局部坐标处的方块。
     ///
-    /// Panics if coordinates are out of bounds.
+    /// 若坐标越界则 panic。
     #[inline]
     pub fn get(&self, x: usize, y: usize, z: usize) -> BlockId {
         self.data[Self::index(x, y, z)]
     }
 
-    /// Set the block at local coordinates.
+    /// 设置局部坐标处的方块。
     ///
-    /// Panics if coordinates are out of bounds.
+    /// 若坐标越界则 panic。
     #[inline]
     pub fn set(&mut self, x: usize, y: usize, z: usize, block: BlockId) {
         self.data[Self::index(x, y, z)] = block;
     }
 
-    /// Fill the entire chunk with a single block type.
+    /// 用单个方块类型填充整个 Chunk。
     pub fn fill(&mut self, block: BlockId) {
         self.data = [block; CHUNK_VOLUME];
     }
 
-    /// Generate terrain using vox-sandbox noise + MC-style layering.
+    /// 使用 vox-sandbox 噪声 + MC 风格分层生成地形。
     ///
-    /// Layering (from bottom up):
+    /// 分层（自底向上）：
     ///   y == 0          → BEDROCK
     ///   y < h - 4       → STONE
     ///   y < h           → SOIL
-    ///   y == h          → PLANT (grass)
+    ///   y == h          → PLANT（草）
     ///   y > h           → AIR
     pub fn generate_terrain(&mut self, world_type: WorldType, max_terrain_height: i32, world_height_blocks: i32) {
         let base_y = self.cy * CHUNK_SIZE as i32;
@@ -153,7 +152,7 @@ impl Chunk {
                     }
                     WorldType::Nature => {
                         let h = terrain_noise(wx as f32, wz as f32) * max_terrain_height as f32;
-                        // Hard clamp by world height: no block can exist above the world top
+                        // 按世界高度硬截断：世界顶部上方不能存在任何方块
                         let h = h.max(1.0).min((world_height_blocks - 1) as f32).round() as i32;
                         for y in 0..CHUNK_SIZE {
                             let wy = base_y + y as i32;
@@ -175,9 +174,9 @@ impl Chunk {
         }
     }
 
-    /// Iterate over all non-air blocks with their local coordinates.
+    /// 遍历所有非空气方块及其局部坐标。
     ///
-    /// TODO: This is naive; optimize for sparse chunks.
+    /// TODO: 此方法较朴素；针对稀疏 Chunk 进行优化。
     pub fn iter_solid(&self) -> impl Iterator<Item = (usize, usize, usize, BlockId)> + '_ {
         self.data.iter().enumerate().filter_map(move |(i, &b)| {
             if b == BlockId::AIR {
@@ -190,8 +189,8 @@ impl Chunk {
         })
     }
 
-    /// Raw access to the underlying data array.
-    /// Used by meshing algorithms for performance.
+    /// 对底层数据数组的原始访问。
+    /// 供网格生成算法用于性能优化。
     #[inline]
     pub fn raw_data(&self) -> &[BlockId; CHUNK_VOLUME] {
         &self.data
@@ -210,9 +209,9 @@ impl fmt::Debug for Chunk {
     }
 }
 
-/// Direction for face culling and neighbor lookups.
+/// 用于面剔除和邻居查询的方向。
 ///
-/// TODO: Add diagonal directions for ambient occlusion normals.
+/// TODO: 添加对角线方向用于环境光遮蔽法线。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Face {
     North, // +Z
@@ -224,7 +223,7 @@ pub enum Face {
 }
 
 impl Face {
-    /// All six cardinal directions.
+    /// 全部六个主方向。
     pub const ALL: [Face; 6] = [
         Face::North,
         Face::South,
@@ -234,7 +233,7 @@ impl Face {
         Face::Down,
     ];
 
-    /// TODO: Return face normal vector (needed for lighting).
+    /// TODO: 返回面法线向量（光照所需）。
     pub fn normal(&self) -> [i8; 3] {
         match self {
             Face::North => [0, 0, 1],
@@ -282,15 +281,15 @@ mod tests {
     fn flat_terrain_layering() {
         let mut chunk = Chunk::new(0, 0, 0);
         chunk.generate_terrain(WorldType::Flat, 192, 256);
-        // y=0 BEDROCK
+        // y=0 基岩
         assert_eq!(chunk.get(0, 0, 0), BlockId::BEDROCK);
-        // y=1 STONE
+        // y=1 石头
         assert_eq!(chunk.get(0, 1, 0), BlockId::STONE);
-        // y=2 SOIL
+        // y=2 泥土
         assert_eq!(chunk.get(0, 2, 0), BlockId::SOIL);
-        // y=3 PLANT
+        // y=3 植物
         assert_eq!(chunk.get(0, 3, 0), BlockId::PLANT);
-        // y=4 AIR
+        // y=4 空气
         assert_eq!(chunk.get(0, 4, 0), BlockId::AIR);
     }
 
