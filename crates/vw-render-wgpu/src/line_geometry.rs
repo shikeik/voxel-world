@@ -179,10 +179,10 @@ pub fn chunk_boundary_lines(
     let yellow = [1.0, 0.9, 0.2];
     let blue = [0.2, 0.5, 1.0];
 
-    // 东西侧面（X = ox 和 X = ox+s，沿 Z 方向每 2 格）
-    let mut z = oz;
+    // 东西侧面（X = ox 和 X = ox+s，沿 Z 方向每 2 格，跳过四角）
+    let mut z = oz + grid_step;
     let mut toggle = false;
-    while z <= oz + s + 0.001 {
+    while z < oz + s - 0.001 {
         let color = if toggle { blue } else { yellow };
         add_line([ox, 0.0, z], [ox, h, z], color);
         add_line([ox + s, 0.0, z], [ox + s, h, z], color);
@@ -190,10 +190,10 @@ pub fn chunk_boundary_lines(
         toggle = !toggle;
     }
 
-    // 南北侧面（Z = oz 和 Z = oz+s，沿 X 方向每 2 格）
-    let mut x = ox;
+    // 南北侧面（Z = oz 和 Z = oz+s，沿 X 方向每 2 格，跳过四角）
+    let mut x = ox + grid_step;
     let mut toggle = false;
-    while x <= ox + s + 0.001 {
+    while x < ox + s - 0.001 {
         let color = if toggle { blue } else { yellow };
         add_line([x, 0.0, oz], [x, h, oz], color);
         add_line([x, 0.0, oz + s], [x, h, oz + s], color);
