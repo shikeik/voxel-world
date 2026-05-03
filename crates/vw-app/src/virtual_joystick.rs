@@ -64,7 +64,7 @@ impl VirtualJoystick {
             return false; // 在底盘外，忽略
         }
         self.touch_id = Some(id);
-        self.touch_start = pos;
+        self.touch_start = self.center;
         self.touch_current = pos;
         self.update_output();
         true
