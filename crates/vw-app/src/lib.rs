@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 use vw_core::WorldType;
-use vw_game::{GameConfig, GameState};
+use vw_game::{GameConfig, GameState, WindowMode};
 use vw_render_wgpu::WgpuRenderer;
 use winit::{
     application::ApplicationHandler,
@@ -13,7 +13,7 @@ use winit::{
     event::{DeviceEvent, ElementState, TouchPhase, WindowEvent},
     event_loop::{ActiveEventLoop, EventLoop},
     keyboard::{KeyCode as WinitKeyCode, PhysicalKey},
-    window::{Window, WindowId},
+    window::{Fullscreen, Window, WindowId},
 };
 
 mod font_config;
@@ -124,6 +124,9 @@ pub struct App {
     settings_open: bool,
     settings_anim: f32,
     last_frame_cursor_locked: bool,
+    last_window_mode: WindowMode,
+    windowed_size: Option<PhysicalSize<u32>>,
+    windowed_position: Option<winit::dpi::PhysicalPosition<i32>>,
 
     // Android 应用句柄（用于 JNI 调用）
     #[cfg(target_os = "android")]
@@ -164,6 +167,9 @@ impl App {
             settings_open: false,
             settings_anim: 0.0,
             last_frame_cursor_locked: false,
+            last_window_mode: WindowMode::Windowed,
+            windowed_size: None,
+            windowed_position: None,
             #[cfg(target_os = "android")]
             android_app: None,
             safe_insets: [0.0; 4],
@@ -216,13 +222,43 @@ impl App {
         let egui_renderer =
             egui_wgpu::Renderer::new(renderer.device(), surface_format, None, 1, false);
 
-        self.window = Some(window);
+        self.window = Some(window.clone());
         self.renderer = Some(renderer);
         self.game_state = Some(game_state);
         self.egui_winit = Some(egui_winit);
         self.egui_renderer = Some(egui_renderer);
         self.last_update = web_time::Instant::now();
+        self.windowed_size = Some(window.inner_size());
+        self.windowed_position = window.outer_position().ok();
+        self.apply_window_mode();
+        if let Some(gs) = &self.game_state {
+            self.last_window_mode = gs.config.window_mode;
+        }
         self.update_cursor_lock();
+    }
+
+    fn apply_window_mode(&self) {
+        let Some(window) = &self.window else { return };
+        let Some(game_state) = &self.game_state else { return };
+        let mode = game_state.config.window_mode;
+        let fs = match mode {
+            WindowMode::Windowed => None,
+            WindowMode::Borderless => Some(Fullscreen::Borderless(None)),
+            WindowMode::Exclusive => {
+                if let Some(monitor) = window.primary_monitor() {
+                    if let Some(video_mode) = monitor.video_modes().next() {
+                        Some(Fullscreen::Exclusive(video_mode))
+                    } else {
+                        log::warn!("无法获取视频模式，回退到无边框全屏");
+                        Some(Fullscreen::Borderless(None))
+                    }
+                } else {
+                    log::warn!("无法获取主显示器，回退到无边框全屏");
+                    Some(Fullscreen::Borderless(None))
+                }
+            }
+        };
+        window.set_fullscreen(fs);
     }
 
     fn update_cursor_lock(&self) {
@@ -350,6 +386,16 @@ impl ApplicationHandler for App {
                 event: key_event, ..
             } => {
                 if let PhysicalKey::Code(code) = key_event.physical_key {
+                    if code == WinitKeyCode::F11 && key_event.state == ElementState::Pressed {
+                        if let Some(game_state) = &mut self.game_state {
+                            game_state.config.window_mode = match game_state.config.window_mode {
+                                WindowMode::Windowed => WindowMode::Borderless,
+                                WindowMode::Borderless => WindowMode::Exclusive,
+                                WindowMode::Exclusive => WindowMode::Windowed,
+                            };
+                            log::info!("F11 切换窗口模式: {:?}", game_state.config.window_mode);
+                        }
+                    }
                     if code == WinitKeyCode::Escape && key_event.state == ElementState::Pressed {
                         event_loop.exit();
                         return;
@@ -621,6 +667,28 @@ impl App {
             if self.last_frame_cursor_locked != game_state.cursor_locked {
                 self.update_cursor_lock();
                 self.last_frame_cursor_locked = game_state.cursor_locked;
+            }
+            if self.last_window_mode != game_state.config.window_mode {
+                // 离开窗口化时保存当前尺寸和位置
+                if self.last_window_mode == WindowMode::Windowed {
+                    if let Some(window) = &self.window {
+                        self.windowed_size = Some(window.inner_size());
+                        self.windowed_position = window.outer_position().ok();
+                    }
+                }
+                self.apply_window_mode();
+                // 进入窗口化时恢复尺寸和位置
+                if game_state.config.window_mode == WindowMode::Windowed {
+                    if let Some(window) = &self.window {
+                        if let Some(size) = self.windowed_size {
+                            let _ = window.request_inner_size(size);
+                        }
+                        if let Some(pos) = self.windowed_position {
+                            window.set_outer_position(pos);
+                        }
+                    }
+                }
+                self.last_window_mode = game_state.config.window_mode;
             }
         }
     }

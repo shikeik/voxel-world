@@ -76,6 +76,25 @@ pub fn settings_contents(
         ui.add(egui::Slider::new(&mut game_state.config.move_speed, 1.0..=30.0).text("blocks/s"));
     });
 
+    // ---- 窗口模式 ----
+    ui.separator();
+    ui.label(egui::RichText::new("窗口模式:").color(egui::Color32::WHITE));
+    ui.horizontal(|ui| {
+        use vw_game::WindowMode;
+        let current = game_state.config.window_mode;
+        let modes = [
+            (WindowMode::Windowed, "窗口化"),
+            (WindowMode::Borderless, "无边框全屏"),
+            (WindowMode::Exclusive, "独占全屏"),
+        ];
+        for (mode, label) in modes {
+            let active = current == mode;
+            if ui.selectable_label(active, egui::RichText::new(label).color(egui::Color32::WHITE)).clicked() && !active {
+                game_state.config.window_mode = mode;
+            }
+        }
+    });
+
     // ---- 雾效距离 ----
     ui.separator();
     ui.label(egui::RichText::new("雾效:").color(egui::Color32::WHITE));
