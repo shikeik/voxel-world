@@ -112,7 +112,7 @@ impl From<vw_mesh::Vertex> for GpuVertex {
 struct CameraUniform {
     view_proj: [[f32; 4]; 4],
     position: [f32; 3],
-    _pad: f32,
+    block_scale: f32,
 }
 
 #[repr(C)]
@@ -616,7 +616,7 @@ impl WgpuRenderer {
         let camera_uniform = CameraUniform {
             view_proj: vp,
             position: scaled_camera.position,
-            _pad: 0.0,
+            block_scale: self.block_render_scale,
         };
         self.queue.write_buffer(
             &self.camera_buffer,

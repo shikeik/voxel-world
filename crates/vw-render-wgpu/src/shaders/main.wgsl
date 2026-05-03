@@ -1,7 +1,7 @@
 struct CameraUniform {
     view_proj: mat4x4<f32>,
     position: vec3<f32>,
-    _pad: f32,
+    block_scale: f32,
 };
 @group(0) @binding(0)
 var<uniform> camera: CameraUniform;
@@ -62,7 +62,8 @@ fn hash_seed(x: i32, y: i32, z: i32) -> u32 {
 }
 
 fn block_color(block_id: u32, world_pos: vec3<f32>, world_normal: vec3<f32>) -> vec3<f32> {
-    let block_coord = floor(world_pos - 0.5 * world_normal);
+    let inv_scale = 1.0 / camera.block_scale;
+    let block_coord = floor(world_pos * inv_scale - 0.5 * world_normal);
     let bx = i32(block_coord.x);
     let by = i32(block_coord.y);
     let bz = i32(block_coord.z);
