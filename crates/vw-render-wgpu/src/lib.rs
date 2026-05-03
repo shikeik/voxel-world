@@ -10,16 +10,12 @@
 
 use std::collections::HashMap;
 use vw_core::CHUNK_SIZE;
-use vw_render_api::{Camera, MeshData, Transform};
+use vw_render_api::{Camera, ChunkHandle, MeshData, Transform};
 use wgpu::util::DeviceExt;
 use winit::window::Window;
 
 mod line_geometry;
 
-
-/// Chunk mesh 在 GPU 侧的句柄。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct ChunkHandle(pub u64);
 
 /// wgpu 渲染器。
 pub struct WgpuRenderer {

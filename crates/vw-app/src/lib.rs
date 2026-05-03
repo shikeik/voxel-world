@@ -319,7 +319,7 @@ impl App {
                 continue;
             }
             let handle = renderer.upload_chunk_mesh(&chunk.mesh_data, &chunk.transform);
-            chunk.render_handle = handle.0;
+            chunk.render_handle = handle;
         }
 
         let viewport_id = self.egui_ctx.viewport_id();
@@ -647,7 +647,7 @@ impl App {
                             continue;
                         }
                         let handle = renderer.upload_chunk_mesh(&chunk.mesh_data, &chunk.transform);
-                        chunk.render_handle = handle.0;
+                        chunk.render_handle = handle;
                     }
                     if done >= total {
                         log::info!("World regeneration complete: {} chunks", total);

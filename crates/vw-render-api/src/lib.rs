@@ -6,6 +6,10 @@
 pub mod backend_trait;
 pub use backend_trait::*;
 
+/// Chunk mesh 在 GPU 侧的句柄。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ChunkHandle(pub u64);
+
 /// 把 `vw_mesh::Mesh` 转成引擎无关的 `MeshData`。
 pub fn mesh_to_data(mesh: &vw_mesh::Mesh) -> MeshData {
     MeshData {

@@ -2,7 +2,7 @@
 
 use vw_core::{Chunk, WorldType, CHUNK_SIZE};
 use vw_mesh::{greedy_mesh_with_neighbors, Neighbors};
-use vw_render_api::{mesh_to_data, Transform};
+use vw_render_api::{mesh_to_data, ChunkHandle, Transform};
 
 use crate::ChunkState;
 
@@ -187,6 +187,6 @@ fn mesh_chunk_state(chunk: &Chunk, neighbors: Neighbors<'_>, cx: i32, cy: i32, c
         chunk: chunk.clone(),
         mesh_data,
         transform,
-        render_handle: 0,
+        render_handle: ChunkHandle(0),
     }
 }

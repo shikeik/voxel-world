@@ -5,7 +5,7 @@
 
 use std::collections::HashSet;
 use vw_core::{Chunk, WorldType};
-use vw_render_api::{Camera, MeshData, Transform};
+use vw_render_api::{Camera, ChunkHandle, MeshData, Transform};
 
 pub mod camera;
 pub mod day_night;
@@ -237,7 +237,7 @@ pub struct ChunkState {
     pub mesh_data: MeshData,
     pub transform: Transform,
     /// 渲染句柄，由前端填充。
-    pub render_handle: u64,
+    pub render_handle: ChunkHandle,
 }
 
 
