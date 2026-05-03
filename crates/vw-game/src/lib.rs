@@ -35,6 +35,12 @@ pub struct PerfStats {
     last_cache_time: web_time::Instant,
 }
 
+impl Default for PerfStats {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl PerfStats {
     pub fn new() -> Self {
         Self {
@@ -88,6 +94,18 @@ pub enum FrameRateMode {
     Fixed(u32),
 }
 
+/// 窗口显示模式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Default)]
+pub enum WindowMode {
+    /// 窗口化
+    #[default]
+    Windowed,
+    /// 无边框全屏
+    Borderless,
+    /// 独占全屏
+    Exclusive,
+}
 
 /// 游戏统一配置。
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -116,6 +134,10 @@ pub struct GameConfig {
     pub max_terrain_height: i32,
     /// 基础移动速度（单位：blocks/s）
     pub move_speed: f32,
+    /// 窗口显示模式
+    pub window_mode: WindowMode,
+    /// 独占全屏时使用的分辨率 (width, height, refresh_rate_millihertz)
+    pub exclusive_video_mode: Option<(u32, u32, u32)>,
 }
 
 impl Default for GameConfig {
@@ -133,6 +155,8 @@ impl Default for GameConfig {
             world_height_blocks: 128,
             max_terrain_height: 96,
             move_speed: 8.0,
+            window_mode: WindowMode::Windowed,
+            exclusive_video_mode: None,
         }
     }
 }
