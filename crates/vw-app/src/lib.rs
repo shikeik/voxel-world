@@ -402,13 +402,12 @@ impl App {
 
         let input = self.input_manager.build();
 
-        // Android：获取刘海安全边距并同步到输入层
+        // Android：获取刘海安全边距（保留检测能力，暂不应用到 UI）
         #[cfg(target_os = "android")]
         if !self.safe_insets_inited {
             if let Some(ref app) = self.android_app {
                 self.safe_insets = crate::platform::get_safe_insets(app);
                 self.safe_insets_inited = true;
-                self.input_manager.set_safe_insets(self.safe_insets);
             }
         }
 
@@ -610,15 +609,9 @@ fn draw_ui(
     settings_anim: &mut f32,
     input_manager: &InputManager,
     scale_factor: f32,
-    safe_insets: [f32; 4],
+    _safe_insets: [f32; 4],
 ) -> Option<WorldType> {
     let mut world_type_change = None;
-
-    // 安全边距（物理像素 → egui 逻辑坐标）
-    let safe_left = safe_insets[0] / scale_factor;
-    let safe_top = safe_insets[1] / scale_factor;
-    let safe_right = safe_insets[2] / scale_factor;
-    let safe_bottom = safe_insets[3] / scale_factor;
 
     // Tab 键：toggle settings 面板 + 同步光标状态（在 egui 内部监听，避免被 egui_winit 截胡）
     if ctx.input(|i| i.key_pressed(egui::Key::Tab)) {
@@ -634,15 +627,11 @@ fn draw_ui(
 
     // 设置侧边面板（带动画从左侧滑出）
     {
-        let screen = ctx.screen_rect();
-        let screen_h = screen.height();
+        let screen_h = ctx.screen_rect().height();
         let total_w = SETTINGS_PANEL_WIDTH;
         let margin = 12.0;
         let content_w = total_w - margin * 2.0;
-        // 滑入距离包含 safe_left，确保收起时面板完全藏到屏幕外（-total_w）
-        let slide_w = total_w + safe_left;
-        let offset_x = -slide_w + slide_w * *settings_anim;
-        let avail_h = screen_h - safe_top - safe_bottom;
+        let offset_x = -total_w + total_w * *settings_anim;
         egui::Window::new("Settings")
             .collapsible(false)
             .title_bar(false)
@@ -650,8 +639,8 @@ fn draw_ui(
             .movable(false)
             .constrain(false)
             .order(egui::Order::Foreground)
-            .current_pos(egui::pos2(safe_left + offset_x, safe_top))
-            .fixed_size([content_w, avail_h])
+            .current_pos(egui::pos2(offset_x, 0.0))
+            .fixed_size([content_w, screen_h])
             .frame(
                 egui::Frame::default()
                     .fill(egui::Color32::from_rgb(30, 30, 30))
@@ -669,10 +658,10 @@ fn draw_ui(
 
     // 汉堡按钮（面板关闭/滑出动画时可见）
     const HAMBURGER_SHOW_THRESHOLD: f32 = 0.99;
-    let hamburger_pos = egui::vec2(safe_left + 10.0, safe_top + 10.0);
+    const HAMBURGER_POS: [f32; 2] = [10.0, 10.0];
     if *settings_anim < HAMBURGER_SHOW_THRESHOLD {
         egui::Area::new("hamburger_btn".into())
-            .anchor(egui::Align2::LEFT_TOP, hamburger_pos)
+            .anchor(egui::Align2::LEFT_TOP, HAMBURGER_POS)
             .show(ctx, |ui| {
                 egui::Frame::dark_canvas(ui.style())
                     .fill(egui::Color32::from_rgba_premultiplied(30, 30, 30, 230))
@@ -687,9 +676,9 @@ fn draw_ui(
     }
 
     // HUD（监控信息）
-    let hud_pos = egui::vec2(-(safe_right + 10.0), safe_top + 10.0);
+    const HUD_POS: [f32; 2] = [-10.0, 10.0];
     egui::Area::new("hud_area".into())
-        .anchor(egui::Align2::RIGHT_TOP, hud_pos)
+        .anchor(egui::Align2::RIGHT_TOP, HUD_POS)
         .show(ctx, |ui| {
             egui::Frame::dark_canvas(ui.style())
                 .fill(egui::Color32::from_rgba_premultiplied(0, 0, 0, 200))
@@ -754,7 +743,7 @@ fn draw_ui(
                 });
         });
 
-    // Android 摇杆绘制（物理坐标 → egui 逻辑坐标，避开刘海/圆角）
+    // Android 摇杆绘制（物理坐标 → egui 逻辑坐标）
     if cfg!(target_os = "android") {
         let joy = input_manager.joystick();
         let center = joy.center();
@@ -762,16 +751,12 @@ fn draw_ui(
         let knob_r = joy.knob_radius();
         let knob_pos = joy.knob_position();
 
-        // 应用安全边距偏移：左侧向右移，底部向上移
-        let offset_x = safe_insets[0] / scale_factor;
-        let offset_y = -safe_insets[3] / scale_factor;
-
-        let cx = center.x / scale_factor + offset_x;
-        let cy = center.y / scale_factor + offset_y;
+        let cx = center.x / scale_factor;
+        let cy = center.y / scale_factor;
         let r = radius / scale_factor;
         let kr = knob_r / scale_factor;
-        let kx = knob_pos.x / scale_factor + offset_x;
-        let ky = knob_pos.y / scale_factor + offset_y;
+        let kx = knob_pos.x / scale_factor;
+        let ky = knob_pos.y / scale_factor;
 
         egui::Area::new("joystick".into())
             .anchor(egui::Align2::LEFT_TOP, [0.0, 0.0])

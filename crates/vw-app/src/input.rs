@@ -56,12 +56,11 @@ pub struct InputManager {
     touch_look_sensitivity: f32,
 
     window_size: [u32; 2],
-    safe_insets: [f32; 4],
 }
 
 impl InputManager {
     pub fn new(window_size: [u32; 2], touch_look_sensitivity: f32) -> Self {
-        let joystick = create_joystick_for_size(window_size, [0.0; 4]);
+        let joystick = create_joystick_for_size(window_size);
         Self {
             keys_down: HashSet::new(),
             keys_pressed: HashSet::new(),
@@ -72,14 +71,7 @@ impl InputManager {
             touch_debug: TouchDebug::default(),
             touch_look_sensitivity,
             window_size,
-            safe_insets: [0.0; 4],
         }
-    }
-
-    /// 设置 UI 安全边距并重新计算摇杆布局。
-    pub fn set_safe_insets(&mut self, insets: [f32; 4]) {
-        self.safe_insets = insets;
-        self.update_joystick_layout();
     }
 
     // ------------------------------------------------------------------
@@ -284,10 +276,7 @@ impl InputManager {
         let [w, h] = self.window_size;
         let radius = w as f32 * JOYSTICK_RADIUS_RATIO;
         let margin = w as f32 * JOYSTICK_MARGIN_RATIO;
-        let center = Vec2::new(
-            radius + margin + self.safe_insets[0],
-            h as f32 - radius - margin - self.safe_insets[3],
-        );
+        let center = Vec2::new(radius + margin, h as f32 - radius - margin);
         let knob_r = radius * KNOB_RADIUS_RATIO;
         self.joystick = VirtualJoystick::new(center, radius, knob_r, JOYSTICK_DEADZONE);
     }
@@ -316,15 +305,12 @@ fn map_key(code: winit::keyboard::KeyCode) -> Option<KeyCode> {
     }
 }
 
-fn create_joystick_for_size(size: [u32; 2], safe_insets: [f32; 4]) -> VirtualJoystick {
+fn create_joystick_for_size(size: [u32; 2]) -> VirtualJoystick {
     let w = size[0] as f32;
     let h = size[1] as f32;
     let radius = w * JOYSTICK_RADIUS_RATIO;
     let margin = w * JOYSTICK_MARGIN_RATIO;
-    let center = Vec2::new(
-        radius + margin + safe_insets[0],
-        h - radius - margin - safe_insets[3],
-    );
+    let center = Vec2::new(radius + margin, h - radius - margin);
     let knob_r = radius * KNOB_RADIUS_RATIO;
     VirtualJoystick::new(center, radius, knob_r, JOYSTICK_DEADZONE)
 }

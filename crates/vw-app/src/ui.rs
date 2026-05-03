@@ -5,7 +5,7 @@ use vw_game::GameState;
 use vw_render_wgpu::WgpuRenderer;
 
 /// 设置面板总宽度（包含左右 margin）
-pub const SETTINGS_PANEL_WIDTH: f32 = 310.0;
+pub const SETTINGS_PANEL_WIDTH: f32 = 320.0;
 
 pub fn settings_contents(
     ui: &mut egui::Ui,
