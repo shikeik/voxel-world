@@ -1,24 +1,69 @@
 //! 通用逻辑链跟踪日志与断言（支持多线程 / 跨线程流）。
 //!
-//! 核心概念：
-//! - **流（Flow）**：一条逻辑链，由 `flow_begin()` 或 `flow_begin_named()` 创建
-//! - **默认流**：快捷 API（`flow_step!` / `flow_assert!` 等）操作 handle=0 的默认流
-//! - **命名流**：`flow_begin_named("gen")` 返回 u64 handle，可跨线程传递
+//! ## 什么时候用
 //!
-//! 用法示例：
+//! 当你需要：
+//! - 追踪一条逻辑链的完整执行路径（如"摇杆按下 → 输入计算 → 玩家移动"）
+//! - 在链上各节点验证断言（PASS/FAIL），快速定位哪一步断了
+//! - 跨线程/异步场景追踪同一条逻辑流（如后台 chunk 生成）
+//! - 在链的不同节点共享临时变量供后续断言使用
+//!
+//! **不要**在生产代码中长期保留流追踪，它是调试工具，用完应清理。
+//!
+//! ## 核心概念
+//!
+//! - **流（Flow）**：一条有起止的逻辑链。流处于 `Running` 状态时节点才生效。
+//! - **默认流**：handle=0 的全局共享流。快捷宏（`flow_step!` / `flow_assert!` 等）默认操作它。
+//! - **命名流**：`flow_begin_named("gen")` 返回 `u64` handle。可跨线程传递，各自独立。
+//! - **节点去重**：同一源码位置（`模块::函数:行号`）的 `flow_step!` / `flow_assert!` 在单轮流内只执行一次，避免日志爆炸。
+//! - **FlowVar**：流内变量存储，支持 `f32`、`i32`、`bool`、`[f32;2]`、`[f32;3]`、`String`。
+//!
+//! ## 快捷 API（默认流，单线程）
+//!
 //! ```rust,ignore
-//! // 快捷方式（默认流，单线程同步场景）
 //! vw_core::trace_log::flow_begin();
 //! vw_core::flow_step!("move_vec={:?}", input.move_vec);
 //! vw_core::flow_assert!("move_vec应非零", input.move_vec != Vec2::ZERO);
-//! vw_core::trace_log::flow_end();
-//!
-//! // 命名流（跨线程 / 异步场景）
-//! let h = vw_core::trace_log::flow_begin_named("chunk_gen");
-//! vw_core::flow_step_with_handle!(h, "开始生成 chunk-{},{}", cx, cz);
-//! // 传给后台线程...
-//! vw_core::trace_log::flow_end_with_handle(h);
+//! vw_core::flow_assert!("光标已锁定", cursor_locked, "cursor_locked={}", cursor_locked);
+//! vw_core::flow_store!("joy_raw", [joy.x, joy.y]);
+//! let joy = vw_core::flow_get!("joy_raw").and_then(|v| v.as_f32_array_2());
+//! vw_core::trace_log::flow_end(); // 自动打印 END (N PASS, M FAIL)
 //! ```
+//!
+//! ## 命名流 API（跨线程 / 异步）
+//!
+//! ```rust,ignore
+//! let h = vw_core::trace_log::flow_begin_named("chunk_gen");
+//! vw_core::flow_step_with_handle!(h, "主线程开始生成");
+//!
+//! let handle = h;
+//! std::thread::spawn(move || {
+//!     vw_core::flow_step_with_handle!(handle, "子线程处理中");
+//!     vw_core::flow_store_with_handle!(handle, "height", 64i32);
+//!     let v = vw_core::flow_get_with_handle!(handle, "height");
+//!     vw_core::flow_assert_with_handle!(handle, "高度合法", v.as_ref().and_then(|x| x.as_i32()) == Some(64));
+//!     vw_core::trace_log::flow_end_with_handle(handle);
+//! });
+//! ```
+//!
+//! ## 日志输出示例
+//!
+//! ```text
+//! [Flow] ===== BEGIN =====
+//! [Flow] vw_app::input::build:153 | [✅PASS] 摇杆活跃时move_vec应非零 | move_vec != Vec2::ZERO | move_vec=(0.15,-0.02) joy=(0.15,0.02)
+//! [Flow] vw_game::camera::update:96 | [✅PASS] 摇杆输入应导致玩家位置变化 | self.position != pos_before | position_before=[...] position_after=[...]
+//! [Flow] ===== END (2 PASS) =====
+//! ```
+//!
+//! ## 关键注意事项
+//!
+//! 1. **流不自动重置**：`flow_end()` 后流变成 `Done`，必须调用 `flow_reset()` 才能开始新一轮默认流。
+//!    命名流在 `flow_end_with_handle` 后自动销毁，无需手动重置。
+//! 2. **嵌套 begin 被忽略**：同一流在 `Running` 状态时再次 `flow_begin()` 无效。
+//! 3. **断言与 step 独立去重**：`flow_step!` 和 `flow_assert!` 使用独立的 key 集合，同一行可以同时写两者。
+//! 4. **性能**：全局 `Mutex<HashMap>` 保护流表，高频调用（每帧数十次）无压力，但不要在热路径（如像素级循环）中使用。
+//! 5. **函数名提取**：宏通过 `std::any::type_name::<__Marker>()` 自动获取当前函数名，闭包中显示为 `{{closure}}`。
+//! 6. **wasm32 限制**：`std::thread` 不可用，命名流的跨线程功能在 Web 端不适用，但默认流仍可正常使用。
 
 use std::cell::RefCell;
 use std::collections::HashMap;

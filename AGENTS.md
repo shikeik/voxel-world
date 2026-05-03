@@ -220,6 +220,36 @@ vw-desktop / vw-web / vw-android  ← 仅依赖 vw-app
 
 ---
 
+## trace_log 逻辑流监控（调试工具）
+
+项目内置通用逻辑流追踪与断言工具，位于 `crates/vw-core/src/trace_log.rs`。
+
+**用途**：追踪复杂逻辑链（如摇杆→输入→移动）、验证跨模块条件、多线程/异步场景调试。
+
+**最简示例（默认流）**：
+```rust
+vw_core::trace_log::flow_begin();
+vw_core::flow_step!("move_vec={:?}", input.move_vec);
+vw_core::flow_assert!("move_vec应非零", input.move_vec != Vec2::ZERO);
+vw_core::trace_log::flow_end(); // END (1 PASS)
+```
+
+**跨线程示例（命名流）**：
+```rust
+let h = vw_core::trace_log::flow_begin_named("chunk_gen");
+let handle = h;
+std::thread::spawn(move || {
+    vw_core::flow_step_with_handle!(handle, "子线程处理中");
+    vw_core::trace_log::flow_end_with_handle(handle);
+});
+```
+
+完整 API 手册、注意事项、FlowVar 存储用法见 `crates/vw-core/src/trace_log.rs` 顶部模块文档（`//!`）。
+
+> ⚠️ 这是调试工具，定位完问题后应从业务代码中清理，不要长期保留在生产路径中。
+
+---
+
 ## 安全与注意事项
 
 - **Android 权限**：APK 不需要网络权限（当前无联网功能），但需要确保 `android-activity` 的 NativeActivity 配置正确。
