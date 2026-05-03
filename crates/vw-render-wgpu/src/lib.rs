@@ -34,7 +34,8 @@ const DEFAULT_SUN_DIRECTION: [f32; 3] = [0.3, -0.8, 0.5];
 
 /// wgpu 渲染器。
 pub struct WgpuRenderer {
-    surface: wgpu::Surface<'static>,
+    instance: wgpu::Instance,
+    surface: Option<wgpu::Surface<'static>>,
     device: wgpu::Device,
     queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
@@ -201,6 +202,7 @@ impl WgpuRenderer {
             desired_maximum_frame_latency: 2,
         };
         surface.configure(&device, &config);
+
 
         // Camera 与 Light uniform buffer
         let camera_buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -492,7 +494,8 @@ impl WgpuRenderer {
         );
 
         Ok(Self {
-            surface,
+            instance,
+            surface: Some(surface),
             device,
             queue,
             config,
@@ -534,7 +537,9 @@ impl WgpuRenderer {
         if new_size.width > 0 && new_size.height > 0 {
             self.config.width = new_size.width;
             self.config.height = new_size.height;
-            self.surface.configure(&self.device, &self.config);
+            if let Some(surface) = &self.surface {
+                surface.configure(&self.device, &self.config);
+            }
             let (depth_texture, depth_view) =
                 Self::create_depth_texture(&self.device, &self.config);
             self.depth_texture = depth_texture;
@@ -543,8 +548,26 @@ impl WgpuRenderer {
     }
 
     /// 返回 surface 引用。
-    pub fn surface(&self) -> &wgpu::Surface<'static> {
-        &self.surface
+    pub fn surface(&self) -> Option<&wgpu::Surface<'static>> {
+        self.surface.as_ref()
+    }
+
+    /// Android suspended 时释放 surface。
+    pub fn suspend_surface(&mut self) {
+        self.surface = None;
+    }
+
+    /// Android resumed 时重新创建 surface。
+    pub fn recreate_surface(&mut self, window: std::sync::Arc<winit::window::Window>) {
+        match self.instance.create_surface(window) {
+            Ok(surface) => {
+                surface.configure(&self.device, &self.config);
+                self.surface = Some(surface);
+            }
+            Err(err) => {
+                log::error!("重新创建 surface 失败: {:?}", err);
+            }
+        }
     }
 
     /// 取走本帧渲染统计并清零。
@@ -651,10 +674,14 @@ impl WgpuRenderer {
 
     /// 渲染一帧（不含 egui overlay）。
     pub fn render_frame(&mut self, camera: &Camera) {
-        let output = match self.surface.get_current_texture() {
+        let surface = match &self.surface {
+            Some(s) => s,
+            None => return,
+        };
+        let output = match surface.get_current_texture() {
             Ok(t) => t,
             Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
-                self.surface.configure(&self.device, &self.config);
+                surface.configure(&self.device, &self.config);
                 return;
             }
             Err(e) => {

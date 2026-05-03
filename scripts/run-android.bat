@@ -14,18 +14,16 @@ if "!DEVICE!"=="" (
 
 echo [设备] !DEVICE!
 
-set PROFILE=debug
 set APK_PATH=.\target\debug\apk\vw-android.apk
 
 if /I "%~1"=="release" (
-    set PROFILE=release
     set APK_PATH=.\target\release\apk\vw-android.apk
     echo [模式] Release
+    cargo apk build --package vw-android --release
 ) else (
     echo [模式] Debug
+    cargo apk build --package vw-android
 )
-
-cargo apk build --package vw-android --%PROFILE%
 if %ERRORLEVEL% neq 0 (
     echo [错误] 编译失败
     exit /b 1

@@ -333,12 +333,11 @@ impl ApplicationHandler for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         #[cfg(target_os = "android")]
         {
-            if self.window.is_some() && self.android_surface_needs_reconfig {
-                if let (Some(renderer), Some(window)) = (&mut self.renderer, &self.window) {
-                    renderer.resize(window.inner_size());
-                    log::info!("[Android] resumed, surface reconfigured");
+            if self.window.is_some() {
+                if let (Some(renderer), Some(window)) = (&mut self.renderer, self.window.clone()) {
+                    renderer.recreate_surface(window);
+                    log::info!("[Android] resumed, surface recreated");
                 }
-                self.android_surface_needs_reconfig = false;
             } else {
                 self.try_android_init(event_loop);
             }
@@ -348,8 +347,10 @@ impl ApplicationHandler for App {
     fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
         #[cfg(target_os = "android")]
         {
-            self.android_surface_needs_reconfig = true;
-            log::info!("[Android] suspended, surface will need reconfig");
+            if let Some(renderer) = &mut self.renderer {
+                renderer.suspend_surface();
+                log::info!("[Android] suspended, surface dropped");
+            }
         }
     }
 
@@ -578,7 +579,11 @@ impl App {
             return;
         };
 
-        let output = match renderer.surface().get_current_texture() {
+        let surface = match renderer.surface() {
+            Some(s) => s,
+            None => return,
+        };
+        let output = match surface.get_current_texture() {
             Ok(t) => t,
             Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
                 renderer.resize(window.inner_size());
