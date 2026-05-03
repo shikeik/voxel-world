@@ -5,6 +5,7 @@ pub enum FontFamily {
     /// 10px 比例像素字体（3.9MB，缝合像素风格，覆盖 GBK 11340+ 字符，适合游戏 HUD）。
     Pixel,
     /// 汉仪宋韵朗黑（3.7MB，清晰规范，适合 UI 面板）。
+    #[allow(dead_code)]
     HYSongYun,
 }
 
@@ -15,6 +16,7 @@ pub struct FontConfig {
     /// egui UI 默认字号（设置面板、按钮等）。
     pub ui_font_size: f32,
     /// HUD / 调试监视信息字号。
+    #[allow(dead_code)]
     pub hud_font_size: f32,
 }
 

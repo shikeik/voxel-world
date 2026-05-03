@@ -130,6 +130,7 @@ pub struct App {
 
     // UI 安全边距（物理像素，[left, top, right, bottom]）
     safe_insets: [f32; 4],
+    #[cfg(target_os = "android")]
     safe_insets_inited: bool,
 }
 
@@ -159,6 +160,7 @@ impl App {
             #[cfg(target_os = "android")]
             android_app: None,
             safe_insets: [0.0; 4],
+            #[cfg(target_os = "android")]
             safe_insets_inited: false,
         }
     }
