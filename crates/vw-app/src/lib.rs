@@ -405,7 +405,6 @@ impl ApplicationHandler for App {
                             #[cfg(target_os = "android")]
                             if let Some(game_state) = &mut self.game_state {
                                 game_state.cursor_locked = true;
-                                vw_core::flow_assert!("Android触摸应启用操作输入", game_state.cursor_locked);
                             }
                             if self.input_manager.is_touch_claimed(touch.id) {
                                 return;
@@ -529,7 +528,6 @@ impl App {
         self.last_update = now;
 
         let input = self.input_manager.build();
-        vw_core::flow_assert!("InputState.move_vec应非零", input.move_vec != glam::Vec2::ZERO, "move_vec={:.2?}", input.move_vec);
 
         // Android：获取刘海安全边距（保留检测能力，暂不应用到 UI）
         #[cfg(target_os = "android")]

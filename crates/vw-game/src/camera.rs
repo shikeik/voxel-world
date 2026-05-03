@@ -65,8 +65,6 @@ impl CameraController {
         let forward = forward_from_yaw_pitch(self.yaw, self.pitch);
 
         if cursor_locked {
-            vw_core::flow_assert!("进入相机移动分支", cursor_locked, "cursor_locked={} move_vec={:.2?}", cursor_locked, input.move_vec);
-
             let forward_xz = {
                 let f = [self.yaw.sin(), 0.0, self.yaw.cos()];
                 let len = (f[0] * f[0] + f[2] * f[2]).sqrt();
@@ -87,20 +85,9 @@ impl CameraController {
                 0.0,
                 forward_xz[2] * input.move_vec.y + right[2] * input.move_vec.x,
             ];
-            let pos_before = self.position;
             self.position[0] += move_xz[0] * speed;
             self.position[2] += move_xz[2] * speed;
             self.position[1] += input.vertical * speed;
-            vw_core::flow_assert!("摇杆输入应导致玩家位置变化", 
-                self.position != pos_before, "position_before={:.2?} position_after={:.2?}", pos_before, self.position);
-
-            // 跨节点断言：验证 move_vec 与 input.rs 存储的摇杆原始输出映射一致
-            if let Some(stored) = vw_core::flow_get!("joy_raw") {
-                if let Some(joy_arr) = stored.as_f32_array_2() {
-                    let expected = glam::Vec2::new(joy_arr[0], -joy_arr[1]);
-                    vw_core::flow_assert!("move_vec与摇杆输出映射一致", input.move_vec == expected, "move_vec={:.2?} expected={:.2?}", input.move_vec, expected);
-                }
-            }
         }
 
         self.camera.position = self.position;

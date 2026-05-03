@@ -149,8 +149,6 @@ impl InputManager {
             let joy = self.joystick.output();
             // 屏幕坐标系 Y 向下为正，游戏坐标系 Y 向前为正
             move_vec = Vec2::new(joy.x, -joy.y);
-            vw_core::flow_store!("joy_raw", [joy.x, joy.y]);
-            vw_core::flow_assert!("摇杆活跃时move_vec应非零", move_vec != Vec2::ZERO, "move_vec={:.2?} joy={:.2?}", move_vec, joy);
         }
 
         // 键盘对角线归一化（保证键盘斜走速度不超标）
@@ -227,14 +225,10 @@ impl InputManager {
             self.keys_pressed.insert(key);
         }
         self.keys_down.insert(key);
-        vw_core::trace_log::flow_begin();
     }
 
     fn release_key(&mut self, key: KeyCode) {
         self.keys_down.remove(&key);
-        if self.keys_down.is_empty() {
-            vw_core::trace_log::flow_end();
-        }
     }
 
     fn on_touch(&mut self, touch: &winit::event::Touch) {
@@ -255,9 +249,6 @@ impl InputManager {
                     phys_y
                 );
                 let captured = self.joystick.on_touch_start(touch.id, pos);
-                if captured {
-                    vw_core::trace_log::flow_begin();
-                }
                 log::info!(
                     "[JoystickDebug] on_touch_start id={} pos=({:.0},{:.0}) center=({:.0},{:.0}) radius={:.0} captured={}",
                     touch.id, pos.x, pos.y,
