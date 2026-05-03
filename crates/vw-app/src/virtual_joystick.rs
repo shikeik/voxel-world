@@ -99,6 +99,11 @@ impl VirtualJoystick {
         self.touch_id.is_some()
     }
 
+    /// 当前绑定的触摸 ID（None = 未激活）。
+    pub fn active_touch_id(&self) -> Option<u64> {
+        self.touch_id
+    }
+
     /// 当前输出向量（-1~1，已应用死区）。
     ///
     /// x 正 = 右，x 负 = 左

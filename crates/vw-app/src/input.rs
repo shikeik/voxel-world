@@ -190,6 +190,17 @@ impl InputManager {
         &self.joystick
     }
 
+    /// 检查指定触摸 ID 是否已被输入层认领（摇杆或滑屏转视角）。
+    pub fn is_touch_claimed(&self, id: u64) -> bool {
+        self.joystick.active_touch_id() == Some(id)
+            || self.look_touch.map(|lt| lt.id) == Some(id)
+    }
+
+    /// 强制清除滑屏转视角追踪（用于 UI 优先场景）。
+    pub fn clear_look_touch(&mut self) {
+        self.look_touch = None;
+    }
+
     pub fn touch_debug(&self) -> &TouchDebug {
         &self.touch_debug
     }

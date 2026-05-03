@@ -128,6 +128,8 @@ pub struct App {
     last_exclusive_video_mode: Option<(u32, u32, u32)>,
     windowed_size: Option<PhysicalSize<u32>>,
     windowed_position: Option<winit::dpi::PhysicalPosition<i32>>,
+    #[cfg(target_os = "android")]
+    android_surface_needs_reconfig: bool,
 
     // Android 应用句柄（用于 JNI 调用）
     #[cfg(target_os = "android")]
@@ -172,6 +174,8 @@ impl App {
             last_exclusive_video_mode: None,
             windowed_size: None,
             windowed_position: None,
+            #[cfg(target_os = "android")]
+            android_surface_needs_reconfig: false,
             #[cfg(target_os = "android")]
             android_app: None,
             safe_insets: [0.0; 4],
@@ -327,23 +331,50 @@ impl App {
 impl ApplicationHandler for App {
     #[allow(unused_variables)]
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        // Desktop/Web：已在 new_async 中初始化。
-        // Android：首次 resumed 时延迟初始化（生命周期变化时可能会多次触发）。
         #[cfg(target_os = "android")]
-        self.try_android_init(event_loop);
+        {
+            if self.window.is_some() && self.android_surface_needs_reconfig {
+                if let (Some(renderer), Some(window)) = (&mut self.renderer, &self.window) {
+                    renderer.resize(window.inner_size());
+                    log::info!("[Android] resumed, surface reconfigured");
+                }
+                self.android_surface_needs_reconfig = false;
+            } else {
+                self.try_android_init(event_loop);
+            }
+        }
+    }
+
+    fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
+        #[cfg(target_os = "android")]
+        {
+            self.android_surface_needs_reconfig = true;
+            log::info!("[Android] suspended, surface will need reconfig");
+        }
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         // egui 优先消费事件
         if let Some(egui_winit) = &mut self.egui_winit {
             if let Some(window) = &self.window {
+                // Android 触摸事件：已被认领的优先给 input_manager，避免被 UI 截断
+                if let WindowEvent::Touch(touch) = &event {
+                    if self.input_manager.is_touch_claimed(touch.id) {
+                        self.input_manager.on_window_event(&event);
+                        if matches!(touch.phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+                            let _ = egui_winit.on_window_event(window, &event);
+                        }
+                        return;
+                    }
+                }
+
                 let response = egui_winit.on_window_event(window, &event);
                 // 键盘事件始终透传给游戏输入层（egui 焦点残留会导致 WASD 失效）
                 if matches!(event, WindowEvent::KeyboardInput { .. }) {
                     self.input_manager.on_window_event(&event);
                 }
 
-                // Android 触摸事件：检查是否在 UI 区域，打印调试信息
+                // Android 触摸事件处理
                 if let WindowEvent::Touch(touch) = &event {
                     let scale_factor = window.scale_factor() as f32;
                     let egui_pos = egui::pos2(
@@ -365,21 +396,30 @@ impl ApplicationHandler for App {
                         in_ui
                     );
 
-                    // 如果 egui 消费了事件，但触摸结束，仍要通知 input_manager 清除
-                    if response.consumed {
-                        if matches!(touch.phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+                    match touch.phase {
+                        TouchPhase::Started => {
+                            // 先给 input_manager 捕获摇杆
+                            self.input_manager.on_window_event(&event);
+                            if self.input_manager.is_touch_claimed(touch.id) {
+                                return;
+                            }
+                            if response.consumed || in_ui {
+                                // 按在 UI 上，清除 look_touch 避免后续滑屏冲突
+                                self.input_manager.clear_look_touch();
+                                return;
+                            }
+                        }
+                        TouchPhase::Moved => {
+                            if response.consumed || in_ui {
+                                return;
+                            }
                             self.input_manager.on_window_event(&event);
                         }
-                        return;
-                    }
-
-                    // 如果触摸在 UI 区域，不传给 input_manager（但 Ended 需要清除）
-                    if in_ui {
-                        if matches!(touch.phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+                        TouchPhase::Ended | TouchPhase::Cancelled => {
                             self.input_manager.on_window_event(&event);
                         }
-                        return;
                     }
+                    return;
                 } else if response.consumed {
                     return;
                 }
