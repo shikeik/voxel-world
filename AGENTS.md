@@ -257,6 +257,12 @@ adb pull /sdcard/screenshot.png ./target/screenshot.png
 
 # 强制停止
 adb shell am force-stop rust.vw_android
+
+# 一键编译安装启动（默认 debug）
+scripts\run-android.bat
+
+# release 模式
+scripts\run-android.bat release
 ```
 
 ---
@@ -266,3 +272,5 @@ adb shell am force-stop rust.vw_android
 - `docs/需求/voxel-world-architecture.md`：完整架构方案（含未来 Phase 2~5 的路线图）。
 - `docs/教程/三端开发工作流.md`：日常开发循环、无线 adb 配置、常见问题排查。
 - `TODO.md`：当前待办事项与已完成功能清单（中文）。
+
+
