@@ -618,20 +618,22 @@ fn draw_ui(
         *settings_open = !*settings_open;
         if *settings_open {
             game_state.cursor_locked = false;
-            log::info!("[展开] settings 面板拉出，光标解锁");
+            log::info!("[展开] settings 面板从右侧拉出，光标解锁");
         } else {
             game_state.cursor_locked = true;
-            log::info!("[收起] settings 面板推回，光标锁定");
+            log::info!("[收起] settings 面板从右侧推回，光标锁定");
         }
     }
 
-    // 设置侧边面板（带动画从左侧滑出）
+    // 设置侧边面板（带动画从右侧滑入）
     {
-        let screen_h = ctx.screen_rect().height();
+        let screen = ctx.screen_rect();
+        let screen_w = screen.width();
+        let screen_h = screen.height();
         let total_w = SETTINGS_PANEL_WIDTH;
         let margin = 12.0;
         let content_w = total_w - margin * 2.0;
-        let offset_x = -total_w + total_w * *settings_anim;
+        let offset_x = screen_w - total_w * *settings_anim;
         egui::Window::new("Settings")
             .collapsible(false)
             .title_bar(false)
@@ -656,12 +658,12 @@ fn draw_ui(
             });
     }
 
-    // 汉堡按钮（面板关闭/滑出动画时可见）
+    // 汉堡按钮（面板关闭/滑入动画时可见）
     const HAMBURGER_SHOW_THRESHOLD: f32 = 0.99;
-    const HAMBURGER_POS: [f32; 2] = [10.0, 10.0];
+    const HAMBURGER_POS: [f32; 2] = [-10.0, 10.0];
     if *settings_anim < HAMBURGER_SHOW_THRESHOLD {
         egui::Area::new("hamburger_btn".into())
-            .anchor(egui::Align2::LEFT_TOP, HAMBURGER_POS)
+            .anchor(egui::Align2::RIGHT_TOP, HAMBURGER_POS)
             .show(ctx, |ui| {
                 egui::Frame::dark_canvas(ui.style())
                     .fill(egui::Color32::from_rgba_premultiplied(30, 30, 30, 230))
@@ -676,9 +678,9 @@ fn draw_ui(
     }
 
     // HUD（监控信息）
-    const HUD_POS: [f32; 2] = [-10.0, 10.0];
+    const HUD_POS: [f32; 2] = [10.0, 10.0];
     egui::Area::new("hud_area".into())
-        .anchor(egui::Align2::RIGHT_TOP, HUD_POS)
+        .anchor(egui::Align2::LEFT_TOP, HUD_POS)
         .show(ctx, |ui| {
             egui::Frame::dark_canvas(ui.style())
                 .fill(egui::Color32::from_rgba_premultiplied(0, 0, 0, 200))
