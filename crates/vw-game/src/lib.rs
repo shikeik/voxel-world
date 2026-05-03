@@ -290,9 +290,9 @@ impl GameState {
             FrameRateMode::Fixed(fps) => format!("{} FPS", fps),
         };
         let vsync_str = if self.config.vsync {
-            "垂直同步开"
+            "VSync ON"
         } else {
-            "垂直同步关"
+            "VSync OFF"
         };
         let pos = self.camera_controller.position();
         format!(
