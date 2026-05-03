@@ -71,7 +71,7 @@ pub fn settings_contents(
     ui.separator();
     ui.horizontal(|ui| {
         ui.label("移动速度:");
-        ui.add(egui::Slider::new(&mut game_state.config.move_speed, 1.0..=30.0).text("方块/秒"));
+        ui.add(egui::Slider::new(&mut game_state.config.move_speed, 1.0..=30.0).text("blocks/s"));
     });
 
     // ---- 雾效距离 ----
@@ -99,11 +99,11 @@ pub fn settings_contents(
     });
     ui.horizontal(|ui| {
         ui.label("高度:");
-        ui.add(egui::Slider::new(&mut game_state.config.world_height_blocks, 32..=512).step_by(16.0).text("方块"));
+        ui.add(egui::Slider::new(&mut game_state.config.world_height_blocks, 32..=512).step_by(16.0).text("blocks"));
     });
     ui.horizontal(|ui| {
         ui.label("最大地形高度:");
-        ui.add(egui::Slider::new(&mut game_state.config.max_terrain_height, 16..=400).text("方块"));
+        ui.add(egui::Slider::new(&mut game_state.config.max_terrain_height, 16..=400).text("blocks"));
     });
     if ui.button("应用并重生成").clicked() {
         game_state.start_regenerate(game_state.world_type);

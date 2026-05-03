@@ -237,10 +237,10 @@ impl App {
             window.set_cursor_grab(CursorGrabMode::None)
         };
         match grab_result {
-            Ok(()) => log::info!("[光标] 捕获={:?} 可见={}",
+            Ok(()) => log::info!("[cursor] grab={:?} visible={}",
                 if game_state.cursor_locked { "Locked/Confined" } else { "None" },
                 !game_state.cursor_locked),
-            Err(e) => log::warn!("[光标] 捕获失败: {:?}", e),
+            Err(e) => log::warn!("[cursor] grab FAILED: {:?}", e),
         }
         window.set_cursor_visible(!game_state.cursor_locked);
     }
@@ -297,7 +297,7 @@ impl ApplicationHandler for App {
                 event_loop.exit();
             }
             WindowEvent::Resized(new_size) => {
-                log::info!("[调试] 尺寸变化: ({},{})", new_size.width, new_size.height);
+                log::info!("[DEBUG] Resized: ({},{})", new_size.width, new_size.height);
                 if new_size.width > 0 && new_size.height > 0 {
                     if let Some(renderer) = &mut self.renderer {
                         renderer.resize(*new_size);
@@ -649,9 +649,10 @@ fn draw_ui(
                 .corner_radius(8.0)
                 .inner_margin(12.0)
                 .show(ui, |ui| {
-                    ui.colored_label(
-                        egui::Color32::YELLOW,
-                        format!("FPS: {} / {:.0}", real_fps, game_state.fps_display),
+                    ui.label(
+                        egui::RichText::new(format!("FPS: {} / {:.0}", real_fps, game_state.fps_display))
+                            .color(egui::Color32::YELLOW)
+                            .size(10.0),
                     );
                     ui.label(
                         egui::RichText::new(format!(
@@ -660,7 +661,8 @@ fn draw_ui(
                             game_state.camera().position[1],
                             game_state.camera().position[2]
                         ))
-                        .color(egui::Color32::WHITE),
+                        .color(egui::Color32::WHITE)
+                        .size(10.0),
                     );
                     ui.label(
                         egui::RichText::new(format!(
@@ -668,11 +670,13 @@ fn draw_ui(
                             game_state.yaw().to_degrees(),
                             game_state.pitch().to_degrees()
                         ))
-                        .color(egui::Color32::WHITE),
+                        .color(egui::Color32::WHITE)
+                        .size(10.0),
                     );
                     ui.label(
                         egui::RichText::new(format!("Chunks: {}", game_state.chunks.len()))
-                            .color(egui::Color32::WHITE),
+                            .color(egui::Color32::WHITE)
+                            .size(10.0),
                     );
 
                     // Android 触摸调试信息
@@ -682,7 +686,7 @@ fn draw_ui(
                         ui.label(egui::RichText::new(format!(
                             "Screen: egui=({:.0},{:.0})",
                             screen.width(), screen.height()
-                        )).color(egui::Color32::LIGHT_BLUE));
+                        )).color(egui::Color32::LIGHT_BLUE).size(10.0));
 
                         let touch = input_manager.touch_debug();
                         if touch.active {
@@ -691,13 +695,13 @@ fn draw_ui(
                             ui.label(egui::RichText::new(format!(
                                 "Touch: phys=({:.0},{:.0}) egui=({:.0},{:.0})",
                                 touch.phys_x, touch.phys_y, egui_x, egui_y
-                            )).color(egui::Color32::LIGHT_GREEN));
+                            )).color(egui::Color32::LIGHT_GREEN).size(10.0));
                             ui.label(egui::RichText::new(format!(
                                 "Circle: anchor=LEFT_BOTTOM local=({:.0},{:.0})",
                                 egui_x, egui_y
-                            )).color(egui::Color32::LIGHT_GRAY));
+                            )).color(egui::Color32::LIGHT_GRAY).size(10.0));
                         } else {
-                            ui.label(egui::RichText::new("Touch: (released)").color(egui::Color32::GRAY));
+                            ui.label(egui::RichText::new("Touch: (released)").color(egui::Color32::GRAY).size(10.0));
                         }
                     }
                 });
