@@ -16,6 +16,7 @@ mod error;
 pub use error::RendererError;
 
 mod chunk_renderer;
+mod gizmos;
 mod line_geometry;
 mod line_renderer;
 mod shadow_renderer;
@@ -82,6 +83,9 @@ pub struct WgpuRenderer {
     // 世界高度（用于 chunk 边界线贯通高度）
     world_height_blocks: i32,
 
+    // Gizmos 渲染系统
+    gizmos: gizmos::Gizmos,
+
     // 帧渲染统计
     frame_draw_calls: usize,
     frame_triangles: usize,
@@ -119,6 +123,8 @@ struct CameraUniform {
     block_scale: f32,
     screen_size: [f32; 2],
     _pad: [f32; 2],
+    view: [[f32; 4]; 4],
+    proj: [[f32; 4]; 4],
 }
 
 #[repr(C)]
@@ -501,6 +507,8 @@ impl WgpuRenderer {
             surface_format,
         );
 
+        let gizmos = gizmos::Gizmos::new(&device, &camera_bind_group_layout, surface_format);
+
         Ok(Self {
             instance,
             surface: Some(surface),
@@ -538,6 +546,8 @@ impl WgpuRenderer {
             fog_far,
             block_render_scale: 1.0,
             world_height_blocks: 128,
+
+            gizmos,
 
             frame_draw_calls: 0,
             frame_triangles: 0,
@@ -622,12 +632,15 @@ impl WgpuRenderer {
 
         // 更新 camera uniform
         let vp = self.build_view_proj_matrix(&scaled_camera);
+        let (view, proj) = self.build_view_and_proj(&scaled_camera);
         let camera_uniform = CameraUniform {
             view_proj: vp,
             position: scaled_camera.position,
             block_scale: self.block_render_scale,
             screen_size: [self.config.width as f32, self.config.height as f32],
             _pad: [0.0; 2],
+            view: view.to_cols_array_2d(),
+            proj: proj.to_cols_array_2d(),
         };
         self.queue.write_buffer(
             &self.camera_buffer,
@@ -694,6 +707,9 @@ impl WgpuRenderer {
 
             self.line_pass(&mut render_pass, &scaled_camera);
             // line_pass 的 draw 调用也计入统计（在 line_pass 内部累加）
+
+            self.gizmos.render(&mut render_pass, &self.queue, &self.camera_bind_group);
+            self.gizmos.clear();
         }
     }
 
@@ -804,7 +820,20 @@ impl WgpuRenderer {
         }
     }
 
+    pub fn gizmos(&self) -> &gizmos::Gizmos {
+        &self.gizmos
+    }
+
+    pub fn gizmos_mut(&mut self) -> &mut gizmos::Gizmos {
+        &mut self.gizmos
+    }
+
     fn build_view_proj_matrix(&self, camera: &Camera) -> [[f32; 4]; 4] {
+        let (view, proj) = self.build_view_and_proj(camera);
+        (proj * view).to_cols_array_2d()
+    }
+
+    fn build_view_and_proj(&self, camera: &Camera) -> (glam::Mat4, glam::Mat4) {
         use glam::{Mat4, Vec3};
 
         let eye = Vec3::from_array(camera.position);
@@ -819,6 +848,6 @@ impl WgpuRenderer {
             camera.far,
         );
 
-        (proj * view).to_cols_array_2d()
+        (view, proj)
     }
 }

@@ -472,6 +472,15 @@ impl ApplicationHandler for App {
                             renderer.set_show_chunk_boundaries(!renderer.show_chunk_boundaries());
                         }
                     }
+                    // 2 切换固定大小立方体显示/隐藏
+                    if code == WinitKeyCode::Digit2
+                        && key_event.state == ElementState::Pressed
+                        && !key_event.repeat
+                    {
+                        if let Some(renderer) = &mut self.renderer {
+                            renderer.gizmos_mut().toggle();
+                        }
+                    }
                     // Tab 键在 egui 内部监听（此处被 egui_winit 消费，走不到）
                 }
                 self.input_manager.on_window_event(&event);
@@ -610,6 +619,19 @@ impl App {
                 .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                     label: Some("render_encoder"),
                 });
+
+        // 0. Gizmos 演示场景：仅保留一个屏幕固定大小的实心立方体
+        if renderer.gizmos().show() {
+            let g = renderer.gizmos_mut();
+            use glam::{Vec3, Quat};
+            let s = game_state.config.block_render_scale;
+            g.draw_fixed_cube(
+                Vec3::new(0.0, 2.0, 0.0) * s,
+                Quat::from_euler(glam::EulerRot::YXZ, 0.3, 0.4, 0.0),
+                40.0, // 屏幕上固定 40 像素大小
+                [1.0, 1.0, 1.0],
+            );
+        }
 
         // 1. 世界渲染（阴影 + 主渲染）
         renderer.set_focus_block(game_state.focus_block);
@@ -904,6 +926,14 @@ fn draw_ui(
                             game_state.pitch().to_degrees(),
                         ))
                         .color(egui::Color32::WHITE)
+                        .size(DEFAULT_HUD_FONT_SIZE),
+                    );
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "Gizmos: {} (按 2 切换)",
+                            if renderer.gizmos().show() { "显示" } else { "隐藏" }
+                        ))
+                        .color(egui::Color32::LIGHT_BLUE)
                         .size(DEFAULT_HUD_FONT_SIZE),
                     );
                     if let Some(fb) = game_state.focus_block {
