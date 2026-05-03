@@ -13,7 +13,7 @@ strip = "strip"
 label = "Voxel World"
 fullscreen = true
 
-[package.metadata.android.signing.debug]
+[package.metadata.android.signing.dev]
 path = "app-release.jks"
 keystore_password = "123789456"
 
