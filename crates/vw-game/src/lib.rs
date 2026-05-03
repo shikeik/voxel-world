@@ -134,6 +134,8 @@ pub struct GameConfig {
     pub max_terrain_height: i32,
     /// 基础移动速度（单位：blocks/s）
     pub move_speed: f32,
+    /// 交互距离（DDA 射线最大检测距离，单位：blocks）
+    pub raycast_max_dist: f32,
     /// 窗口显示模式
     pub window_mode: WindowMode,
     /// 独占全屏时使用的分辨率 (width, height, refresh_rate_millihertz)
@@ -155,6 +157,7 @@ impl Default for GameConfig {
             world_height_blocks: 128,
             max_terrain_height: 96,
             move_speed: 8.0,
+            raycast_max_dist: 6.0,
             window_mode: WindowMode::Windowed,
             exclusive_video_mode: None,
         }
@@ -358,7 +361,7 @@ impl GameState {
         // ---- DDA 射线检测焦点方块 ----
         self.focus_block = self
             .camera_controller
-            .raycast_focus(&self.chunks, crate::camera::RAYCAST_MAX_DIST);
+            .raycast_focus(&self.chunks, self.config.raycast_max_dist);
 
         // ---- 性能统计惰性刷新（体素数 + 非空 chunk 数） ----
         self.perf_stats.refresh_voxel_stats(&self.chunks);

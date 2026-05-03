@@ -130,6 +130,13 @@ pub fn settings_contents(
         }
     }
 
+    // ---- 交互距离 ----
+    ui.separator();
+    ui.horizontal(|ui| {
+        ui.label("交互距离:");
+        ui.add(egui::Slider::new(&mut game_state.config.raycast_max_dist, 2.0..=200.0).text("blocks"));
+    });
+
     // ---- 雾效距离 ----
     ui.separator();
     ui.label(egui::RichText::new("雾效:").color(egui::Color32::WHITE));

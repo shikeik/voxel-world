@@ -16,8 +16,9 @@ const DEFAULT_FAR: f32 = 1000.0;
 const MAX_PITCH_DEG: f32 = 89.0;
 /// 方向向量归一化 epsilon。
 const DIR_EPSILON: f32 = 0.001;
-/// DDA 射线最大检测距离（blocks）。
-pub const RAYCAST_MAX_DIST: f32 = 6.0;
+/// DDA 射线最大检测距离的默认值（blocks）。
+/// 实际运行时值由 `GameConfig.raycast_max_dist` 控制。
+pub const RAYCAST_MAX_DIST_DEFAULT: f32 = 6.0;
 
 pub struct CameraController {
     pub camera: Camera,
