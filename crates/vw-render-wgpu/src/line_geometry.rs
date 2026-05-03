@@ -61,36 +61,32 @@ fn vs_main(in: VertexInput) -> VertexOutput {
     let a = camera.view_proj * vec4<f32>(in.position, 1.0);
     let b = camera.view_proj * vec4<f32>(in.neighbor, 1.0);
 
-    // 屏幕空间方向（NDC 空间）
-    let a2 = a.xy / a.w;
-    let b2 = b.xy / b.w;
-    let dir = b2 - a2;
-    let len = length(dir);
+    // NDC 空间坐标
+    let a_ndc = a.xy / a.w;
+    let b_ndc = b.xy / b.w;
+    let dir_ndc = b_ndc - a_ndc;
+
+    // 在屏幕空间计算方向和法向（NDC 空间非均匀，需考虑宽高比）
+    let dir_screen = dir_ndc * camera.screen_size * 0.5;
+    let dir_screen_len = length(dir_screen);
 
     var out: VertexOutput;
-    if (len < 0.0001) {
+    if (dir_screen_len < 0.0001) {
         // 退化线段，不扩展
         out.clip_position = a;
         out.color = in.color;
         return out;
     }
 
-    let ndc_dir = dir / len;
-    let ndc_normal = vec2<f32>(-ndc_dir.y, ndc_dir.x);
+    let dir_screen_unit = dir_screen / dir_screen_len;
+    let screen_normal = vec2<f32>(-dir_screen_unit.y, dir_screen_unit.x);
 
     // 固定像素宽度（2.0 像素）
     let pixel_width = 2.0;
-    // NDC 法向转到屏幕空间并归一化，确保各向同性
-    let screen_normal = ndc_normal * camera.screen_size * 0.5;
-    let screen_normal_len = length(screen_normal);
-    var ndc_offset = vec2<f32>(0.0, 0.0);
-    if (screen_normal_len > 0.0001) {
-        let screen_normal_unit = screen_normal / screen_normal_len;
-        let screen_offset = screen_normal_unit * pixel_width * 0.5 * in.side;
-        ndc_offset = screen_offset / camera.screen_size * 2.0;
-    }
+    let screen_offset = screen_normal * pixel_width * 0.5 * in.side;
+    let ndc_offset = screen_offset / camera.screen_size * 2.0;
 
-    out.clip_position = vec4<f32>(a.xy + ndc_offset * a.w, a.z, a.w);
+    out.clip_position = vec4<f32>((a_ndc + ndc_offset) * a.w, a.z, a.w);
     out.color = in.color;
     return out;
 }
