@@ -12,6 +12,9 @@ use std::collections::HashMap;
 use vw_render_api::{Camera, ChunkHandle};
 use winit::window::Window;
 
+mod error;
+pub use error::RendererError;
+
 mod line_geometry;
 mod shadow_renderer;
 mod line_renderer;
@@ -135,14 +138,20 @@ impl LightUniform {
 
 impl WgpuRenderer {
     /// 异步初始化 wgpu。在同步上下文中可用 `pollster::block_on` 调用。
-    pub async fn new(window: std::sync::Arc<Window>, fog_near: f32, fog_far: f32) -> Self {
+    pub async fn new(
+        window: std::sync::Arc<Window>,
+        fog_near: f32,
+        fog_far: f32,
+    ) -> Result<Self, RendererError> {
         let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
             backends: wgpu::Backends::all(),
             ..Default::default()
         });
 
         let size = window.inner_size();
-        let surface = instance.create_surface(window).unwrap();
+        let surface = instance
+            .create_surface(window)
+            .map_err(RendererError::SurfaceCreate)?;
 
         let adapter = instance
             .request_adapter(&wgpu::RequestAdapterOptions {
@@ -151,7 +160,7 @@ impl WgpuRenderer {
                 ..Default::default()
             })
             .await
-            .expect("Failed to find suitable GPU adapter");
+            .ok_or(RendererError::AdapterNotFound)?;
 
         let mut limits = wgpu::Limits::default();
         limits.max_texture_dimension_2d = adapter.limits().max_texture_dimension_2d;
@@ -167,7 +176,7 @@ impl WgpuRenderer {
                 None,
             )
             .await
-            .expect("Failed to create wgpu device");
+            .map_err(RendererError::DeviceRequestFailed)?;
 
         let surface_caps = surface.get_capabilities(&adapter);
         let surface_format = surface_caps
@@ -471,7 +480,7 @@ impl WgpuRenderer {
         let (depth_texture, depth_view) = Self::create_depth_texture(&device, &config);
         let colored_line_pipeline = line_renderer::create_colored_line_pipeline(&device, &camera_bind_group_layout, surface_format);
 
-        Self {
+        Ok(Self {
             surface,
             device,
             queue,
@@ -503,7 +512,7 @@ impl WgpuRenderer {
             sun_direction: DEFAULT_SUN_DIRECTION,
             fog_near,
             fog_far,
-        }
+        })
     }
 
     /// 窗口大小变化时调用。

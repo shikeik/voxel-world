@@ -167,7 +167,9 @@ impl App {
 
     async fn init_async(&mut self, window: Arc<Window>) {
         let config = GameConfig::default();
-        let mut renderer = WgpuRenderer::new(window.clone(), config.fog_near, config.fog_far).await;
+        let mut renderer = WgpuRenderer::new(window.clone(), config.fog_near, config.fog_far)
+            .await
+            .expect("Failed to initialize renderer");
         let surface_format = renderer.surface_format();
         let mut game_state = GameState::new(config);
 
