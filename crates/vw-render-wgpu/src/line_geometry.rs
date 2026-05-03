@@ -190,29 +190,31 @@ pub fn thick_wireframe_cube(origin: [f32; 3], size: f32, color: [f32; 3]) -> Vec
 }
 
 /// 生成 chunk 四个侧面的方块网格线（仅侧面，填充粗线）。
+/// `size` 为缩放后的 chunk 总尺寸，网格按 `CHUNK_SIZE` 等分。
 pub fn chunk_side_grid_lines(origin: [f32; 3], size: f32, color: [f32; 3]) -> Vec<LineVertex> {
     let [ox, oy, oz] = origin;
     let s = size;
     let n = vw_core::CHUNK_SIZE;
+    let step = s / n as f32;
     let mut lines: Vec<([f32; 3], [f32; 3])> = Vec::new();
 
     for i in 0..=n {
-        let t = i as f32;
+        let t = i as f32 * step;
         lines.push(([ox, oy + t, oz], [ox, oy + t, oz + s]));
         lines.push(([ox, oy, oz + t], [ox, oy + s, oz + t]));
     }
     for i in 0..=n {
-        let t = i as f32;
+        let t = i as f32 * step;
         lines.push(([ox + s, oy + t, oz], [ox + s, oy + t, oz + s]));
         lines.push(([ox + s, oy, oz + t], [ox + s, oy + s, oz + t]));
     }
     for i in 0..=n {
-        let t = i as f32;
+        let t = i as f32 * step;
         lines.push(([ox + t, oy, oz], [ox + t, oy + s, oz]));
         lines.push(([ox, oy + t, oz], [ox + s, oy + t, oz]));
     }
     for i in 0..=n {
-        let t = i as f32;
+        let t = i as f32 * step;
         lines.push(([ox + t, oy, oz + s], [ox + t, oy + s, oz + s]));
         lines.push(([ox, oy + t, oz + s], [ox + s, oy + t, oz + s]));
     }
