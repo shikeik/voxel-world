@@ -60,16 +60,18 @@ pub struct WgpuRenderer {
     shadow_map_bind_group: wgpu::BindGroup,
     shadow_pipeline: wgpu::RenderPipeline,
 
-    // 彩色线框管线（chunk 边界 + 网格 + 坐标轴 + 焦点方块）
+    // 彩色线框管线（chunk 边界 + 焦点方块）
     colored_line_pipeline: wgpu::RenderPipeline,
     show_chunk_boundaries: bool,
-    // Chunk 边界（轮廓 + 侧面网格 + 坐标轴）
+    // Chunk 边界（四角红柱 + 侧面黄蓝竖线 + 水平黄线）
     chunk_lines_buffer: Option<wgpu::Buffer>,
-    chunk_lines_vertex_count: u32,
+    chunk_lines_index_buffer: Option<wgpu::Buffer>,
+    chunk_lines_index_count: u32,
     last_boundary_chunk: Option<(i32, i32, i32)>,
     // 焦点方块线框
     focus_block_buffer: Option<wgpu::Buffer>,
-    focus_block_vertex_count: u32,
+    focus_block_index_buffer: Option<wgpu::Buffer>,
+    focus_block_index_count: u32,
     last_focus_block: Option<[i32; 3]>,
     // 日夜循环
     sun_direction: [f32; 3],
@@ -77,6 +79,8 @@ pub struct WgpuRenderer {
     fog_far: f32,
     // 方块渲染缩放
     block_render_scale: f32,
+    // 世界高度（用于 chunk 边界线贯通高度）
+    world_height_blocks: i32,
 
     // 帧渲染统计
     frame_draw_calls: usize,
@@ -113,6 +117,8 @@ struct CameraUniform {
     view_proj: [[f32; 4]; 4],
     position: [f32; 3],
     block_scale: f32,
+    screen_size: [f32; 2],
+    _pad: [f32; 2],
 }
 
 #[repr(C)]
@@ -520,15 +526,18 @@ impl WgpuRenderer {
             colored_line_pipeline,
             show_chunk_boundaries: false,
             chunk_lines_buffer: None,
-            chunk_lines_vertex_count: 0,
+            chunk_lines_index_buffer: None,
+            chunk_lines_index_count: 0,
             last_boundary_chunk: None,
             focus_block_buffer: None,
-            focus_block_vertex_count: 0,
+            focus_block_index_buffer: None,
+            focus_block_index_count: 0,
             last_focus_block: None,
             sun_direction: DEFAULT_SUN_DIRECTION,
             fog_near,
             fog_far,
             block_render_scale: 1.0,
+            world_height_blocks: 128,
 
             frame_draw_calls: 0,
             frame_triangles: 0,
@@ -617,6 +626,8 @@ impl WgpuRenderer {
             view_proj: vp,
             position: scaled_camera.position,
             block_scale: self.block_render_scale,
+            screen_size: [self.config.width as f32, self.config.height as f32],
+            _pad: [0.0; 2],
         };
         self.queue.write_buffer(
             &self.camera_buffer,
@@ -778,7 +789,18 @@ impl WgpuRenderer {
             self.block_render_scale = scale;
             // scale 变化后，线框缓冲需要重建
             self.chunk_lines_buffer = None;
+            self.chunk_lines_index_buffer = None;
             self.focus_block_buffer = None;
+            self.focus_block_index_buffer = None;
+        }
+    }
+
+    /// 设置世界高度（用于 chunk 边界线贯通高度）。
+    pub fn set_world_height_blocks(&mut self, height: i32) {
+        if self.world_height_blocks != height {
+            self.world_height_blocks = height;
+            self.chunk_lines_buffer = None;
+            self.chunk_lines_index_buffer = None;
         }
     }
 
