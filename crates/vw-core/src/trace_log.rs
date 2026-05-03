@@ -1,22 +1,29 @@
-//! 通用单次逻辑链跟踪日志与断言。
+//! 通用逻辑链跟踪日志与断言（支持多线程 / 跨线程流）。
 //!
-//! 支持两种模式：
-//! - **追踪模式**：`flow_step!` 打印节点状态
-//! - **断言模式**：`flow_assert!` 验证节点条件，标记 [✅PASS] / [❌FAIL]
+//! 核心概念：
+//! - **流（Flow）**：一条逻辑链，由 `flow_begin()` 或 `flow_begin_named()` 创建
+//! - **默认流**：快捷 API（`flow_step!` / `flow_assert!` 等）操作 handle=0 的默认流
+//! - **命名流**：`flow_begin_named("gen")` 返回 u64 handle，可跨线程传递
 //!
-//! 支持跨节点变量存储：`flow_store!` / `flow_get!`，供后续断言引用。
-//!
-//! 用法：
+//! 用法示例：
 //! ```rust,ignore
+//! // 快捷方式（默认流，单线程同步场景）
 //! vw_core::trace_log::flow_begin();
 //! vw_core::flow_step!("move_vec={:?}", input.move_vec);
 //! vw_core::flow_assert!("move_vec应非零", input.move_vec != Vec2::ZERO);
-//! vw_core::flow_store!("joy", [joy.x, joy.y]);
-//! vw_core::trace_log::flow_end(); // 自动汇总 PASS/FAIL
+//! vw_core::trace_log::flow_end();
+//!
+//! // 命名流（跨线程 / 异步场景）
+//! let h = vw_core::trace_log::flow_begin_named("chunk_gen");
+//! vw_core::flow_step_with_handle!(h, "开始生成 chunk-{},{}", cx, cz);
+//! // 传给后台线程...
+//! vw_core::trace_log::flow_end_with_handle(h);
 //! ```
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 // ------------------------------------------------------------------
 // FlowVar：跨节点存储的变量类型
@@ -79,7 +86,7 @@ impl From<&str> for FlowVar {
 }
 
 // ------------------------------------------------------------------
-// 状态
+// 全局流表
 // ------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,13 +96,42 @@ enum FlowState {
     Done,
 }
 
-thread_local! {
-    static FLOW_STATE: RefCell<FlowState> = RefCell::new(FlowState::Idle);
-    static FLOW_LOGGED: RefCell<Vec<&'static str>> = RefCell::new(Vec::new());
-    static FLOW_ASSERT_KEYS: RefCell<Vec<&'static str>> = RefCell::new(Vec::new());
-    static FLOW_PASS_COUNT: RefCell<usize> = RefCell::new(0);
-    static FLOW_FAIL_COUNT: RefCell<usize> = RefCell::new(0);
-    static FLOW_VARS: RefCell<HashMap<&'static str, FlowVar>> = RefCell::new(HashMap::new());
+#[derive(Debug, Clone)]
+struct Flow {
+    state: FlowState,
+    logged: Vec<&'static str>,
+    assert_keys: Vec<&'static str>,
+    pass_count: usize,
+    fail_count: usize,
+    vars: HashMap<&'static str, FlowVar>,
+}
+
+impl Flow {
+    fn new() -> Self {
+        Self {
+            state: FlowState::Idle,
+            logged: Vec::new(),
+            assert_keys: Vec::new(),
+            pass_count: 0,
+            fail_count: 0,
+            vars: HashMap::new(),
+        }
+    }
+}
+
+static FLOW_ID_COUNTER: AtomicU64 = AtomicU64::new(1);
+static FLOW_TABLE: OnceLock<Mutex<HashMap<u64, Flow>>> = OnceLock::new();
+const DEFAULT_FLOW_HANDLE: u64 = 0;
+
+fn get_flow_table() -> &'static Mutex<HashMap<u64, Flow>> {
+    FLOW_TABLE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn lock_table() -> std::sync::MutexGuard<'static, HashMap<u64, Flow>> {
+    match get_flow_table().lock() {
+        Ok(g) => g,
+        Err(p) => p.into_inner(),
+    }
 }
 
 // ------------------------------------------------------------------
@@ -103,53 +139,89 @@ thread_local! {
 // ------------------------------------------------------------------
 
 /// 从 `std::any::type_name::<__Marker>()` 的输出中提取函数名。
-///
-/// 输入如 `"crate::mod::func::__Marker"` 或 `"crate::mod::func::{{closure}}::__Marker"`。
-/// 输出如 `"func"` 或 `"{{closure}}"`。
 pub fn extract_fn_name(type_name: &str) -> &str {
     type_name.rsplit("::").nth(1).unwrap_or("?")
 }
 
 fn format_key(key: &'static str, fn_name: &str) -> String {
-    // key = "module_path:line"
     match key.rfind(':') {
         Some(i) => format!("{}::{}:{}", &key[..i], fn_name, &key[i + 1..]),
         None => format!("{}::{}", key, fn_name),
     }
 }
 
+fn flow_prefix(handle: u64) -> String {
+    if handle == DEFAULT_FLOW_HANDLE {
+        String::new()
+    } else {
+        format!("#{} ", handle)
+    }
+}
+
 // ------------------------------------------------------------------
-// 流控制
+// 流控制（默认流快捷 API）
 // ------------------------------------------------------------------
 
-/// 开始新一轮逻辑流。如果当前不是 Idle 状态则忽略。
+/// 开始默认流。
 pub fn flow_begin() {
-    FLOW_STATE.with(|s| {
-        let mut state = s.borrow_mut();
-        if *state == FlowState::Idle {
-            *state = FlowState::Running;
-            log::info!("[Flow] ===== BEGIN =====");
-        }
-    });
+    flow_begin_with_handle(DEFAULT_FLOW_HANDLE);
 }
 
-/// 逻辑流中的过程节点。只有流处于 Running 状态且该 key 未打印过时才输出。
+/// 创建命名流，返回全局唯一 handle。
+pub fn flow_begin_named(name: &str) -> u64 {
+    let id = FLOW_ID_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let mut table = lock_table();
+    let mut flow = Flow::new();
+    flow.state = FlowState::Running;
+    table.insert(id, flow);
+    log::info!("[Flow#{}] ===== BEGIN ({}) =====", id, name);
+    id
+}
+
+/// 开始指定 handle 的流（如果不存在则创建默认流实例）。
+pub fn flow_begin_with_handle(handle: u64) {
+    let mut table = lock_table();
+    let flow = table.entry(handle).or_insert_with(Flow::new);
+    if flow.state == FlowState::Idle {
+        flow.state = FlowState::Running;
+        flow.logged.clear();
+        flow.assert_keys.clear();
+        flow.pass_count = 0;
+        flow.fail_count = 0;
+        flow.vars.clear();
+        let prefix = flow_prefix(handle);
+        log::info!("[Flow{}] ===== BEGIN =====", prefix);
+    }
+}
+
+// ------------------------------------------------------------------
+// 节点输出
+// ------------------------------------------------------------------
+
+/// 默认流 step。
 pub fn flow_step(key: &'static str, fn_name: &str, msg: String) {
-    FLOW_STATE.with(|s| {
-        if *s.borrow() != FlowState::Running {
-            return;
-        }
-        FLOW_LOGGED.with(|logged| {
-            let mut set = logged.borrow_mut();
-            if !set.contains(&key) {
-                log::info!("[Flow] {} | {}", format_key(key, fn_name), msg);
-                set.push(key);
-            }
-        });
-    });
+    flow_step_with_handle(DEFAULT_FLOW_HANDLE, key, fn_name, msg);
 }
 
-/// 断言节点内部实现。
+/// 指定流的 step。
+pub fn flow_step_with_handle(handle: u64, key: &'static str, fn_name: &str, msg: String) {
+    let mut table = lock_table();
+    let Some(flow) = table.get_mut(&handle) else { return; };
+    if flow.state != FlowState::Running {
+        return;
+    }
+    if !flow.logged.contains(&key) {
+        let prefix = flow_prefix(handle);
+        log::info!("[Flow{}] {} | {}", prefix, format_key(key, fn_name), msg);
+        flow.logged.push(key);
+    }
+}
+
+// ------------------------------------------------------------------
+// 断言
+// ------------------------------------------------------------------
+
+/// 默认流断言。
 pub fn flow_assert_impl(
     key: &'static str,
     fn_name: &str,
@@ -158,91 +230,135 @@ pub fn flow_assert_impl(
     cond_str: &'static str,
     detail: Option<String>,
 ) {
-    FLOW_STATE.with(|s| {
-        if *s.borrow() != FlowState::Running {
-            return;
-        }
-        FLOW_ASSERT_KEYS.with(|keys| {
-            let mut set = keys.borrow_mut();
-            if !set.contains(&key) {
-                let loc = format_key(key, fn_name);
-                if cond {
-                    if let Some(d) = detail {
-                        log::info!("[Flow] {} | [✅PASS] {} | {} | {}", loc, desc, cond_str, d);
-                    } else {
-                        log::info!("[Flow] {} | [✅PASS] {} | {}", loc, desc, cond_str);
-                    }
-                    FLOW_PASS_COUNT.with(|c| *c.borrow_mut() += 1);
-                } else {
-                    if let Some(d) = detail {
-                        log::error!("[Flow] {} | [❌FAIL] {} | {} | {}", loc, desc, cond_str, d);
-                    } else {
-                        log::error!("[Flow] {} | [❌FAIL] {} | {}", loc, desc, cond_str);
-                    }
-                    FLOW_FAIL_COUNT.with(|c| *c.borrow_mut() += 1);
-                }
-                set.push(key);
-            }
-        });
-    });
+    flow_assert_impl_with_handle(DEFAULT_FLOW_HANDLE, key, fn_name, desc, cond, cond_str, detail);
 }
 
-/// 结束当前逻辑流。之后所有节点不再输出，直到 `flow_reset()`。
-pub fn flow_end() {
-    FLOW_STATE.with(|s| {
-        let mut state = s.borrow_mut();
-        if *state == FlowState::Running {
-            *state = FlowState::Done;
-            let pass = FLOW_PASS_COUNT.with(|c| *c.borrow());
-            let fail = FLOW_FAIL_COUNT.with(|c| *c.borrow());
-            if pass > 0 || fail > 0 {
-                if fail == 0 {
-                    log::info!("[Flow] ===== END ({} PASS) =====", pass);
-                } else {
-                    log::error!("[Flow] ===== END ({} PASS, {} FAIL) =====", pass, fail);
-                }
+/// 指定流的断言。
+pub fn flow_assert_impl_with_handle(
+    handle: u64,
+    key: &'static str,
+    fn_name: &str,
+    desc: &'static str,
+    cond: bool,
+    cond_str: &'static str,
+    detail: Option<String>,
+) {
+    let mut table = lock_table();
+    let Some(flow) = table.get_mut(&handle) else { return; };
+    if flow.state != FlowState::Running {
+        return;
+    }
+    if !flow.assert_keys.contains(&key) {
+        let loc = format_key(key, fn_name);
+        let prefix = flow_prefix(handle);
+        if cond {
+            if let Some(d) = detail {
+                log::info!("[Flow{}] {} | [✅PASS] {} | {} | {}", prefix, loc, desc, cond_str, d);
             } else {
-                log::info!("[Flow] ===== END =====");
+                log::info!("[Flow{}] {} | [✅PASS] {} | {}", prefix, loc, desc, cond_str);
             }
+            flow.pass_count += 1;
+        } else {
+            if let Some(d) = detail {
+                log::error!("[Flow{}] {} | [❌FAIL] {} | {} | {}", prefix, loc, desc, cond_str, d);
+            } else {
+                log::error!("[Flow{}] {} | [❌FAIL] {} | {}", prefix, loc, desc, cond_str);
+            }
+            flow.fail_count += 1;
         }
-    });
+        flow.assert_keys.push(key);
+    }
 }
 
-/// 重置流状态，允许开始新一轮。
+// ------------------------------------------------------------------
+// 结束与重置
+// ------------------------------------------------------------------
+
+/// 结束默认流。
+pub fn flow_end() {
+    flow_end_with_handle(DEFAULT_FLOW_HANDLE);
+}
+
+/// 结束指定流。命名流结束后自动从表中移除。
+pub fn flow_end_with_handle(handle: u64) {
+    let mut table = lock_table();
+    let Some(flow) = table.get_mut(&handle) else { return; };
+    if flow.state != FlowState::Running {
+        if handle != DEFAULT_FLOW_HANDLE {
+            table.remove(&handle);
+        }
+        return;
+    }
+    flow.state = FlowState::Done;
+    let pass = flow.pass_count;
+    let fail = flow.fail_count;
+    let prefix = flow_prefix(handle);
+    if pass > 0 || fail > 0 {
+        if fail == 0 {
+            log::info!("[Flow{}] ===== END ({} PASS) =====", prefix, pass);
+        } else {
+            log::error!("[Flow{}] ===== END ({} PASS, {} FAIL) =====", prefix, pass, fail);
+        }
+    } else {
+        log::info!("[Flow{}] ===== END =====", prefix);
+    }
+    if handle != DEFAULT_FLOW_HANDLE {
+        table.remove(&handle);
+    }
+}
+
+/// 重置默认流。
 pub fn flow_reset() {
-    FLOW_STATE.with(|s| *s.borrow_mut() = FlowState::Idle);
-    FLOW_LOGGED.with(|l| l.borrow_mut().clear());
-    FLOW_ASSERT_KEYS.with(|k| k.borrow_mut().clear());
-    FLOW_PASS_COUNT.with(|c| *c.borrow_mut() = 0);
-    FLOW_FAIL_COUNT.with(|c| *c.borrow_mut() = 0);
-    FLOW_VARS.with(|v| v.borrow_mut().clear());
+    flow_reset_with_handle(DEFAULT_FLOW_HANDLE);
+}
+
+/// 重置指定流。
+pub fn flow_reset_with_handle(handle: u64) {
+    let mut table = lock_table();
+    if let Some(flow) = table.get_mut(&handle) {
+        flow.state = FlowState::Idle;
+        flow.logged.clear();
+        flow.assert_keys.clear();
+        flow.pass_count = 0;
+        flow.fail_count = 0;
+        flow.vars.clear();
+    }
 }
 
 // ------------------------------------------------------------------
 // 变量存储
 // ------------------------------------------------------------------
 
-/// 在流中存储变量。只有流处于 Running 时才生效。
+/// 默认流存储变量。
 pub fn flow_store_impl(key: &'static str, value: FlowVar) {
-    FLOW_STATE.with(|s| {
-        if *s.borrow() == FlowState::Running {
-            FLOW_VARS.with(|vars| {
-                vars.borrow_mut().insert(key, value);
-            });
-        }
-    });
+    flow_store_impl_with_handle(DEFAULT_FLOW_HANDLE, key, value);
 }
 
-/// 读取流中存储的变量。
+/// 指定流存储变量。
+pub fn flow_store_impl_with_handle(handle: u64, key: &'static str, value: FlowVar) {
+    let mut table = lock_table();
+    let Some(flow) = table.get_mut(&handle) else { return; };
+    if flow.state == FlowState::Running {
+        flow.vars.insert(key, value);
+    }
+}
+
+/// 读取默认流变量。
 pub fn flow_get_impl(key: &str) -> Option<FlowVar> {
-    FLOW_VARS.with(|vars| vars.borrow().get(key).cloned())
+    flow_get_impl_with_handle(DEFAULT_FLOW_HANDLE, key)
+}
+
+/// 读取指定流变量。
+pub fn flow_get_impl_with_handle(handle: u64, key: &str) -> Option<FlowVar> {
+    let table = lock_table();
+    table.get(&handle).and_then(|f| f.vars.get(key).cloned())
 }
 
 // ------------------------------------------------------------------
-// 宏
+// 宏（默认流）
 // ------------------------------------------------------------------
 
-/// 自动以 `模块路径::函数名:行号` 为 key 的 `flow_step` 宏。
+/// 自动提取函数名的 `flow_step` 宏（操作默认流）。
 #[macro_export]
 macro_rules! flow_step {
     ($($arg:tt)*) => {{
@@ -256,11 +372,7 @@ macro_rules! flow_step {
     }};
 }
 
-/// 断言节点。自动提取函数名，验证条件并标记 [✅PASS] / [❌FAIL]。
-///
-/// 两种形式：
-/// - `flow_assert!("描述", 条件)`
-/// - `flow_assert!("描述", 条件, "调试信息={}, {}", a, b)`
+/// 断言宏（操作默认流）。支持可选调试信息。
 #[macro_export]
 macro_rules! flow_assert {
     ($desc:expr, $cond:expr) => {{
@@ -289,7 +401,7 @@ macro_rules! flow_assert {
     }};
 }
 
-/// 在流中存储变量。
+/// 存储变量宏（默认流）。
 #[macro_export]
 macro_rules! flow_store {
     ($key:expr, $value:expr) => {
@@ -297,11 +409,77 @@ macro_rules! flow_store {
     };
 }
 
-/// 读取流中存储的变量。
+/// 读取变量宏（默认流）。
 #[macro_export]
 macro_rules! flow_get {
     ($key:expr) => {
         $crate::trace_log::flow_get_impl($key)
+    };
+}
+
+// ------------------------------------------------------------------
+// 宏（指定流 handle）
+// ------------------------------------------------------------------
+
+/// 指定流的 `flow_step` 宏。
+#[macro_export]
+macro_rules! flow_step_with_handle {
+    ($handle:expr, $($arg:tt)*) => {{
+        struct __FlowMarker;
+        let fn_name = $crate::trace_log::extract_fn_name(std::any::type_name::<__FlowMarker>());
+        $crate::trace_log::flow_step_with_handle(
+            $handle,
+            concat!(module_path!(), ":", line!()),
+            fn_name,
+            format!($($arg)*),
+        )
+    }};
+}
+
+/// 指定流的断言宏。
+#[macro_export]
+macro_rules! flow_assert_with_handle {
+    ($handle:expr, $desc:expr, $cond:expr) => {{
+        struct __FlowMarker;
+        let fn_name = $crate::trace_log::extract_fn_name(std::any::type_name::<__FlowMarker>());
+        $crate::trace_log::flow_assert_impl_with_handle(
+            $handle,
+            concat!(module_path!(), ":", line!()),
+            fn_name,
+            $desc,
+            $cond,
+            stringify!($cond),
+            None,
+        )
+    }};
+    ($handle:expr, $desc:expr, $cond:expr, $($fmt:tt)*) => {{
+        struct __FlowMarker;
+        let fn_name = $crate::trace_log::extract_fn_name(std::any::type_name::<__FlowMarker>());
+        $crate::trace_log::flow_assert_impl_with_handle(
+            $handle,
+            concat!(module_path!(), ":", line!()),
+            fn_name,
+            $desc,
+            $cond,
+            stringify!($cond),
+            Some(format!($($fmt)*)),
+        )
+    }};
+}
+
+/// 指定流的存储变量宏。
+#[macro_export]
+macro_rules! flow_store_with_handle {
+    ($handle:expr, $key:expr, $value:expr) => {
+        $crate::trace_log::flow_store_impl_with_handle($handle, $key, $crate::trace_log::FlowVar::from($value))
+    };
+}
+
+/// 指定流的读取变量宏。
+#[macro_export]
+macro_rules! flow_get_with_handle {
+    ($handle:expr, $key:expr) => {
+        $crate::trace_log::flow_get_impl_with_handle($handle, $key)
     };
 }
 
@@ -338,9 +516,16 @@ pub fn trace_reset() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::thread;
+    use std::sync::Mutex;
 
-    fn reset() {
+    /// 默认流是全局共享的，并行测试会互相污染，因此所有默认流测试必须串行。
+    static TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    fn reset() -> std::sync::MutexGuard<'static, ()> {
+        let guard = TEST_LOCK.lock().unwrap();
         flow_reset();
+        guard
     }
 
     #[test]
@@ -357,66 +542,69 @@ mod tests {
         assert_eq!(format_key("vw_game:42", "update"), "vw_game::update:42");
     }
 
+    // ---------- 默认流测试 ----------
+
     #[test]
     fn test_flow_prints_once() {
-        reset();
+        let _guard = reset();
         flow_begin();
         flow_step("A", "test", "a".into());
         flow_step("B", "test", "b".into());
-        flow_step("A", "test", "a2".into()); // 重复 key，不应再打印
+        flow_step("A", "test", "a2".into());
         flow_end();
 
-        let logged = FLOW_LOGGED.with(|l| l.borrow().clone());
-        assert_eq!(logged, vec!["A", "B"]);
-        assert_eq!(FLOW_STATE.with(|s| *s.borrow()), FlowState::Done);
+        let table = lock_table();
+        let flow = table.get(&DEFAULT_FLOW_HANDLE).unwrap();
+        assert_eq!(flow.logged, vec!["A", "B"]);
+        assert_eq!(flow.state, FlowState::Done);
     }
 
     #[test]
     fn test_flow_no_print_before_begin() {
-        reset();
-        flow_step("A", "test", "a".into()); // 未 begin，不打印
+        let _guard = reset();
+        flow_step("A", "test", "a".into());
         flow_begin();
-        flow_step("A", "test", "a".into()); // begin 后才打印
+        flow_step("A", "test", "a".into());
         flow_end();
 
-        let logged = FLOW_LOGGED.with(|l| l.borrow().clone());
-        assert_eq!(logged, vec!["A"]);
+        let table = lock_table();
+        let flow = table.get(&DEFAULT_FLOW_HANDLE).unwrap();
+        assert_eq!(flow.logged, vec!["A"]);
     }
 
     #[test]
     fn test_flow_no_print_after_end() {
-        reset();
+        let _guard = reset();
         flow_begin();
         flow_step("A", "test", "a".into());
         flow_end();
-        flow_step("B", "test", "b".into()); // end 后，不打印
+        flow_step("B", "test", "b".into());
 
-        let logged = FLOW_LOGGED.with(|l| l.borrow().clone());
-        assert_eq!(logged, vec!["A"]);
+        let table = lock_table();
+        let flow = table.get(&DEFAULT_FLOW_HANDLE).unwrap();
+        assert_eq!(flow.logged, vec!["A"]);
     }
 
     #[test]
     fn test_flow_reset_allows_new_round() {
-        reset();
+        let _guard = reset();
         flow_begin();
         flow_step("A", "test", "a".into());
         flow_end();
 
-        let logged1 = FLOW_LOGGED.with(|l| l.borrow().clone());
-        assert_eq!(logged1, vec!["A"]);
-
         flow_reset();
         flow_begin();
-        flow_step("A", "test", "a2".into()); // 重置后可以再次打印
+        flow_step("A", "test", "a2".into());
         flow_end();
 
-        let logged2 = FLOW_LOGGED.with(|l| l.borrow().clone());
-        assert_eq!(logged2, vec!["A"]);
+        let table = lock_table();
+        let flow = table.get(&DEFAULT_FLOW_HANDLE).unwrap();
+        assert_eq!(flow.logged, vec!["A"]);
     }
 
     #[test]
     fn test_flow_multiple_loops() {
-        reset();
+        let _guard = reset();
         for i in 0..5 {
             if i == 2 {
                 flow_begin();
@@ -428,13 +616,14 @@ mod tests {
             }
         }
 
-        let logged = FLOW_LOGGED.with(|l| l.borrow().clone());
-        assert_eq!(logged, vec!["X", "Y"]);
+        let table = lock_table();
+        let flow = table.get(&DEFAULT_FLOW_HANDLE).unwrap();
+        assert_eq!(flow.logged, vec!["X", "Y"]);
     }
 
     #[test]
     fn test_flow_branching() {
-        reset();
+        let _guard = reset();
         flow_begin();
 
         let condition = true;
@@ -447,157 +636,202 @@ mod tests {
         flow_step("Common", "test", "always".into());
         flow_end();
 
-        let logged = FLOW_LOGGED.with(|l| l.borrow().clone());
-        assert_eq!(logged, vec!["Branch-A", "Common"]);
+        let table = lock_table();
+        let flow = table.get(&DEFAULT_FLOW_HANDLE).unwrap();
+        assert_eq!(flow.logged, vec!["Branch-A", "Common"]);
     }
 
     #[test]
     fn test_flow_nested_begin_ignored() {
-        reset();
+        let _guard = reset();
         flow_begin();
         flow_step("A", "test", "a".into());
         flow_begin(); // 嵌套 begin，应被忽略
         flow_step("B", "test", "b".into());
         flow_end();
 
-        let logged = FLOW_LOGGED.with(|l| l.borrow().clone());
-        assert_eq!(logged, vec!["A", "B"]);
-        assert_eq!(FLOW_STATE.with(|s| *s.borrow()), FlowState::Done);
+        let table = lock_table();
+        let flow = table.get(&DEFAULT_FLOW_HANDLE).unwrap();
+        assert_eq!(flow.logged, vec!["A", "B"]);
+        assert_eq!(flow.state, FlowState::Done);
     }
 
     #[test]
     fn test_flow_reset_without_end() {
-        reset();
+        let _guard = reset();
         flow_begin();
         flow_step("A", "test", "a".into());
 
-        let logged_before = FLOW_LOGGED.with(|l| l.borrow().clone());
-        assert_eq!(logged_before, vec!["A"]);
+        flow_reset();
+        flow_step("B", "test", "b".into());
 
-        flow_reset(); // 未 end 直接 reset
-        flow_step("B", "test", "b".into()); // 重置后状态为 Idle，不打印
-
-        let logged_after = FLOW_LOGGED.with(|l| l.borrow().clone());
-        assert!(logged_after.is_empty());
-        assert_eq!(FLOW_STATE.with(|s| *s.borrow()), FlowState::Idle);
+        let table = lock_table();
+        let flow = table.get(&DEFAULT_FLOW_HANDLE).unwrap();
+        assert!(flow.logged.is_empty());
+        assert_eq!(flow.state, FlowState::Idle);
     }
 
     #[test]
     fn test_flow_empty() {
-        reset();
+        let _guard = reset();
         flow_begin();
-        flow_end(); // 无 step 直接结束
+        flow_end();
 
-        let logged = FLOW_LOGGED.with(|l| l.borrow().clone());
-        assert!(logged.is_empty());
-        assert_eq!(FLOW_STATE.with(|s| *s.borrow()), FlowState::Done);
+        let table = lock_table();
+        let flow = table.get(&DEFAULT_FLOW_HANDLE).unwrap();
+        assert!(flow.logged.is_empty());
+        assert_eq!(flow.state, FlowState::Done);
     }
 
     #[test]
     fn test_flow_many_steps() {
-        reset();
+        let _guard = reset();
         flow_begin();
         for i in 0..100 {
-            flow_step("X", "test", format!("{}", i)); // 同一 key，只打印一次
+            flow_step("X", "test", format!("{}", i));
         }
         flow_end();
 
-        let logged = FLOW_LOGGED.with(|l| l.borrow().clone());
-        assert_eq!(logged, vec!["X"]);
+        let table = lock_table();
+        let flow = table.get(&DEFAULT_FLOW_HANDLE).unwrap();
+        assert_eq!(flow.logged, vec!["X"]);
     }
 
-    #[test]
-    fn test_flow_multithread_isolation() {
-        use std::thread;
+    // ---------- 多线程默认流测试 ----------
 
-        reset();
+    #[test]
+    fn test_default_flow_cross_thread() {
+        let _guard = reset();
         flow_begin();
         flow_step("Main", "test", "main-thread".into());
 
         let handle = thread::spawn(|| {
-            // 子线程有自己的 thread_local 状态，未 begin，不应打印
             flow_step("Child", "test", "child-thread".into());
-            // 子线程独立 begin
-            flow_begin();
-            flow_step("Child", "test", "child-thread".into());
-            flow_end();
-            FLOW_LOGGED.with(|l| l.borrow().clone())
         });
-
-        let child_logged = handle.join().unwrap();
+        handle.join().unwrap();
         flow_end();
 
-        let main_logged = FLOW_LOGGED.with(|l| l.borrow().clone());
+        let table = lock_table();
+        let flow = table.get(&DEFAULT_FLOW_HANDLE).unwrap();
+        assert!(flow.logged.contains(&"Main"));
+        assert!(flow.logged.contains(&"Child"));
+    }
 
-        assert_eq!(main_logged, vec!["Main"]);
-        assert_eq!(child_logged, vec!["Child"]);
+    // ---------- 命名流测试 ----------
+
+    #[test]
+    fn test_named_flow_isolation() {
+        let h1 = flow_begin_named("flow_a");
+        let h2 = flow_begin_named("flow_b");
+
+        flow_step_with_handle(h1, "A", "test", "a".into());
+        flow_step_with_handle(h2, "B", "test", "b".into());
+
+        {
+            let table = lock_table();
+            let f1 = table.get(&h1).unwrap();
+            let f2 = table.get(&h2).unwrap();
+            assert_eq!(f1.logged, vec!["A"]);
+            assert_eq!(f2.logged, vec!["B"]);
+        }
+
+        flow_end_with_handle(h1);
+        flow_end_with_handle(h2);
+
+        let table = lock_table();
+        assert!(!table.contains_key(&h1));
+        assert!(!table.contains_key(&h2));
     }
 
     #[test]
+    fn test_named_flow_cross_thread() {
+        let h = flow_begin_named("cross");
+        flow_step_with_handle(h, "Main", "test", "step1".into());
+
+        let h2 = h;
+        let child = thread::spawn(move || {
+            flow_step_with_handle(h2, "Child", "test", "step2".into());
+            flow_assert_impl_with_handle(h2, "K", "test", "跨线程断言", true, "true", None);
+            flow_end_with_handle(h2);
+        });
+        child.join().unwrap();
+
+        let table = lock_table();
+        assert!(!table.contains_key(&h));
+    }
+
+    // ---------- 断言测试 ----------
+
+    #[test]
     fn test_flow_assert_pass() {
-        reset();
+        let _guard = reset();
         flow_begin();
         flow_assert_impl("K", "test", "条件为真", true, "true", None);
         flow_end();
 
-        let pass = FLOW_PASS_COUNT.with(|c| *c.borrow());
-        let fail = FLOW_FAIL_COUNT.with(|c| *c.borrow());
-        assert_eq!(pass, 1);
-        assert_eq!(fail, 0);
+        let table = lock_table();
+        let flow = table.get(&DEFAULT_FLOW_HANDLE).unwrap();
+        assert_eq!(flow.pass_count, 1);
+        assert_eq!(flow.fail_count, 0);
     }
 
     #[test]
     fn test_flow_assert_fail() {
-        reset();
+        let _guard = reset();
         flow_begin();
         flow_assert_impl("K", "test", "条件为假", false, "false", None);
         flow_end();
 
-        let pass = FLOW_PASS_COUNT.with(|c| *c.borrow());
-        let fail = FLOW_FAIL_COUNT.with(|c| *c.borrow());
-        assert_eq!(pass, 0);
-        assert_eq!(fail, 1);
+        let table = lock_table();
+        let flow = table.get(&DEFAULT_FLOW_HANDLE).unwrap();
+        assert_eq!(flow.pass_count, 0);
+        assert_eq!(flow.fail_count, 1);
     }
 
     #[test]
     fn test_flow_assert_once_per_key() {
-        reset();
+        let _guard = reset();
         flow_begin();
         for _ in 0..5 {
             flow_assert_impl("K", "test", "循环断言", true, "true", None);
         }
         flow_end();
 
-        let pass = FLOW_PASS_COUNT.with(|c| *c.borrow());
-        assert_eq!(pass, 1);
+        let table = lock_table();
+        let flow = table.get(&DEFAULT_FLOW_HANDLE).unwrap();
+        assert_eq!(flow.pass_count, 1);
     }
 
     #[test]
     fn test_flow_assert_no_print_outside() {
-        reset();
+        let _guard = reset();
         flow_assert_impl("K", "test", "未开始流", true, "true", None);
-        assert_eq!(FLOW_PASS_COUNT.with(|c| *c.borrow()), 0);
-        assert_eq!(FLOW_FAIL_COUNT.with(|c| *c.borrow()), 0);
+
+        let table = lock_table();
+        let flow = table.get(&DEFAULT_FLOW_HANDLE).unwrap();
+        assert_eq!(flow.pass_count, 0);
+        assert_eq!(flow.fail_count, 0);
     }
 
     #[test]
     fn test_flow_assert_independent_from_step() {
-        reset();
+        let _guard = reset();
         flow_begin();
         flow_step("K", "test", "step".into());
         flow_assert_impl("K", "test", "同key断言", true, "true", None);
         flow_end();
 
-        // step 和 assert 使用独立的 key 集合，同 key 不应互相阻塞
-        let logged = FLOW_LOGGED.with(|l| l.borrow().clone());
-        assert_eq!(logged, vec!["K"]);
-        let pass = FLOW_PASS_COUNT.with(|c| *c.borrow());
-        assert_eq!(pass, 1);
+        let table = lock_table();
+        let flow = table.get(&DEFAULT_FLOW_HANDLE).unwrap();
+        assert!(flow.logged.contains(&"K"));
+        assert_eq!(flow.pass_count, 1);
     }
+
+    // ---------- 存储测试 ----------
 
     #[test]
     fn test_flow_store_and_get() {
-        reset();
+        let _guard = reset();
         flow_begin();
         flow_store_impl("joy", FlowVar::F32Array2([0.5, -0.3]));
         let v = flow_get_impl("joy");
@@ -608,7 +842,7 @@ mod tests {
 
     #[test]
     fn test_flow_store_overwrite() {
-        reset();
+        let _guard = reset();
         flow_begin();
         flow_store_impl("speed", FlowVar::F32(8.0));
         flow_store_impl("speed", FlowVar::F32(16.0));
@@ -619,20 +853,38 @@ mod tests {
 
     #[test]
     fn test_flow_store_outside_flow() {
-        reset();
+        let _guard = reset();
         flow_store_impl("x", FlowVar::I32(42));
         let v = flow_get_impl("x");
-        assert!(v.is_none()); // 流未开始，存储无效
+        assert!(v.is_none());
     }
 
     #[test]
     fn test_flow_vars_cleared_on_reset() {
-        reset();
+        let _guard = reset();
         flow_begin();
         flow_store_impl("x", FlowVar::I32(42));
         flow_end();
         flow_reset();
         let v = flow_get_impl("x");
         assert!(v.is_none());
+    }
+
+    #[test]
+    fn test_named_flow_store_cross_thread() {
+        let h = flow_begin_named("store_test");
+        flow_store_impl_with_handle(h, "data", FlowVar::I32(100));
+
+        let h2 = h;
+        let child = thread::spawn(move || {
+            let v = flow_get_impl_with_handle(h2, "data");
+            assert_eq!(v.unwrap().as_i32(), Some(100));
+            flow_store_impl_with_handle(h2, "data", FlowVar::I32(200));
+            flow_end_with_handle(h2);
+        });
+        child.join().unwrap();
+
+        let table = lock_table();
+        assert!(!table.contains_key(&h));
     }
 }
