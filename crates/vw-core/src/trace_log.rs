@@ -57,13 +57,16 @@
 //!
 //! ## 关键注意事项
 //!
-//! 1. **流不自动重置**：`flow_end()` 后流变成 `Done`，必须调用 `flow_reset()` 才能开始新一轮默认流。
+//! 1. **end 必须紧接最后一个 step**：`flow_end()` 应放在最后一个 `flow_step!` / `flow_assert!`
+//!    的**下一行**，确保两者处于同一执行路径。禁止把 `flow_end()` 放到与最后一个 step 无关的、
+//!    无条件执行的位置，否则会出现"step 没走但 end 关了"或"step 走了但 end 漏了"的语义错误。
+//! 2. **流不自动重置**：`flow_end()` 后流变成 `Done`，必须调用 `flow_reset()` 才能开始新一轮默认流。
 //!    命名流在 `flow_end_with_handle` 后自动销毁，无需手动重置。
-//! 2. **嵌套 begin 被忽略**：同一流在 `Running` 状态时再次 `flow_begin(true)` 无效。
-//! 3. **断言与 step 独立去重**：`flow_step!` 和 `flow_assert!` 使用独立的 key 集合，同一行可以同时写两者。
-//! 4. **性能**：全局 `Mutex<HashMap>` 保护流表，高频调用（每帧数十次）无压力，但不要在热路径（如像素级循环）中使用。
-//! 5. **函数名提取**：宏通过 `std::any::type_name::<__Marker>()` 自动获取当前函数名，闭包中显示为 `{{closure}}`。
-//! 6. **wasm32 限制**：`std::thread` 不可用，命名流的跨线程功能在 Web 端不适用，但默认流仍可正常使用。
+//! 3. **嵌套 begin 被忽略**：同一流在 `Running` 状态时再次 `flow_begin(true)` 无效。
+//! 4. **断言与 step 独立去重**：`flow_step!` 和 `flow_assert!` 使用独立的 key 集合，同一行可以同时写两者。
+//! 5. **性能**：全局 `Mutex<HashMap>` 保护流表，高频调用（每帧数十次）无压力，但不要在热路径（如像素级循环）中使用。
+//! 6. **函数名提取**：宏通过 `std::any::type_name::<__Marker>()` 自动获取当前函数名，闭包中显示为 `{{closure}}`。
+//! 7. **wasm32 限制**：`std::thread` 不可用，命名流的跨线程功能在 Web 端不适用，但默认流仍可正常使用。
 
 use std::cell::RefCell;
 use std::collections::HashMap;
