@@ -11,8 +11,6 @@
 pub mod config;
 
 use std::fmt;
-#[cfg(test)]
-use config::*;
 pub use config::CHUNK_SIZE;
 pub use config::CHUNK_VOLUME;
 

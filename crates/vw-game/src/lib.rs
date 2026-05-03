@@ -31,20 +31,6 @@ impl Default for FrameRateMode {
     }
 }
 
-/// 画质预设。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum QualityPreset {
-    Performance,
-    Balanced,
-    Quality,
-}
-
-impl Default for QualityPreset {
-    fn default() -> Self {
-        QualityPreset::Performance
-    }
-}
-
 /// 游戏统一配置。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GameConfig {
@@ -54,22 +40,6 @@ pub struct GameConfig {
     pub vsync: bool,
     /// 无限制模式下的目标帧率上限（仅影响逻辑步长计算）
     pub unlimited_rate: f32,
-    /// 画质预设档位
-    pub quality: QualityPreset,
-    /// 快速近似抗锯齿（FXAA）
-    pub fxaa: bool,
-    /// 泛光（Bloom）后处理效果
-    pub bloom: bool,
-    /// 高动态范围渲染（HDR）
-    pub hdr: bool,
-    /// 屏幕空间环境光遮蔽（SSAO）
-    pub ssao: bool,
-    /// 光线散射 / 体积光效果
-    pub light_scatter: bool,
-    /// 视差贴图（增强表面凹凸感）
-    pub parallax_mapping: bool,
-    /// 软阴影（PCF 过滤）
-    pub soft_shadows: bool,
     /// 桌面端鼠标视角灵敏度
     pub mouse_sensitivity: f32,
     /// Android 端触摸滑动视角灵敏度（乘数）
@@ -96,14 +66,6 @@ impl Default for GameConfig {
             mode: FrameRateMode::Unlimited,
             vsync: false,
             unlimited_rate: 2000.0,
-            quality: QualityPreset::Performance,
-            fxaa: false,
-            bloom: false,
-            hdr: true,
-            ssao: true,
-            light_scatter: true,
-            parallax_mapping: true,
-            soft_shadows: true,
             mouse_sensitivity: 0.005,
             touch_look_sensitivity: 1.6,
             fog_near: 30.0,
@@ -149,30 +111,6 @@ impl GameConfig {
         }
     }
 
-    pub fn apply_preset(&mut self) {
-        match self.quality {
-            QualityPreset::Performance => {
-                self.fxaa = false;
-                self.bloom = false;
-            }
-            QualityPreset::Balanced => {
-                self.fxaa = false;
-                self.bloom = false;
-                self.ssao = false;
-                self.light_scatter = false;
-                self.parallax_mapping = false;
-            }
-            QualityPreset::Quality => {
-                self.fxaa = true;
-                self.bloom = true;
-                self.hdr = true;
-                self.ssao = true;
-                self.light_scatter = true;
-                self.parallax_mapping = true;
-                self.soft_shadows = true;
-            }
-        }
-    }
 }
 
 // ------------------------------------------------------------------
@@ -356,18 +294,13 @@ impl GameState {
         } else {
             "VSync OFF"
         };
-        let q = self.config.quality;
         let pos = self.camera_controller.position();
         format!(
-            "FPS: {} (Real) / {:.0} (Logic)\nMode: {} | {}\nQ:{:?} FXAA:{} Bloom:{} HDR:{}\nPos: [{:.1}, {:.1}, {:.1}]\nPitch: {:.1}°  Yaw: {:.1}°  {}",
+            "FPS: {} (Real) / {:.0} (Logic)\nMode: {} | {}\nPos: [{:.1}, {:.1}, {:.1}]\nPitch: {:.1}°  Yaw: {:.1}°  {}",
             real_fps,
             self.fps_display,
             mode_str,
             vsync_str,
-            q,
-            self.config.fxaa,
-            self.config.bloom,
-            self.config.hdr,
             pos[0],
             pos[1],
             pos[2],
