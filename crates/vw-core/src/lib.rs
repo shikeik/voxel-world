@@ -132,6 +132,11 @@ impl Chunk {
         self.data = [block; CHUNK_VOLUME];
     }
 
+    /// 统计非空气体素数量。
+    pub fn count_non_air(&self) -> usize {
+        self.data.iter().filter(|&&b| b != BlockId::AIR).count()
+    }
+
     /// 使用 vox-sandbox 噪声 + MC 风格分层生成地形。
     ///
     /// 分层（自底向上）：
