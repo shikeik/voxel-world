@@ -114,7 +114,13 @@ impl CameraController {
         if dir_len < DIR_EPSILON {
             return None;
         }
-        let rd = [dir[0] / dir_len, dir[1] / dir_len, dir[2] / dir_len];
+        let rd_raw = [dir[0] / dir_len, dir[1] / dir_len, dir[2] / dir_len];
+        // epsilon 截断：极小数视为精确 0，避免 DDA 中 t_max 比较链出错
+        let rd = [
+            if rd_raw[0].abs() < DIR_EPSILON { 0.0 } else { rd_raw[0] },
+            if rd_raw[1].abs() < DIR_EPSILON { 0.0 } else { rd_raw[1] },
+            if rd_raw[2].abs() < DIR_EPSILON { 0.0 } else { rd_raw[2] },
+        ];
 
         let mut map_pos = [
             origin[0].floor() as i32,
@@ -129,23 +135,29 @@ impl CameraController {
         ];
 
         let t_delta = [
-            (1.0 / rd[0]).abs(),
-            (1.0 / rd[1]).abs(),
-            (1.0 / rd[2]).abs(),
+            if rd[0] == 0.0 { f32::INFINITY } else { (1.0 / rd[0]).abs() },
+            if rd[1] == 0.0 { f32::INFINITY } else { (1.0 / rd[1]).abs() },
+            if rd[2] == 0.0 { f32::INFINITY } else { (1.0 / rd[2]).abs() },
         ];
 
         let mut t_max = [
-            if rd[0] > 0.0 {
+            if rd[0] == 0.0 {
+                f32::INFINITY
+            } else if rd[0] > 0.0 {
                 (map_pos[0] as f32 + 1.0 - origin[0]) * t_delta[0]
             } else {
                 (origin[0] - map_pos[0] as f32) * t_delta[0]
             },
-            if rd[1] > 0.0 {
+            if rd[1] == 0.0 {
+                f32::INFINITY
+            } else if rd[1] > 0.0 {
                 (map_pos[1] as f32 + 1.0 - origin[1]) * t_delta[1]
             } else {
                 (origin[1] - map_pos[1] as f32) * t_delta[1]
             },
-            if rd[2] > 0.0 {
+            if rd[2] == 0.0 {
+                f32::INFINITY
+            } else if rd[2] > 0.0 {
                 (map_pos[2] as f32 + 1.0 - origin[2]) * t_delta[2]
             } else {
                 (origin[2] - map_pos[2] as f32) * t_delta[2]
@@ -164,9 +176,8 @@ impl CameraController {
             end_pos[2].floor() as i32,
         ];
 
-        // max_steps 为安全上限，实际由 t_total 距离跟踪控制
+        // max_steps 为安全上限，实际由 t_step 距离跟踪控制
         let max_steps = (max_dist.ceil() as i32 + 2).max(1);
-        let mut t_total = 0.0f32;
         for _ in 0..max_steps {
             if let Some(block) = get_block_world(chunks, map_pos[0], map_pos[1], map_pos[2]) {
                 if block != BlockId::AIR {
@@ -174,12 +185,11 @@ impl CameraController {
                 }
             }
 
-            // 计算到下一个边界的步长（t 参数增量）
+            // t_max 存储的是从起点到下一个边界交点的绝对 t 值
             let t_step = t_max.iter().cloned().fold(f32::INFINITY, f32::min);
-            if t_total + t_step > max_dist {
+            if t_step > max_dist {
                 break;
             }
-            t_total += t_step;
 
             if t_max[0] < t_max[1] {
                 if t_max[0] < t_max[2] {
