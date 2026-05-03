@@ -76,15 +76,21 @@ fn vs_main(in: VertexInput) -> VertexOutput {
     }
 
     let ndc_dir = dir / len;
-    let normal = vec2<f32>(-ndc_dir.y, ndc_dir.x);
+    let ndc_normal = vec2<f32>(-ndc_dir.y, ndc_dir.x);
 
     // 固定像素宽度（2.0 像素）
     let pixel_width = 2.0;
-    // NDC 范围是 [-1, 1]，screen_size 是物理像素
-    // offset in NDC = pixel / screen_size * 2
-    let offset = normal * pixel_width / camera.screen_size * 2.0 * in.side;
+    // NDC 法向转到屏幕空间并归一化，确保各向同性
+    let screen_normal = ndc_normal * camera.screen_size * 0.5;
+    let screen_normal_len = length(screen_normal);
+    var ndc_offset = vec2<f32>(0.0, 0.0);
+    if (screen_normal_len > 0.0001) {
+        let screen_normal_unit = screen_normal / screen_normal_len;
+        let screen_offset = screen_normal_unit * pixel_width * 0.5 * in.side;
+        ndc_offset = screen_offset / camera.screen_size * 2.0;
+    }
 
-    out.clip_position = vec4<f32>(a.xy + offset * a.w, a.z, a.w);
+    out.clip_position = vec4<f32>(a.xy + ndc_offset * a.w, a.z, a.w);
     out.color = in.color;
     return out;
 }
