@@ -222,16 +222,6 @@ impl App {
         }
         window.set_cursor_visible(!game_state.cursor_locked);
     }
-}
-
-impl ApplicationHandler for App {
-    #[allow(unused_variables)]
-    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        // Desktop/Web: already initialized in new_async.
-        // Android: delay-initialize on first resumed (may fire multiple times on lifecycle changes).
-        #[cfg(target_os = "android")]
-        self.try_android_init(event_loop);
-    }
 
     #[cfg(target_os = "android")]
     fn try_android_init(&mut self, event_loop: &ActiveEventLoop) {
@@ -248,6 +238,16 @@ impl ApplicationHandler for App {
         let size = window.inner_size();
         self.input_manager.on_resized(size);
         pollster::block_on(self.init_async(window));
+    }
+}
+
+impl ApplicationHandler for App {
+    #[allow(unused_variables)]
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        // Desktop/Web: already initialized in new_async.
+        // Android: delay-initialize on first resumed (may fire multiple times on lifecycle changes).
+        #[cfg(target_os = "android")]
+        self.try_android_init(event_loop);
     }
 
     fn window_event(
@@ -315,6 +315,14 @@ impl ApplicationHandler for App {
 
             WindowEvent::Touch(_) => {
                 self.input_manager.on_window_event(&event);
+                // Android: touch anywhere enables operation input (equivalent to desktop click-lock)
+                if cfg!(target_os = "android") {
+                    if let Some(game_state) = &mut self.game_state {
+                        if !game_state.cursor_locked {
+                            game_state.cursor_locked = true;
+                        }
+                    }
+                }
             }
             WindowEvent::RedrawRequested => {
                 self.render_frame();
