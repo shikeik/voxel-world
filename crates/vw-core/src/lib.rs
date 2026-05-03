@@ -29,22 +29,36 @@ impl BlockId {
     pub const SOIL: Self = Self(3);
     /// 石头。
     pub const STONE: Self = Self(4);
-    /// 植物 / 草皮表面。
+    /// 草地 / 草皮表面。
     pub const PLANT: Self = Self(9);
     /// 基岩 —— 不可破坏的底层。
     pub const BEDROCK: Self = Self(13);
 }
 
+impl BlockId {
+    /// 方块显示名称。
+    pub fn name(&self) -> &'static str {
+        match self.0 {
+            0 => "空气",
+            3 => "土壤",
+            4 => "石头",
+            9 => "草地",
+            13 => "基岩",
+            _ => "未知",
+        }
+    }
+}
+
 impl fmt::Display for BlockId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Block({})", self.0)
+        write!(f, "{}({})", self.name(), self.0)
     }
 }
 
 /// 地形生成模式。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum WorldType {
-    /// 平坦地形：基岩 y=0, 石头 y=1, 泥土 y=2, 植物 y=3
+    /// 平坦地形：基岩 y=0, 石头 y=1, 泥土 y=2, 草地 y=3
     #[default]
     Flat,
     /// 自然地形：噪声生成，保留基岩层
@@ -292,7 +306,7 @@ mod tests {
         assert_eq!(chunk.get(0, 1, 0), BlockId::STONE);
         // y=2 泥土
         assert_eq!(chunk.get(0, 2, 0), BlockId::SOIL);
-        // y=3 植物
+        // y=3 草地
         assert_eq!(chunk.get(0, 3, 0), BlockId::PLANT);
         // y=4 空气
         assert_eq!(chunk.get(0, 4, 0), BlockId::AIR);

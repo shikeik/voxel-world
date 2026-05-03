@@ -285,6 +285,14 @@ impl GameState {
         self.camera_controller.pitch()
     }
 
+    /// 根据 yaw 返回 8 方向朝向文字。
+    pub fn compass(&self) -> &'static str {
+        const DIRS: [&str; 8] = ["南", "西南", "西", "西北", "北", "东北", "东", "东南"];
+        let deg = self.yaw().to_degrees();
+        let idx = (((-deg + 180.0 + 360.0) % 360.0) / 45.0).round() as usize % 8;
+        DIRS[idx]
+    }
+
     pub fn camera(&self) -> &Camera {
         &self.camera_controller.camera
     }

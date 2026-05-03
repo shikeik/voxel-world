@@ -718,40 +718,56 @@ fn draw_ui(
     egui::Area::new("hud_area".into())
         .anchor(egui::Align2::LEFT_TOP, HUD_POS)
         .show(ctx, |ui| {
+            ui.set_min_width(300.0);
             egui::Frame::dark_canvas(ui.style())
                 .fill(egui::Color32::from_rgba_premultiplied(0, 0, 0, 200))
                 .corner_radius(4.0)
                 .inner_margin(10.0)
                 .show(ui, |ui| {
                     ui.label(
-                        egui::RichText::new(format!(
-                            "FPS: {} / {:.0}",
-                            real_fps, game_state.fps_display
-                        ))
-                        .color(egui::Color32::YELLOW)
-                        .size(DEFAULT_HUD_FONT_SIZE),
+                        egui::RichText::new(format!("FPS: {}", real_fps))
+                            .color(egui::Color32::YELLOW)
+                            .size(DEFAULT_HUD_FONT_SIZE),
                     );
+                    let pos = game_state.camera().position;
                     ui.label(
                         egui::RichText::new(format!(
-                            "Pos: [{:.1}, {:.1}, {:.1}]",
-                            game_state.camera().position[0],
-                            game_state.camera().position[1],
-                            game_state.camera().position[2]
-                        ))
-                        .color(egui::Color32::WHITE)
-                        .size(DEFAULT_HUD_FONT_SIZE),
-                    );
-                    ui.label(
-                        egui::RichText::new(format!(
-                            "Yaw: {:.1}°  Pitch: {:.1}°",
+                            "玩家: [{:.1},{:.1},{:.1}] {} | {:.0}°/{:.0}°",
+                            pos[0], pos[1], pos[2],
+                            game_state.compass(),
                             game_state.yaw().to_degrees(),
-                            game_state.pitch().to_degrees()
+                            game_state.pitch().to_degrees(),
                         ))
                         .color(egui::Color32::WHITE)
                         .size(DEFAULT_HUD_FONT_SIZE),
                     );
+                    if let Some(fb) = game_state.focus_block {
+                        let s = vw_core::CHUNK_SIZE as i32;
+                        let block = game_state.chunks.iter()
+                            .find(|c| {
+                                let bx = fb[0] - c.chunk.cx * s;
+                                let by = fb[1] - c.chunk.cy * s;
+                                let bz = fb[2] - c.chunk.cz * s;
+                                bx >= 0 && bx < s && by >= 0 && by < s && bz >= 0 && bz < s
+                            })
+                            .map(|c| {
+                                let bx = (fb[0] - c.chunk.cx * s) as usize;
+                                let by = (fb[1] - c.chunk.cy * s) as usize;
+                                let bz = (fb[2] - c.chunk.cz * s) as usize;
+                                c.chunk.get(bx, by, bz)
+                            });
+                        let name = block.map(|b| b.name()).unwrap_or("空");
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "瞄准: {} @ [{},{},{}]",
+                                name, fb[0], fb[1], fb[2]
+                            ))
+                            .color(egui::Color32::WHITE)
+                            .size(DEFAULT_HUD_FONT_SIZE),
+                        );
+                    }
                     ui.label(
-                        egui::RichText::new(format!("Chunks: {}", game_state.chunks.len()))
+                        egui::RichText::new(format!("区块: {}", game_state.chunks.len()))
                             .color(egui::Color32::WHITE)
                             .size(DEFAULT_HUD_FONT_SIZE),
                     );
