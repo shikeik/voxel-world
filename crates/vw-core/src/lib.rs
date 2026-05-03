@@ -8,6 +8,7 @@
 //! - 添加 Chunk 脏标记以支持增量更新
 
 pub mod config;
+pub mod trace_log;
 
 pub use config::CHUNK_SIZE;
 pub use config::CHUNK_VOLUME;

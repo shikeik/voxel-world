@@ -401,6 +401,11 @@ impl ApplicationHandler for App {
                         TouchPhase::Started => {
                             // 先给 input_manager 捕获摇杆
                             self.input_manager.on_window_event(&event);
+                            // Android：任何触摸开始都启用操作输入
+                            #[cfg(target_os = "android")]
+                            if let Some(game_state) = &mut self.game_state {
+                                game_state.cursor_locked = true;
+                            }
                             if self.input_manager.is_touch_claimed(touch.id) {
                                 return;
                             }
@@ -523,6 +528,9 @@ impl App {
         self.last_update = now;
 
         let input = self.input_manager.build();
+        if input.move_vec != glam::Vec2::ZERO {
+            vw_core::flow_step!("move_vec=({:.2},{:.2})", input.move_vec.x, input.move_vec.y);
+        }
 
         // Android：获取刘海安全边距（保留检测能力，暂不应用到 UI）
         #[cfg(target_os = "android")]

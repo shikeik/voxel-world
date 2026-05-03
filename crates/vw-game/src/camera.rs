@@ -64,6 +64,10 @@ impl CameraController {
 
         let forward = forward_from_yaw_pitch(self.yaw, self.pitch);
 
+        if input.move_vec != glam::Vec2::ZERO {
+            vw_core::flow_step!("move_vec=({:.2},{:.2}) cursor_locked={}", input.move_vec.x, input.move_vec.y, cursor_locked);
+        }
+
         if cursor_locked {
             let forward_xz = {
                 let f = [self.yaw.sin(), 0.0, self.yaw.cos()];
