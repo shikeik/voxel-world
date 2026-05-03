@@ -137,3 +137,68 @@ fn set_immersive_mode_on_create(state: &android_activity::OnCreateState) {
 
     log::info!("onCreate 中已设置沉浸模式 (SDK_INT={})", sdk_int);
 }
+
+/// 获取刘海/圆角安全边距（物理像素，[left, top, right, bottom]）。
+/// API < 28 或无刘海时返回 [0, 0, 0, 0]。
+#[cfg(target_os = "android")]
+pub fn get_safe_insets(android_app: &android_activity::AndroidApp) -> [f32; 4] {
+    use jni::objects::JObject;
+
+    let vm = match unsafe { jni::JavaVM::from_raw(android_app.vm_as_ptr() as *mut jni::sys::JavaVM) } {
+        Ok(v) => v,
+        Err(e) => {
+            log::warn!("获取安全边距: JavaVM 失败: {:?}", e);
+            return [0.0; 4];
+        }
+    };
+
+    let mut env = match vm.attach_current_thread_permanently() {
+        Ok(e) => e,
+        Err(e) => {
+            log::warn!("获取安全边距: 附加线程失败: {:?}", e);
+            return [0.0; 4];
+        }
+    };
+
+    let activity = unsafe { JObject::from_raw(android_app.activity_as_ptr() as jni::sys::jobject) };
+
+    // getWindow
+    let window = match env.call_method(&activity, "getWindow", "()Landroid/view/Window;", &[]) {
+        Ok(w) => match w.l() { Ok(obj) => obj, Err(_) => return [0.0; 4] },
+        Err(_) => return [0.0; 4],
+    };
+
+    // getDecorView
+    let decor_view = match env.call_method(&window, "getDecorView", "()Landroid/view/View;", &[]) {
+        Ok(v) => match v.l() { Ok(obj) => obj, Err(_) => return [0.0; 4] },
+        Err(_) => return [0.0; 4],
+    };
+
+    // getRootWindowInsets (API 23+)
+    let insets = match env.call_method(&decor_view, "getRootWindowInsets", "()Landroid/view/WindowInsets;", &[]) {
+        Ok(i) => match i.l() { Ok(obj) => obj, Err(_) => return [0.0; 4] },
+        Err(_) => return [0.0; 4],
+    };
+
+    // getDisplayCutout (API 28+)
+    let cutout = match env.call_method(&insets, "getDisplayCutout", "()Landroid/view/DisplayCutout;", &[]) {
+        Ok(c) => match c.l() { Ok(obj) => obj, Err(_) => return [0.0; 4] },
+        Err(_) => return [0.0; 4],
+    };
+
+    if cutout.is_null() {
+        return [0.0; 4];
+    }
+
+    let left = env.call_method(&cutout, "getSafeInsetLeft", "()I", &[])
+        .ok().and_then(|v| v.i().ok()).unwrap_or(0);
+    let top = env.call_method(&cutout, "getSafeInsetTop", "()I", &[])
+        .ok().and_then(|v| v.i().ok()).unwrap_or(0);
+    let right = env.call_method(&cutout, "getSafeInsetRight", "()I", &[])
+        .ok().and_then(|v| v.i().ok()).unwrap_or(0);
+    let bottom = env.call_method(&cutout, "getSafeInsetBottom", "()I", &[])
+        .ok().and_then(|v| v.i().ok()).unwrap_or(0);
+
+    log::info!("刘海安全边距: left={} top={} right={} bottom={}", left, top, right, bottom);
+    [left as f32, top as f32, right as f32, bottom as f32]
+}
