@@ -9,30 +9,17 @@
 //! - 按 block_id 着色
 
 use std::collections::HashMap;
-use vw_core::CHUNK_SIZE;
-use vw_render_api::{Camera, ChunkHandle, MeshData, Transform};
-use wgpu::util::DeviceExt;
+use vw_render_api::{Camera, ChunkHandle};
 use winit::window::Window;
 
 mod line_geometry;
+mod shadow_renderer;
+mod line_renderer;
+mod chunk_renderer;
 
 // ------------------------------------------------------------------
 // Constants
 // ------------------------------------------------------------------
-
-/// Shadow map 纹理尺寸（正方形）。
-const SHADOW_MAP_SIZE: u32 = 2048;
-
-/// Shadow pass 正交投影覆盖半宽（世界空间）。
-const SHADOW_HALF_SIZE: f32 = 80.0;
-/// Shadow pass 近裁剪面。
-const SHADOW_NEAR: f32 = 10.0;
-/// Shadow pass 远裁剪面。
-const SHADOW_FAR: f32 = 400.0;
-/// Shadow pass 光源到场景中心距离。
-const SHADOW_EYE_DISTANCE: f32 = 200.0;
-/// Shadow pass 场景中心（世界空间）。
-const SHADOW_SCENE_CENTER: [f32; 3] = [32.0, 64.0, 32.0];
 
 // 注意：AMBIENT_INTENSITY (0.3) 和 SHADOW_BIAS (0.005) 在 WGSL shader 中硬编码。
 // 外置 shader 文件后应统一为单一来源。
@@ -259,33 +246,8 @@ impl WgpuRenderer {
             ],
         });
 
-        let shadow_extent = wgpu::Extent3d {
-            width: SHADOW_MAP_SIZE,
-            height: SHADOW_MAP_SIZE,
-            depth_or_array_layers: 1,
-        };
-        let shadow_texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("shadow_texture"),
-            size: shadow_extent,
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Depth32Float,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
-        });
-        let shadow_view = shadow_texture.create_view(&wgpu::TextureViewDescriptor::default());
-        let shadow_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("shadow_sampler"),
-            address_mode_u: wgpu::AddressMode::ClampToEdge,
-            address_mode_v: wgpu::AddressMode::ClampToEdge,
-            address_mode_w: wgpu::AddressMode::ClampToEdge,
-            mag_filter: wgpu::FilterMode::Nearest,
-            min_filter: wgpu::FilterMode::Nearest,
-            mipmap_filter: wgpu::FilterMode::Nearest,
-            compare: None,
-            ..Default::default()
-        });
+        let (shadow_texture, shadow_view, shadow_sampler) =
+            shadow_renderer::create_shadow_resources(&device);
 
         let light_mvp_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("light_mvp_uniform"),
@@ -507,7 +469,7 @@ impl WgpuRenderer {
         queue.write_buffer(&light_buffer, 0, bytemuck::cast_slice(&[light]));
 
         let (depth_texture, depth_view) = Self::create_depth_texture(&device, &config);
-        let colored_line_pipeline = Self::create_colored_line_pipeline(&device, &camera_bind_group_layout, surface_format);
+        let colored_line_pipeline = line_renderer::create_colored_line_pipeline(&device, &camera_bind_group_layout, surface_format);
 
         Self {
             surface,
@@ -556,64 +518,6 @@ impl WgpuRenderer {
         }
     }
 
-    /// 上传 chunk mesh 到 GPU，返回句柄。
-    /// 顶点会根据 `transform.position` 偏移到世界空间。
-    pub fn upload_chunk_mesh(&mut self, mesh: &MeshData, transform: &Transform) -> ChunkHandle {
-        let handle = ChunkHandle(self.next_handle);
-        self.next_handle += 1;
-
-        // Offset vertices to world space
-        let gpu_vertices: Vec<GpuVertex> = mesh
-            .vertices
-            .iter()
-            .map(|v| {
-                let mut gv: GpuVertex = (*v).into();
-                gv.position[0] += transform.position[0];
-                gv.position[1] += transform.position[1];
-                gv.position[2] += transform.position[2];
-                gv
-            })
-            .collect();
-
-        let vertex_buffer = self
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("chunk_vertex_buffer"),
-                contents: bytemuck::cast_slice(&gpu_vertices),
-                usage: wgpu::BufferUsages::VERTEX,
-            });
-
-        let index_buffer = self
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("chunk_index_buffer"),
-                contents: bytemuck::cast_slice(&mesh.indices),
-                usage: wgpu::BufferUsages::INDEX,
-            });
-
-        self.chunk_meshes.insert(
-            handle,
-            GpuChunkMesh {
-                vertex_buffer,
-                index_buffer,
-                index_count: mesh.indices.len() as u32,
-            },
-        );
-
-        handle
-    }
-
-    /// 移除 chunk mesh，释放 GPU 资源。
-    pub fn remove_chunk_mesh(&mut self, handle: ChunkHandle) {
-        self.chunk_meshes.remove(&handle);
-    }
-
-    /// 清空所有 chunk mesh，释放 GPU 资源。
-    pub fn clear_chunk_meshes(&mut self) {
-        self.chunk_meshes.clear();
-        self.next_handle = 1;
-    }
-
     /// 返回 surface 引用。
     pub fn surface(&self) -> &wgpu::Surface<'static> {
         &self.surface
@@ -655,32 +559,7 @@ impl WgpuRenderer {
             .write_buffer(&self.light_buffer, 0, bytemuck::cast_slice(&[light]));
 
         // 1. Shadow pass
-        {
-            let mut shadow_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("shadow_pass"),
-                color_attachments: &[],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &self.shadow_view,
-                    depth_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(1.0),
-                        store: wgpu::StoreOp::Store,
-                    }),
-                    stencil_ops: None,
-                }),
-                occlusion_query_set: None,
-                timestamp_writes: None,
-            });
-
-            shadow_pass.set_pipeline(&self.shadow_pipeline);
-            shadow_pass.set_bind_group(0, &self.shadow_mvp_bind_group, &[]);
-
-            for mesh in self.chunk_meshes.values() {
-                shadow_pass.set_vertex_buffer(0, mesh.vertex_buffer.slice(..));
-                shadow_pass
-                    .set_index_buffer(mesh.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-                shadow_pass.draw_indexed(0..mesh.index_count, 0, 0..1);
-            }
-        }
+        self.shadow_pass(encoder);
 
         // 2. Main pass
         {
@@ -722,66 +601,7 @@ impl WgpuRenderer {
                 render_pass.draw_indexed(0..mesh.index_count, 0, 0..1);
             }
 
-            // Chunk boundary: thick filled outline + side grid + axis lines
-            if self.show_chunk_boundaries {
-                let s = CHUNK_SIZE as f32;
-                let cx = (camera.position[0] / s).floor() as i32;
-                let cy = (camera.position[1] / s).floor() as i32;
-                let cz = (camera.position[2] / s).floor() as i32;
-                if self.last_boundary_chunk != Some((cx, cy, cz)) || self.chunk_lines_buffer.is_none() {
-                    let ox = cx as f32 * s;
-                    let oy = cy as f32 * s;
-                    let oz = cz as f32 * s;
-                    let mut vertices = Vec::new();
-                    // 轮廓（黄色填充粗线）
-                    vertices.extend(line_geometry::thick_wireframe_cube(
-                        [ox, oy, oz], s, [1.0, 1.0, 0.2],
-                    ));
-                    vertices.extend(line_geometry::chunk_side_grid_lines(
-                        [ox, oy, oz], s, [0.85, 0.8, 0.25],
-                    ));
-                    vertices.extend(line_geometry::chunk_axis_lines([ox, oy, oz], s));
-                    let buffer = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                        label: Some("chunk_lines_buffer"),
-                        contents: bytemuck::cast_slice(&vertices),
-                        usage: wgpu::BufferUsages::VERTEX,
-                    });
-                    self.chunk_lines_buffer = Some(buffer);
-                    self.chunk_lines_vertex_count = vertices.len() as u32;
-                    self.last_boundary_chunk = Some((cx, cy, cz));
-                }
-                if let Some(ref buf) = self.chunk_lines_buffer {
-                    render_pass.set_pipeline(&self.colored_line_pipeline);
-                    render_pass.set_bind_group(0, &self.camera_bind_group, &[]);
-                    render_pass.set_vertex_buffer(0, buf.slice(..));
-                    render_pass.draw(0..self.chunk_lines_vertex_count, 0..1);
-                }
-            }
-
-            // Focus block thick filled wireframe (white)
-            if let Some(fb) = self.last_focus_block {
-                if self.focus_block_buffer.is_none() {
-                    let ox = fb[0] as f32;
-                    let oy = fb[1] as f32;
-                    let oz = fb[2] as f32;
-                    let vertices = line_geometry::thick_wireframe_cube(
-                        [ox, oy, oz], 1.0, [1.0, 1.0, 1.0],
-                    );
-                    let buffer = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                        label: Some("focus_block_buffer"),
-                        contents: bytemuck::cast_slice(&vertices),
-                        usage: wgpu::BufferUsages::VERTEX,
-                    });
-                    self.focus_block_buffer = Some(buffer);
-                    self.focus_block_vertex_count = vertices.len() as u32;
-                }
-                if let Some(ref buf) = self.focus_block_buffer {
-                    render_pass.set_pipeline(&self.colored_line_pipeline);
-                    render_pass.set_bind_group(0, &self.camera_bind_group, &[]);
-                    render_pass.set_vertex_buffer(0, buf.slice(..));
-                    render_pass.draw(0..self.focus_block_vertex_count, 0..1);
-                }
-            }
+            self.line_pass(&mut render_pass, camera);
         }
     }
 
@@ -858,94 +678,6 @@ impl WgpuRenderer {
         (texture, view)
     }
 
-    fn create_colored_line_pipeline(
-        device: &wgpu::Device,
-        camera_bind_group_layout: &wgpu::BindGroupLayout,
-        format: wgpu::TextureFormat,
-    ) -> wgpu::RenderPipeline {
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("colored_line_shader"),
-            source: wgpu::ShaderSource::Wgsl(line_geometry::COLORED_LINE_SHADER_WGSL.into()),
-        });
-        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("colored_line_pipeline_layout"),
-            bind_group_layouts: &[camera_bind_group_layout],
-            push_constant_ranges: &[],
-        });
-        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("colored_line_pipeline"),
-            layout: Some(&layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_main"),
-                buffers: &[wgpu::VertexBufferLayout {
-                    array_stride: 24,
-                    step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &[
-                        wgpu::VertexAttribute {
-                            offset: 0,
-                            shader_location: 0,
-                            format: wgpu::VertexFormat::Float32x3,
-                        },
-                        wgpu::VertexAttribute {
-                            offset: 12,
-                            shader_location: 1,
-                            format: wgpu::VertexFormat::Float32x3,
-                        },
-                    ],
-                }],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_main"),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format,
-                    blend: Some(wgpu::BlendState::REPLACE),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-            }),
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleList,
-                strip_index_format: None,
-                front_face: wgpu::FrontFace::Ccw,
-                cull_mode: None,
-                polygon_mode: wgpu::PolygonMode::Fill,
-                unclipped_depth: false,
-                conservative: false,
-            },
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: wgpu::TextureFormat::Depth32Float,
-                depth_write_enabled: false,
-                depth_compare: wgpu::CompareFunction::LessEqual,
-                stencil: wgpu::StencilState::default(),
-                bias: wgpu::DepthBiasState::default(),
-            }),
-            multisample: wgpu::MultisampleState::default(),
-            multiview: None,
-            cache: None,
-        })
-    }
-
-    /// 切换区块边界线显示。
-    pub fn set_show_chunk_boundaries(&mut self, show: bool) {
-        self.show_chunk_boundaries = show;
-    }
-
-    /// 是否显示区块边界线。
-    pub fn show_chunk_boundaries(&self) -> bool {
-        self.show_chunk_boundaries
-    }
-
-    /// 设置焦点方块（DDA 射线命中），None 表示清除高亮。
-    pub fn set_focus_block(&mut self, block: Option<[i32; 3]>) {
-        if self.last_focus_block != block {
-            self.last_focus_block = block;
-            self.focus_block_buffer = None; // will be recreated on next render
-        }
-    }
-
     /// 设置太阳方向（用于日夜循环和阴影）。
     pub fn set_sun_direction(&mut self, dir: [f32; 3]) {
         self.sun_direction = dir;
@@ -974,30 +706,4 @@ impl WgpuRenderer {
         (proj * view).to_cols_array_2d()
     }
 
-    fn build_light_view_proj(&self) -> [[f32; 4]; 4] {
-        use glam::{Mat4, Vec3};
-
-        let light_dir = Vec3::from_array(self.sun_direction).normalize();
-        let scene_center = Vec3::from_array(SHADOW_SCENE_CENTER);
-        let eye = scene_center - light_dir * SHADOW_EYE_DISTANCE;
-        let target = scene_center;
-        let up = Vec3::Y;
-
-        let view = Mat4::look_at_rh(eye, target, up);
-
-        // Orthographic projection covering the whole world
-        let half_size = SHADOW_HALF_SIZE;
-        let near = SHADOW_NEAR;
-        let far = SHADOW_FAR;
-        let proj = Mat4::orthographic_rh(
-            -half_size,
-            half_size,
-            -half_size,
-            half_size,
-            near,
-            far,
-        );
-
-        (proj * view).to_cols_array_2d()
-    }
 }

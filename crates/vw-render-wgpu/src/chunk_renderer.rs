@@ -1,0 +1,64 @@
+//! Chunk mesh GPU 资源管理 — 上传、删除、清空。
+
+use wgpu::util::DeviceExt;
+
+use vw_render_api::{ChunkHandle, MeshData, Transform};
+
+use crate::{GpuChunkMesh, GpuVertex, WgpuRenderer};
+
+impl WgpuRenderer {
+    /// 上传 chunk mesh 到 GPU，返回句柄。
+    /// 顶点会根据 `transform.position` 偏移到世界空间。
+    pub fn upload_chunk_mesh(&mut self, mesh: &MeshData, transform: &Transform) -> ChunkHandle {
+        let handle = ChunkHandle(self.next_handle);
+        self.next_handle += 1;
+
+        let gpu_vertices: Vec<GpuVertex> = mesh
+            .vertices
+            .iter()
+            .map(|v| {
+                let mut gv: GpuVertex = (*v).into();
+                gv.position[0] += transform.position[0];
+                gv.position[1] += transform.position[1];
+                gv.position[2] += transform.position[2];
+                gv
+            })
+            .collect();
+
+        let vertex_buffer = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("chunk_vertex_buffer"),
+                contents: bytemuck::cast_slice(&gpu_vertices),
+                usage: wgpu::BufferUsages::VERTEX,
+            });
+
+        let index_buffer = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("chunk_index_buffer"),
+                contents: bytemuck::cast_slice(&mesh.indices),
+                usage: wgpu::BufferUsages::INDEX,
+            });
+
+        self.chunk_meshes.insert(
+            handle,
+            GpuChunkMesh {
+                vertex_buffer,
+                index_buffer,
+                index_count: mesh.indices.len() as u32,
+            },
+        );
+        handle
+    }
+
+    /// 移除指定 chunk mesh。
+    pub fn remove_chunk_mesh(&mut self, handle: ChunkHandle) {
+        self.chunk_meshes.remove(&handle);
+    }
+
+    /// 清空所有 chunk mesh。
+    pub fn clear_chunk_meshes(&mut self) {
+        self.chunk_meshes.clear();
+    }
+}
