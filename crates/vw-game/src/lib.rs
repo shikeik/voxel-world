@@ -347,9 +347,7 @@ impl GameState {
         }
 
         // ---- 相机更新 ----
-        if input.move_vec != glam::Vec2::ZERO {
-            vw_core::flow_step!("move_vec=({:.2},{:.2})", input.move_vec.x, input.move_vec.y);
-        }
+        vw_core::flow_assert!("GameState收到非零move_vec", input.move_vec != glam::Vec2::ZERO, "move_vec={:.2?}", input.move_vec);
         self.camera_controller.update(
             dt,
             input,

@@ -149,9 +149,8 @@ impl InputManager {
             let joy = self.joystick.output();
             // 屏幕坐标系 Y 向下为正，游戏坐标系 Y 向前为正
             move_vec = Vec2::new(joy.x, -joy.y);
-            if joy.length() > JOYSTICK_DEADZONE {
-                vw_core::flow_step!("move_vec=({:.2},{:.2}) joy=({:.2},{:.2})", move_vec.x, move_vec.y, joy.x, joy.y);
-            }
+            vw_core::flow_store!("joy_raw", [joy.x, joy.y]);
+            vw_core::flow_assert!("摇杆活跃时move_vec应非零", move_vec != Vec2::ZERO, "move_vec={:.2?} joy={:.2?}", move_vec, joy);
         }
 
         // 键盘对角线归一化（保证键盘斜走速度不超标）
@@ -285,9 +284,6 @@ impl InputManager {
             }
             TouchPhase::Moved => {
                 self.joystick.on_touch_move(touch.id, pos);
-                if self.joystick.output().length() > JOYSTICK_DEADZONE {
-                    vw_core::flow_step!("joy=({:.2},{:.2}) pos=({:.0},{:.0})", self.joystick.output().x, self.joystick.output().y, pos.x, pos.y);
-                }
                 if let Some(ref mut lt) = self.look_touch {
                     if lt.id == touch.id {
                         let dx = pos.x - lt.last_pos.x;
