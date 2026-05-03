@@ -7,7 +7,7 @@ use std::sync::Arc;
 use winit::{
     application::ApplicationHandler,
     dpi::PhysicalSize,
-    event::{DeviceEvent, ElementState, WindowEvent},
+    event::{DeviceEvent, ElementState, TouchPhase, WindowEvent},
     event_loop::{ActiveEventLoop, EventLoop},
     keyboard::{KeyCode as WinitKeyCode, PhysicalKey},
     window::{Window, WindowId},
@@ -270,7 +270,42 @@ impl ApplicationHandler for App {
                 if matches!(event, WindowEvent::KeyboardInput { .. }) {
                     self.input_manager.on_window_event(&event);
                 }
-                if response.consumed {
+
+                // Android 触摸事件：检查是否在 UI 区域，打印调试信息
+                if let WindowEvent::Touch(touch) = &event {
+                    let scale_factor = window.scale_factor() as f32;
+                    let egui_pos = egui::pos2(
+                        touch.location.x as f32 / scale_factor,
+                        touch.location.y as f32 / scale_factor,
+                    );
+                    let in_ui = self.egui_ctx.layer_id_at(egui_pos)
+                        .map_or(false, |layer| {
+                            let is_joystick = layer.id == egui::Id::new("joystick");
+                            !is_joystick && layer.order != egui::Order::Background
+                        });
+
+                    log::info!(
+                        "[App Touch] phase={:?} id={} pos=({:.0},{:.0}) egui_consumed={} in_ui={}",
+                        touch.phase, touch.id, touch.location.x, touch.location.y,
+                        response.consumed, in_ui
+                    );
+
+                    // 如果 egui 消费了事件，但触摸结束，仍要通知 input_manager 清除
+                    if response.consumed {
+                        if matches!(touch.phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+                            self.input_manager.on_window_event(&event);
+                        }
+                        return;
+                    }
+
+                    // 如果触摸在 UI 区域，不传给 input_manager（但 Ended 需要清除）
+                    if in_ui {
+                        if matches!(touch.phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+                            self.input_manager.on_window_event(&event);
+                        }
+                        return;
+                    }
+                } else if response.consumed {
                     return;
                 }
             }

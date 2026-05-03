@@ -231,12 +231,17 @@ impl InputManager {
 
         match touch.phase {
             TouchPhase::Started => {
+                log::info!(
+                    "[InputManager] Touch Started id={} pos=({:.0},{:.0})",
+                    touch.id, phys_x, phys_y
+                );
                 if self.joystick.on_touch_start(touch.id, pos) {
+                    log::info!("[InputManager] Touch Started id={} captured by joystick", touch.id);
                     return;
                 }
-                if self.look_touch.is_none() {
-                    self.look_touch = Some(LookTouch { id: touch.id, last_pos: pos });
-                }
+                // 直接覆盖，防止残留 look_touch 导致跳变
+                self.look_touch = Some(LookTouch { id: touch.id, last_pos: pos });
+                log::info!("[InputManager] Touch Started id={} set look_touch", touch.id);
             }
             TouchPhase::Moved => {
                 self.joystick.on_touch_move(touch.id, pos);
@@ -251,11 +256,16 @@ impl InputManager {
                 }
             }
             TouchPhase::Ended | TouchPhase::Cancelled => {
+                log::info!(
+                    "[InputManager] Touch Ended/Cancelled id={} pos=({:.0},{:.0})",
+                    touch.id, phys_x, phys_y
+                );
                 self.joystick.on_touch_end(touch.id);
                 self.touch_debug.active = false;
                 if let Some(lt) = self.look_touch {
                     if lt.id == touch.id {
                         self.look_touch = None;
+                        log::info!("[InputManager] Touch Ended id={} cleared look_touch", touch.id);
                     }
                 }
             }
