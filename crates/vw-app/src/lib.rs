@@ -16,6 +16,7 @@ use vw_game::{GameConfig, GameState};
 use vw_core::WorldType;
 use vw_render_wgpu::WgpuRenderer;
 
+mod font_config;
 mod input;
 mod ui;
 mod virtual_joystick;
@@ -23,6 +24,7 @@ mod virtual_joystick;
 mod platform;
 #[cfg(target_os = "android")]
 pub use platform::android_main;
+use font_config::{apply_font_config, FontConfig, DEFAULT_HUD_FONT_SIZE};
 use input::InputManager;
 use ui::settings_contents;
 
@@ -131,26 +133,8 @@ impl App {
     /// 通用初始化。
     pub fn new() -> Self {
         let egui_ctx = egui::Context::default();
-        let mut fonts = egui::FontDefinitions::default();
-        fonts.font_data.insert(
-            "pixel_font".to_owned(),
-            egui::FontData::from_owned(
-                include_bytes!("../../../data/fonts/ark-pixel-10px-monospaced-zh_cn.ttf")
-                    .to_vec(),
-            )
-            .into(),
-        );
-        fonts
-            .families
-            .entry(egui::FontFamily::Proportional)
-            .or_default()
-            .insert(0, "pixel_font".to_owned());
-        fonts
-            .families
-            .entry(egui::FontFamily::Monospace)
-            .or_default()
-            .insert(0, "pixel_font".to_owned());
-        egui_ctx.set_fonts(fonts);
+        let font_config = FontConfig::default();
+        apply_font_config(&egui_ctx, &font_config);
 
         Self {
             window: None,
@@ -652,7 +636,7 @@ fn draw_ui(
                     ui.label(
                         egui::RichText::new(format!("FPS: {} / {:.0}", real_fps, game_state.fps_display))
                             .color(egui::Color32::YELLOW)
-                            .size(10.0),
+                            .size(DEFAULT_HUD_FONT_SIZE),
                     );
                     ui.label(
                         egui::RichText::new(format!(
@@ -662,7 +646,7 @@ fn draw_ui(
                             game_state.camera().position[2]
                         ))
                         .color(egui::Color32::WHITE)
-                        .size(10.0),
+                        .size(DEFAULT_HUD_FONT_SIZE),
                     );
                     ui.label(
                         egui::RichText::new(format!(
@@ -671,12 +655,12 @@ fn draw_ui(
                             game_state.pitch().to_degrees()
                         ))
                         .color(egui::Color32::WHITE)
-                        .size(10.0),
+                        .size(DEFAULT_HUD_FONT_SIZE),
                     );
                     ui.label(
                         egui::RichText::new(format!("Chunks: {}", game_state.chunks.len()))
                             .color(egui::Color32::WHITE)
-                            .size(10.0),
+                            .size(DEFAULT_HUD_FONT_SIZE),
                     );
 
                     // Android 触摸调试信息
@@ -686,7 +670,7 @@ fn draw_ui(
                         ui.label(egui::RichText::new(format!(
                             "Screen: egui=({:.0},{:.0})",
                             screen.width(), screen.height()
-                        )).color(egui::Color32::LIGHT_BLUE).size(10.0));
+                        )).color(egui::Color32::LIGHT_BLUE).size(DEFAULT_HUD_FONT_SIZE));
 
                         let touch = input_manager.touch_debug();
                         if touch.active {
@@ -695,13 +679,13 @@ fn draw_ui(
                             ui.label(egui::RichText::new(format!(
                                 "Touch: phys=({:.0},{:.0}) egui=({:.0},{:.0})",
                                 touch.phys_x, touch.phys_y, egui_x, egui_y
-                            )).color(egui::Color32::LIGHT_GREEN).size(10.0));
+                            )).color(egui::Color32::LIGHT_GREEN).size(DEFAULT_HUD_FONT_SIZE));
                             ui.label(egui::RichText::new(format!(
                                 "Circle: anchor=LEFT_BOTTOM local=({:.0},{:.0})",
                                 egui_x, egui_y
-                            )).color(egui::Color32::LIGHT_GRAY).size(10.0));
+                            )).color(egui::Color32::LIGHT_GRAY).size(DEFAULT_HUD_FONT_SIZE));
                         } else {
-                            ui.label(egui::RichText::new("Touch: (released)").color(egui::Color32::GRAY).size(10.0));
+                            ui.label(egui::RichText::new("Touch: (released)").color(egui::Color32::GRAY).size(DEFAULT_HUD_FONT_SIZE));
                         }
                     }
                 });
