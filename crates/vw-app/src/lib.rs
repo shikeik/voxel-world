@@ -135,6 +135,12 @@ pub struct App {
     safe_insets_inited: bool,
 }
 
+impl Default for App {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl App {
     /// 通用初始化。
     pub fn new() -> Self {
@@ -623,6 +629,7 @@ impl App {
 
 use ui::SETTINGS_PANEL_WIDTH;
 
+#[allow(clippy::too_many_arguments)]
 fn draw_ui(
     ctx: &egui::Context,
     game_state: &mut GameState,

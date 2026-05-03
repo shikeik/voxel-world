@@ -387,7 +387,7 @@ impl WgpuRenderer {
                 module: &shadow_shader,
                 entry_point: Some("vs_main"),
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
-                buffers: &[vertex_buffer_layout.clone()],
+                buffers: std::slice::from_ref(&vertex_buffer_layout),
             },
             fragment: None,
             primitive: wgpu::PrimitiveState {

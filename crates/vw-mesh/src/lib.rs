@@ -94,8 +94,8 @@ fn mesh_one_face(mesh: &mut Mesh, chunk: &Chunk, neighbor: Option<&Chunk>, face:
     const S: usize = CHUNK_SIZE;
     for slice in 0..S {
         let mut grid = [[BlockId::AIR; S]; S];
-        for a in 0..S {
-            for b in 0..S {
+        for (a, row) in grid.iter_mut().enumerate() {
+            for (b, cell) in row.iter_mut().enumerate() {
                 let (x, y, z) = match face {
                     Face::North | Face::South => (b, a, slice),
                     Face::East | Face::West => (slice, a, b),
@@ -150,7 +150,7 @@ fn mesh_one_face(mesh: &mut Mesh, chunk: &Chunk, neighbor: Option<&Chunk>, face:
                     }
                 };
                 if exposed {
-                    grid[a][b] = block_id;
+                    *cell = block_id;
                 }
             }
         }
@@ -212,6 +212,7 @@ fn greedy_merge_2d(
 /// TODO:
 /// - 为纹理图集生成正确的 UV
 /// - 添加逐顶点法线
+#[allow(clippy::too_many_arguments)]
 fn emit_indexed_quad(
     mesh: &mut Mesh,
     x: usize,
