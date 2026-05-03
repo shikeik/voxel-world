@@ -30,3 +30,8 @@ scripts/package-lock.json
 
 shikeik/
 
+
+# Android signing
+*.jks
+*.keystore
+app-sign-key.txt
