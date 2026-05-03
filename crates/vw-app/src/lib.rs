@@ -502,6 +502,9 @@ impl App {
         renderer.set_sun_direction(game_state.day_night.sun_direction());
         renderer.set_fog_distance(game_state.config.fog_near, game_state.config.fog_far);
         renderer.render_world(&mut encoder, game_state.camera(), &view);
+        let (draw_calls, triangles) = renderer.take_frame_stats();
+        game_state.perf_stats.draw_calls = draw_calls;
+        game_state.perf_stats.triangles = triangles;
 
         // 2. egui 渲染
         let mut world_type_change: Option<WorldType> = None;
@@ -766,10 +769,49 @@ fn draw_ui(
                             .size(DEFAULT_HUD_FONT_SIZE),
                         );
                     }
+                    // 分割线：上半（游戏信息）/ 下半（性能信息）
+                    ui.separator();
+
+                    let perf = &game_state.perf_stats;
                     ui.label(
-                        egui::RichText::new(format!("区块: {}", game_state.chunks.len()))
-                            .color(egui::Color32::WHITE)
-                            .size(DEFAULT_HUD_FONT_SIZE),
+                        egui::RichText::new(format!(
+                            "Draw Calls: {}",
+                            perf.draw_calls
+                        ))
+                        .color(egui::Color32::WHITE)
+                        .size(DEFAULT_HUD_FONT_SIZE),
+                    );
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "Triangles: {}",
+                            perf.triangles
+                        ))
+                        .color(egui::Color32::WHITE)
+                        .size(DEFAULT_HUD_FONT_SIZE),
+                    );
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "Voxels: {}",
+                            perf.voxel_count
+                        ))
+                        .color(egui::Color32::WHITE)
+                        .size(DEFAULT_HUD_FONT_SIZE),
+                    );
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "Chunks: {}/{}",
+                            perf.non_empty_chunks, game_state.chunks.len()
+                        ))
+                        .color(egui::Color32::WHITE)
+                        .size(DEFAULT_HUD_FONT_SIZE),
+                    );
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "Rebuild: {:.1}ms",
+                            perf.last_rebuild_ms
+                        ))
+                        .color(egui::Color32::WHITE)
+                        .size(DEFAULT_HUD_FONT_SIZE),
                     );
 
                     // Android 触摸调试信息

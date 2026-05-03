@@ -151,13 +151,34 @@ impl CameraController {
             },
         ];
 
-        let max_steps = ((max_dist * 3.0).ceil() as i32).max(1);
+        // 交互距离终点坐标（空气位置，用于无命中时放置方块）
+        let end_pos = [
+            origin[0] + rd[0] * max_dist,
+            origin[1] + rd[1] * max_dist,
+            origin[2] + rd[2] * max_dist,
+        ];
+        let end_block = [
+            end_pos[0].floor() as i32,
+            end_pos[1].floor() as i32,
+            end_pos[2].floor() as i32,
+        ];
+
+        // max_steps 为安全上限，实际由 t_total 距离跟踪控制
+        let max_steps = (max_dist.ceil() as i32 + 2).max(1);
+        let mut t_total = 0.0f32;
         for _ in 0..max_steps {
             if let Some(block) = get_block_world(chunks, map_pos[0], map_pos[1], map_pos[2]) {
                 if block != BlockId::AIR {
                     return Some(map_pos);
                 }
             }
+
+            // 计算到下一个边界的步长（t 参数增量）
+            let t_step = t_max.iter().cloned().fold(f32::INFINITY, f32::min);
+            if t_total + t_step > max_dist {
+                break;
+            }
+            t_total += t_step;
 
             if t_max[0] < t_max[1] {
                 if t_max[0] < t_max[2] {
@@ -177,7 +198,8 @@ impl CameraController {
                 }
             }
         }
-        None
+        // 未命中任何方块，返回交互距离终点的空气方块坐标
+        Some(end_block)
     }
 }
 
