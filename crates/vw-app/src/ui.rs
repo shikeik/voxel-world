@@ -13,6 +13,7 @@ pub fn settings_contents(
     renderer: &mut WgpuRenderer,
     world_type_change: &mut Option<WorldType>,
     settings_open: &mut bool,
+    video_modes: &[(u32, u32, u32)],
 ) {
     ui.horizontal(|ui| {
         ui.heading(egui::RichText::new("设置").color(egui::Color32::WHITE));
@@ -94,6 +95,37 @@ pub fn settings_contents(
             }
         }
     });
+
+    // 独占全屏分辨率选择
+    if game_state.config.window_mode == vw_game::WindowMode::Exclusive && !video_modes.is_empty() {
+        ui.add_space(4.0);
+        ui.label(egui::RichText::new("分辨率:").color(egui::Color32::WHITE));
+        // 去重并排序：分辨率降序，刷新率降序
+        let mut modes: Vec<_> = video_modes.to_vec();
+        modes.sort_by(|a, b| {
+            let res_cmp = b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1));
+            res_cmp.then_with(|| b.2.cmp(&a.2))
+        });
+        modes.dedup_by(|a, b| a.0 == b.0 && a.1 == b.1 && a.2 == b.2);
+
+        let current = game_state.config.exclusive_video_mode;
+        let current_label = current
+            .map(|(w, h, hz)| format!("{}×{} @ {}Hz", w, h, hz / 1000))
+            .unwrap_or_else(|| "默认".to_string());
+
+        egui::ComboBox::from_id_salt("exclusive_resolution")
+            .width(ui.available_width())
+            .selected_text(egui::RichText::new(&current_label).color(egui::Color32::WHITE))
+            .show_ui(ui, |ui| {
+                for (w, h, hz) in &modes {
+                    let label = format!("{}×{} @ {}Hz", w, h, hz / 1000);
+                    let selected = current == Some((*w, *h, *hz));
+                    if ui.selectable_label(selected, egui::RichText::new(&label).color(egui::Color32::WHITE)).clicked() && !selected {
+                        game_state.config.exclusive_video_mode = Some((*w, *h, *hz));
+                    }
+                }
+            });
+    }
 
     // ---- 雾效距离 ----
     ui.separator();

@@ -125,6 +125,7 @@ pub struct App {
     settings_anim: f32,
     last_frame_cursor_locked: bool,
     last_window_mode: WindowMode,
+    last_exclusive_video_mode: Option<(u32, u32, u32)>,
     windowed_size: Option<PhysicalSize<u32>>,
     windowed_position: Option<winit::dpi::PhysicalPosition<i32>>,
 
@@ -168,6 +169,7 @@ impl App {
             settings_anim: 0.0,
             last_frame_cursor_locked: false,
             last_window_mode: WindowMode::Windowed,
+            last_exclusive_video_mode: None,
             windowed_size: None,
             windowed_position: None,
             #[cfg(target_os = "android")]
@@ -233,6 +235,7 @@ impl App {
         self.apply_window_mode();
         if let Some(gs) = &self.game_state {
             self.last_window_mode = gs.config.window_mode;
+            self.last_exclusive_video_mode = gs.config.exclusive_video_mode;
         }
         self.update_cursor_lock();
     }
@@ -246,11 +249,25 @@ impl App {
             WindowMode::Borderless => Some(Fullscreen::Borderless(None)),
             WindowMode::Exclusive => {
                 if let Some(monitor) = window.primary_monitor() {
-                    if let Some(video_mode) = monitor.video_modes().next() {
-                        Some(Fullscreen::Exclusive(video_mode))
-                    } else {
+                    let modes: Vec<_> = monitor.video_modes().collect();
+                    if modes.is_empty() {
                         log::warn!("无法获取视频模式，回退到无边框全屏");
                         Some(Fullscreen::Borderless(None))
+                    } else {
+                        let chosen = game_state.config.exclusive_video_mode.and_then(|(w, h, hz)| {
+                            modes.iter().find(|m| {
+                                let size = m.size();
+                                size.width == w && size.height == h && m.refresh_rate_millihertz() == hz
+                            }).cloned()
+                        });
+                        if let Some(vm) = chosen {
+                            log::info!("独占全屏: {}x{} @ {}Hz", vm.size().width, vm.size().height, vm.refresh_rate_millihertz() / 1000);
+                            Some(Fullscreen::Exclusive(vm))
+                        } else {
+                            let vm = modes.into_iter().next().unwrap();
+                            log::info!("独占全屏（默认）: {}x{} @ {}Hz", vm.size().width, vm.size().height, vm.refresh_rate_millihertz() / 1000);
+                            Some(Fullscreen::Exclusive(vm))
+                        }
                     }
                 } else {
                     log::warn!("无法获取主显示器，回退到无边框全屏");
@@ -554,6 +571,25 @@ impl App {
 
         // 2. egui 渲染
         let mut world_type_change: Option<WorldType> = None;
+        // 枚举独占全屏可用的视频模式（供设置面板显示）
+        let video_modes: Vec<(u32, u32, u32)> = if cfg!(not(any(target_arch = "wasm32", target_os = "android"))) {
+            if let Some(window) = &self.window {
+                window.primary_monitor()
+                    .map(|m| {
+                        m.video_modes()
+                            .map(|vm| {
+                                let size = vm.size();
+                                (size.width, size.height, vm.refresh_rate_millihertz())
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            } else {
+                Vec::new()
+            }
+        } else {
+            Vec::new()
+        };
         if let (Some(egui_winit), Some(egui_renderer)) =
             (&mut self.egui_winit, &mut self.egui_renderer)
         {
@@ -577,6 +613,7 @@ impl App {
                     &self.input_manager,
                     scale_factor,
                     self.safe_insets,
+                    &video_modes,
                 );
             });
             egui_winit.handle_platform_output(window, full_output.platform_output);
@@ -668,7 +705,10 @@ impl App {
                 self.update_cursor_lock();
                 self.last_frame_cursor_locked = game_state.cursor_locked;
             }
-            if self.last_window_mode != game_state.config.window_mode {
+            let mode_changed = self.last_window_mode != game_state.config.window_mode;
+            let exclusive_mode_changed = game_state.config.window_mode == WindowMode::Exclusive
+                && self.last_exclusive_video_mode != game_state.config.exclusive_video_mode;
+            if mode_changed || exclusive_mode_changed {
                 // 离开窗口化时保存当前尺寸和位置
                 if self.last_window_mode == WindowMode::Windowed {
                     if let Some(window) = &self.window {
@@ -689,6 +729,7 @@ impl App {
                     }
                 }
                 self.last_window_mode = game_state.config.window_mode;
+                self.last_exclusive_video_mode = game_state.config.exclusive_video_mode;
             }
         }
     }
@@ -711,6 +752,7 @@ fn draw_ui(
     input_manager: &InputManager,
     scale_factor: f32,
     _safe_insets: [f32; 4],
+    video_modes: &[(u32, u32, u32)],
 ) -> Option<WorldType> {
     let mut world_type_change = None;
 
@@ -761,6 +803,7 @@ fn draw_ui(
                     renderer,
                     &mut world_type_change,
                     settings_open,
+                    video_modes,
                 );
             });
     }
