@@ -15,6 +15,67 @@ use crate::day_night::DayNightCycle;
 use crate::world_gen::WorldGenerator;
 
 // ------------------------------------------------------------------
+// 性能统计
+// ------------------------------------------------------------------
+
+/// 性能统计。
+#[derive(Debug, Clone, Copy)]
+pub struct PerfStats {
+    /// 最近一次 chunk mesh 重建耗时（ms）。
+    pub last_rebuild_ms: f32,
+    /// 本帧 Draw Call 数。
+    pub draw_calls: usize,
+    /// 本帧三角面数。
+    pub triangles: usize,
+    /// 全世界非空气体素总数（惰性刷新）。
+    pub voxel_count: usize,
+    /// 含非空气方块的 chunk 数（惰性刷新）。
+    pub non_empty_chunks: usize,
+    /// 体素统计上次刷新时间。
+    last_cache_time: web_time::Instant,
+}
+
+impl PerfStats {
+    pub fn new() -> Self {
+        Self {
+            last_rebuild_ms: 0.0,
+            draw_calls: 0,
+            triangles: 0,
+            voxel_count: 0,
+            non_empty_chunks: 0,
+            last_cache_time: web_time::Instant::now(),
+        }
+    }
+
+    /// 每帧开始时重置渲染统计。
+    pub fn reset_frame(&mut self) {
+        self.draw_calls = 0;
+        self.triangles = 0;
+    }
+
+    /// 惰性刷新体素统计（每 500ms 最多一次）。
+    pub fn refresh_voxel_stats(&mut self, chunks: &[crate::ChunkState]) {
+        let now = web_time::Instant::now();
+        if (now - self.last_cache_time).as_secs_f32() < 0.5 {
+            return;
+        }
+        self.last_cache_time = now;
+
+        let mut voxel_count = 0usize;
+        let mut non_empty_chunks = 0usize;
+        for cs in chunks {
+            let count = cs.chunk.count_non_air();
+            if count > 0 {
+                voxel_count += count;
+                non_empty_chunks += 1;
+            }
+        }
+        self.voxel_count = voxel_count;
+        self.non_empty_chunks = non_empty_chunks;
+    }
+}
+
+// ------------------------------------------------------------------
 // 帧率与画质配置
 // ------------------------------------------------------------------
 
@@ -191,12 +252,14 @@ pub struct GameState {
     fps_timer: f32,
 
     pub world_gen: WorldGenerator,
+    pub perf_stats: PerfStats,
 }
 
 impl GameState {
     pub fn new(config: GameConfig) -> Self {
         let world_type = WorldType::Flat;
-        let chunks = WorldGenerator::generate(world_type, &config);
+        let mut perf_stats = PerfStats::new();
+        let chunks = WorldGenerator::generate(world_type, &config, &mut perf_stats);
 
         let camera_controller = CameraController::new([-2.0, 12.0, -2.0], [2.0, 12.0, 2.0]);
 
@@ -213,6 +276,7 @@ impl GameState {
             fps_frames: 0,
             fps_timer: 0.0,
             world_gen: WorldGenerator::new(),
+            perf_stats,
         }
     }
 
@@ -227,7 +291,7 @@ impl GameState {
     /// 当返回 `done == total` 时，生成完成。
     pub fn regenerate_step(&mut self, batch_size: usize) -> (usize, usize) {
         self.world_gen
-            .regenerate_step(&mut self.chunks, &self.config, batch_size)
+            .regenerate_step(&mut self.chunks, &self.config, batch_size, &mut self.perf_stats)
     }
 
     /// 是否正在增量生成地形。
@@ -271,6 +335,9 @@ impl GameState {
         self.focus_block = self
             .camera_controller
             .raycast_focus(&self.chunks, crate::camera::RAYCAST_MAX_DIST);
+
+        // ---- 性能统计惰性刷新（体素数 + 非空 chunk 数） ----
+        self.perf_stats.refresh_voxel_stats(&self.chunks);
 
         // ---- 日夜循环 ----
         self.day_night.update(dt);

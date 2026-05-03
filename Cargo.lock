@@ -2333,6 +2333,7 @@ dependencies = [
  "vw-core",
  "vw-mesh",
  "vw-render-api",
+ "web-time",
  "winit",
 ]
 

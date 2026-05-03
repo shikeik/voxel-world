@@ -69,6 +69,8 @@ impl WgpuRenderer {
                 render_pass.set_bind_group(0, &self.camera_bind_group, &[]);
                 render_pass.set_vertex_buffer(0, buf.slice(..));
                 render_pass.draw(0..self.chunk_lines_vertex_count, 0..1);
+                self.frame_draw_calls += 1;
+                self.frame_triangles += self.chunk_lines_vertex_count as usize / 3;
             }
         }
 
@@ -95,6 +97,8 @@ impl WgpuRenderer {
                 render_pass.set_bind_group(0, &self.camera_bind_group, &[]);
                 render_pass.set_vertex_buffer(0, buf.slice(..));
                 render_pass.draw(0..self.focus_block_vertex_count, 0..1);
+                self.frame_draw_calls += 1;
+                self.frame_triangles += self.focus_block_vertex_count as usize / 3;
             }
         }
     }

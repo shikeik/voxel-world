@@ -74,6 +74,10 @@ pub struct WgpuRenderer {
     sun_direction: [f32; 3],
     fog_near: f32,
     fog_far: f32,
+
+    // 帧渲染统计
+    frame_draw_calls: usize,
+    frame_triangles: usize,
 }
 
 struct GpuChunkMesh {
@@ -519,6 +523,9 @@ impl WgpuRenderer {
             sun_direction: DEFAULT_SUN_DIRECTION,
             fog_near,
             fog_far,
+
+            frame_draw_calls: 0,
+            frame_triangles: 0,
         })
     }
 
@@ -540,6 +547,15 @@ impl WgpuRenderer {
         &self.surface
     }
 
+    /// 取走本帧渲染统计并清零。
+    pub fn take_frame_stats(&mut self) -> (usize, usize) {
+        let dc = self.frame_draw_calls;
+        let tr = self.frame_triangles;
+        self.frame_draw_calls = 0;
+        self.frame_triangles = 0;
+        (dc, tr)
+    }
+
     /// 渲染世界（shadow pass + main pass）到给定的 encoder 和 output view。
     /// 由调用方负责创建 encoder、submit 和 present。
     pub fn render_world(
@@ -548,6 +564,8 @@ impl WgpuRenderer {
         camera: &Camera,
         output_view: &wgpu::TextureView,
     ) {
+        self.frame_draw_calls = 0;
+        self.frame_triangles = 0;
         // 更新 light MVP（shadow map 也会使用）
         let light_mvp = self.build_light_view_proj();
         self.queue.write_buffer(
@@ -581,7 +599,7 @@ impl WgpuRenderer {
         self.queue
             .write_buffer(&self.light_buffer, 0, bytemuck::cast_slice(&[light]));
 
-        // 1. Shadow pass
+        // 1. Shadow pass（统计在 shadow_pass 内部累加）
         self.shadow_pass(encoder);
 
         // 2. Main pass
@@ -622,9 +640,12 @@ impl WgpuRenderer {
                 render_pass
                     .set_index_buffer(mesh.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
                 render_pass.draw_indexed(0..mesh.index_count, 0, 0..1);
+                self.frame_draw_calls += 1;
+                self.frame_triangles += mesh.index_count as usize / 3;
             }
 
             self.line_pass(&mut render_pass, camera);
+            // line_pass 的 draw 调用也计入统计（在 line_pass 内部累加）
         }
     }
 

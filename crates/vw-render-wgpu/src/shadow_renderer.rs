@@ -34,7 +34,7 @@ impl WgpuRenderer {
     }
 
     /// 执行 shadow depth pass，将所有 chunk mesh 渲染到 shadow map。
-    pub(crate) fn shadow_pass(&self, encoder: &mut wgpu::CommandEncoder) {
+    pub(crate) fn shadow_pass(&mut self, encoder: &mut wgpu::CommandEncoder) {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("shadow_pass"),
             color_attachments: &[],
@@ -57,6 +57,8 @@ impl WgpuRenderer {
             pass.set_vertex_buffer(0, mesh.vertex_buffer.slice(..));
             pass.set_index_buffer(mesh.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
             pass.draw_indexed(0..mesh.index_count, 0, 0..1);
+            self.frame_draw_calls += 1;
+            self.frame_triangles += mesh.index_count as usize / 3;
         }
     }
 }

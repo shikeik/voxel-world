@@ -31,7 +31,11 @@ impl WorldGenerator {
     }
 
     /// 生成完整世界（含 mesh）。
-    pub fn generate(world_type: WorldType, config: &crate::GameConfig) -> Vec<ChunkState> {
+    pub fn generate(
+        world_type: WorldType,
+        config: &crate::GameConfig,
+        perf: &mut crate::PerfStats,
+    ) -> Vec<ChunkState> {
         let world_cx = config.world_cx;
         let world_cz = config.world_cz;
         let world_cy = config.world_height_blocks / CHUNK_SIZE as i32;
@@ -53,7 +57,7 @@ impl WorldGenerator {
                     let chunk = &chunk_grid[cy as usize][cz as usize][cx as usize];
                     let neighbors =
                         build_neighbors(&chunk_grid, cx, cy, cz, world_cx, world_cy, world_cz);
-                    chunks.push(mesh_chunk_state(chunk, neighbors, cx, cy, cz));
+                    chunks.push(mesh_chunk_state(chunk, neighbors, cx, cy, cz, perf));
                 }
             }
         }
@@ -91,6 +95,7 @@ impl WorldGenerator {
         chunks: &mut Vec<ChunkState>,
         config: &crate::GameConfig,
         batch_size: usize,
+        perf: &mut crate::PerfStats,
     ) -> (usize, usize) {
         let world_cx = config.world_cx;
         let world_cz = config.world_cz;
@@ -116,7 +121,7 @@ impl WorldGenerator {
             let chunk = &state.chunk_grid[cy as usize][cz as usize][cx as usize];
             let neighbors =
                 build_neighbors(&state.chunk_grid, cx, cy, cz, world_cx, world_cy, world_cz);
-            chunks.push(mesh_chunk_state(chunk, neighbors, cx, cy, cz));
+            chunks.push(mesh_chunk_state(chunk, neighbors, cx, cy, cz, perf));
 
             processed += 1;
 
@@ -214,8 +219,11 @@ fn mesh_chunk_state(
     cx: i32,
     cy: i32,
     cz: i32,
+    perf: &mut crate::PerfStats,
 ) -> ChunkState {
+    let t0 = web_time::Instant::now();
     let mesh = greedy_mesh_with_neighbors(chunk, neighbors);
+    perf.last_rebuild_ms = t0.elapsed().as_secs_f32() * 1000.0;
     let mesh_data = mesh_to_data(&mesh);
     let transform = Transform {
         position: [
