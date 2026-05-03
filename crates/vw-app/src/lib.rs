@@ -405,6 +405,7 @@ impl ApplicationHandler for App {
                             #[cfg(target_os = "android")]
                             if let Some(game_state) = &mut self.game_state {
                                 game_state.cursor_locked = true;
+                                vw_core::flow_step!("Android cursor_locked=true");
                             }
                             if self.input_manager.is_touch_claimed(touch.id) {
                                 return;

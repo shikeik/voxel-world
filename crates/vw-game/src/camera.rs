@@ -89,9 +89,12 @@ impl CameraController {
                 0.0,
                 forward_xz[2] * input.move_vec.y + right[2] * input.move_vec.x,
             ];
+            let pos_before = self.position;
             self.position[0] += move_xz[0] * speed;
             self.position[2] += move_xz[2] * speed;
             self.position[1] += input.vertical * speed;
+            vw_core::flow_assert!("摇杆输入应导致玩家水平位置变化", 
+                self.position[0] != pos_before[0] || self.position[2] != pos_before[2]);
         }
 
         self.camera.position = self.position;
