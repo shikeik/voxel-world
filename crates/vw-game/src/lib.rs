@@ -136,6 +136,8 @@ pub struct GameConfig {
     pub move_speed: f32,
     /// 交互距离（DDA 射线最大检测距离，单位：blocks）
     pub raycast_max_dist: f32,
+    /// 方块渲染缩放比例（1.0 = 原始大小）
+    pub block_render_scale: f32,
     /// 窗口显示模式
     pub window_mode: WindowMode,
     /// 独占全屏时使用的分辨率 (width, height, refresh_rate_millihertz)
@@ -158,6 +160,7 @@ impl Default for GameConfig {
             max_terrain_height: 96,
             move_speed: 8.0,
             raycast_max_dist: 6.0,
+            block_render_scale: 5.0,
             window_mode: WindowMode::Windowed,
             exclusive_video_mode: None,
         }

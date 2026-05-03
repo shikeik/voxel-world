@@ -13,14 +13,17 @@ impl WgpuRenderer {
         let handle = ChunkHandle(self.next_handle);
         self.next_handle += 1;
 
+        let sx = transform.scale[0];
+        let sy = transform.scale[1];
+        let sz = transform.scale[2];
         let gpu_vertices: Vec<GpuVertex> = mesh
             .vertices
             .iter()
             .map(|v| {
                 let mut gv: GpuVertex = (*v).into();
-                gv.position[0] += transform.position[0];
-                gv.position[1] += transform.position[1];
-                gv.position[2] += transform.position[2];
+                gv.position[0] = gv.position[0] * sx + transform.position[0];
+                gv.position[1] = gv.position[1] * sy + transform.position[1];
+                gv.position[2] = gv.position[2] * sz + transform.position[2];
                 gv
             })
             .collect();

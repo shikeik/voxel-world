@@ -205,6 +205,7 @@ impl App {
             .expect("渲染器初始化失败");
         let surface_format = renderer.surface_format();
         let mut game_state = GameState::new(config);
+        renderer.set_block_render_scale(game_state.config.block_render_scale);
 
         // 将区块网格上传到 GPU（跳过空网格）
         for chunk in &mut game_state.chunks {

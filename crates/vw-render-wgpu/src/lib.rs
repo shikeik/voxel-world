@@ -75,6 +75,8 @@ pub struct WgpuRenderer {
     sun_direction: [f32; 3],
     fog_near: f32,
     fog_far: f32,
+    // 方块渲染缩放
+    block_render_scale: f32,
 
     // 帧渲染统计
     frame_draw_calls: usize,
@@ -526,6 +528,7 @@ impl WgpuRenderer {
             sun_direction: DEFAULT_SUN_DIRECTION,
             fog_near,
             fog_far,
+            block_render_scale: 1.0,
 
             frame_draw_calls: 0,
             frame_triangles: 0,
@@ -597,11 +600,22 @@ impl WgpuRenderer {
             bytemuck::cast_slice(&[light_mvp]),
         );
 
+        // 根据 block_render_scale 缩放相机位置，保持逻辑与渲染一致
+        let scale = self.block_render_scale;
+        let scaled_camera = Camera {
+            position: [
+                camera.position[0] * scale,
+                camera.position[1] * scale,
+                camera.position[2] * scale,
+            ],
+            ..*camera
+        };
+
         // 更新 camera uniform
-        let vp = self.build_view_proj_matrix(camera);
+        let vp = self.build_view_proj_matrix(&scaled_camera);
         let camera_uniform = CameraUniform {
             view_proj: vp,
-            position: camera.position,
+            position: scaled_camera.position,
             _pad: 0.0,
         };
         self.queue.write_buffer(
@@ -667,7 +681,7 @@ impl WgpuRenderer {
                 self.frame_triangles += mesh.index_count as usize / 3;
             }
 
-            self.line_pass(&mut render_pass, camera);
+            self.line_pass(&mut render_pass, &scaled_camera);
             // line_pass 的 draw 调用也计入统计（在 line_pass 内部累加）
         }
     }
@@ -757,6 +771,15 @@ impl WgpuRenderer {
     pub fn set_fog_distance(&mut self, near: f32, far: f32) {
         self.fog_near = near;
         self.fog_far = far;
+    }
+
+    pub fn set_block_render_scale(&mut self, scale: f32) {
+        if (self.block_render_scale - scale).abs() > f32::EPSILON {
+            self.block_render_scale = scale;
+            // scale 变化后，线框缓冲需要重建
+            self.chunk_lines_buffer = None;
+            self.focus_block_buffer = None;
+        }
     }
 
     fn build_view_proj_matrix(&self, camera: &Camera) -> [[f32; 4]; 4] {

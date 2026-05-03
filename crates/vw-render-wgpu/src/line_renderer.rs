@@ -31,9 +31,10 @@ impl WgpuRenderer {
         render_pass: &mut wgpu::RenderPass<'_>,
         camera: &vw_render_api::Camera,
     ) {
+        let scale = self.block_render_scale;
         // Chunk 边界：填充粗线轮廓 + 侧面网格 + 坐标轴
         if self.show_chunk_boundaries {
-            let s = CHUNK_SIZE as f32;
+            let s = CHUNK_SIZE as f32 * scale;
             let cx = (camera.position[0] / s).floor() as i32;
             let cy = (camera.position[1] / s).floor() as i32;
             let cz = (camera.position[2] / s).floor() as i32;
@@ -77,11 +78,11 @@ impl WgpuRenderer {
         // 焦点方块填充粗线线框（白色）
         if let Some(fb) = self.last_focus_block {
             if self.focus_block_buffer.is_none() {
-                let ox = fb[0] as f32;
-                let oy = fb[1] as f32;
-                let oz = fb[2] as f32;
+                let ox = fb[0] as f32 * scale;
+                let oy = fb[1] as f32 * scale;
+                let oz = fb[2] as f32 * scale;
                 let vertices =
-                    line_geometry::thick_wireframe_cube([ox, oy, oz], 1.0, [1.0, 1.0, 1.0]);
+                    line_geometry::thick_wireframe_cube([ox, oy, oz], scale, [1.0, 1.0, 1.0]);
                 let buffer = self
                     .device
                     .create_buffer_init(&wgpu::util::BufferInitDescriptor {

@@ -57,7 +57,7 @@ impl WorldGenerator {
                     let chunk = &chunk_grid[cy as usize][cz as usize][cx as usize];
                     let neighbors =
                         build_neighbors(&chunk_grid, cx, cy, cz, world_cx, world_cy, world_cz);
-                    chunks.push(mesh_chunk_state(chunk, neighbors, cx, cy, cz, perf));
+                    chunks.push(mesh_chunk_state(chunk, neighbors, cx, cy, cz, config.block_render_scale, perf));
                 }
             }
         }
@@ -121,7 +121,7 @@ impl WorldGenerator {
             let chunk = &state.chunk_grid[cy as usize][cz as usize][cx as usize];
             let neighbors =
                 build_neighbors(&state.chunk_grid, cx, cy, cz, world_cx, world_cy, world_cz);
-            chunks.push(mesh_chunk_state(chunk, neighbors, cx, cy, cz, perf));
+            chunks.push(mesh_chunk_state(chunk, neighbors, cx, cy, cz, config.block_render_scale, perf));
 
             processed += 1;
 
@@ -219,18 +219,21 @@ fn mesh_chunk_state(
     cx: i32,
     cy: i32,
     cz: i32,
+    block_render_scale: f32,
     perf: &mut crate::PerfStats,
 ) -> ChunkState {
     let t0 = web_time::Instant::now();
     let mesh = greedy_mesh_with_neighbors(chunk, neighbors);
     perf.last_rebuild_ms = t0.elapsed().as_secs_f32() * 1000.0;
     let mesh_data = mesh_to_data(&mesh);
+    let scale = block_render_scale;
     let transform = Transform {
         position: [
-            (cx * CHUNK_SIZE as i32) as f32,
-            (cy * CHUNK_SIZE as i32) as f32,
-            (cz * CHUNK_SIZE as i32) as f32,
+            (cx * CHUNK_SIZE as i32) as f32 * scale,
+            (cy * CHUNK_SIZE as i32) as f32 * scale,
+            (cz * CHUNK_SIZE as i32) as f32 * scale,
         ],
+        scale: [scale, scale, scale],
         ..Default::default()
     };
     ChunkState {
