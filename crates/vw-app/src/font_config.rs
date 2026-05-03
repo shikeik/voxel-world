@@ -2,7 +2,7 @@
 
 /// 可选中文字体族。
 pub enum FontFamily {
-    /// 10px 等宽像素字体（439KB，像素风格，适合游戏 HUD）。
+    /// 10px 比例像素字体（3.9MB，缝合像素风格，覆盖 GBK 11340+ 字符，适合游戏 HUD）。
     Pixel,
     /// 汉仪宋韵朗黑（3.7MB，清晰规范，适合 UI 面板）。
     HYSongYun,
@@ -21,7 +21,7 @@ pub struct FontConfig {
 impl Default for FontConfig {
     fn default() -> Self {
         Self {
-            family: FontFamily::HYSongYun,
+            family: FontFamily::Pixel,
             ui_font_size: DEFAULT_UI_FONT_SIZE,
             hud_font_size: DEFAULT_HUD_FONT_SIZE,
         }
@@ -37,7 +37,7 @@ pub const DEFAULT_HUD_FONT_SIZE: f32 = 10.0;
 pub fn load_font_data(family: &FontFamily) -> Vec<u8> {
     match family {
         FontFamily::Pixel => {
-            include_bytes!("../../../data/fonts/ark-pixel-10px-monospaced-zh_cn.ttf").to_vec()
+            include_bytes!("../../../data/fonts/fusion-pixel-10px-proportional-zh_hans.ttf").to_vec()
         }
         FontFamily::HYSongYun => {
             include_bytes!("../../../data/fonts/HYSongYunLangHeiW-1.ttf").to_vec()
