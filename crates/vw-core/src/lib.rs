@@ -9,9 +9,9 @@
 
 pub mod config;
 
-use std::fmt;
 pub use config::CHUNK_SIZE;
 pub use config::CHUNK_VOLUME;
+use std::fmt;
 
 /// 单个方块类型。
 ///
@@ -126,7 +126,12 @@ impl Chunk {
     ///   y < h           → SOIL
     ///   y == h          → PLANT（草）
     ///   y > h           → AIR
-    pub fn generate_terrain(&mut self, world_type: WorldType, max_terrain_height: i32, world_height_blocks: i32) {
+    pub fn generate_terrain(
+        &mut self,
+        world_type: WorldType,
+        max_terrain_height: i32,
+        world_height_blocks: i32,
+    ) {
         let base_y = self.cy * CHUNK_SIZE as i32;
         for z in 0..CHUNK_SIZE {
             let wz = self.cz * CHUNK_SIZE as i32 + z as i32;
@@ -300,7 +305,11 @@ mod tests {
             for cx in 0..WORLD_CX {
                 for cy in 0..WORLD_CY {
                     let mut chunk = Chunk::new(cx, cy, cz);
-                    chunk.generate_terrain(WorldType::Nature, MAX_TERRAIN_HEIGHT, WORLD_HEIGHT_BLOCKS);
+                    chunk.generate_terrain(
+                        WorldType::Nature,
+                        MAX_TERRAIN_HEIGHT,
+                        WORLD_HEIGHT_BLOCKS,
+                    );
                     for z in 0..CHUNK_SIZE {
                         for x in 0..CHUNK_SIZE {
                             for y in 0..CHUNK_SIZE {

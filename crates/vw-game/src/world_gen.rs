@@ -31,8 +31,12 @@ impl WorldGenerator {
         let world_cy = config.world_height_blocks / CHUNK_SIZE as i32;
 
         let chunk_grid = build_chunk_grid(
-            world_cx, world_cy, world_cz,
-            world_type, config.max_terrain_height, config.world_height_blocks,
+            world_cx,
+            world_cy,
+            world_cz,
+            world_type,
+            config.max_terrain_height,
+            config.world_height_blocks,
         );
 
         let total_chunks = (world_cx * world_cy * world_cz) as usize;
@@ -41,9 +45,8 @@ impl WorldGenerator {
             for cz in 0..world_cz {
                 for cx in 0..world_cx {
                     let chunk = &chunk_grid[cy as usize][cz as usize][cx as usize];
-                    let neighbors = build_neighbors(
-                        &chunk_grid, cx, cy, cz, world_cx, world_cy, world_cz,
-                    );
+                    let neighbors =
+                        build_neighbors(&chunk_grid, cx, cy, cz, world_cx, world_cy, world_cz);
                     chunks.push(mesh_chunk_state(chunk, neighbors, cx, cy, cz));
                 }
             }
@@ -59,8 +62,12 @@ impl WorldGenerator {
         let world_cy = config.world_height_blocks / CHUNK_SIZE as i32;
 
         let chunk_grid = build_chunk_grid(
-            world_cx, world_cy, world_cz,
-            world_type, config.max_terrain_height, config.world_height_blocks,
+            world_cx,
+            world_cy,
+            world_cz,
+            world_type,
+            config.max_terrain_height,
+            config.world_height_blocks,
         );
 
         self.regen_state = Some(RegenState {
@@ -101,9 +108,8 @@ impl WorldGenerator {
             }
 
             let chunk = &state.chunk_grid[cy as usize][cz as usize][cx as usize];
-            let neighbors = build_neighbors(
-                &state.chunk_grid, cx, cy, cz, world_cx, world_cy, world_cz,
-            );
+            let neighbors =
+                build_neighbors(&state.chunk_grid, cx, cy, cz, world_cx, world_cy, world_cz);
             chunks.push(mesh_chunk_state(chunk, neighbors, cx, cy, cz));
 
             processed += 1;
@@ -163,16 +169,46 @@ fn build_neighbors<'a>(
     world_cz: i32,
 ) -> Neighbors<'a> {
     [
-        if cz + 1 < world_cz { Some(&grid[cy as usize][(cz + 1) as usize][cx as usize]) } else { None },
-        if cz > 0 { Some(&grid[cy as usize][(cz - 1) as usize][cx as usize]) } else { None },
-        if cx + 1 < world_cx { Some(&grid[cy as usize][cz as usize][(cx + 1) as usize]) } else { None },
-        if cx > 0 { Some(&grid[cy as usize][cz as usize][(cx - 1) as usize]) } else { None },
-        if cy + 1 < world_cy { Some(&grid[(cy + 1) as usize][cz as usize][cx as usize]) } else { None },
-        if cy > 0 { Some(&grid[(cy - 1) as usize][cz as usize][cx as usize]) } else { None },
+        if cz + 1 < world_cz {
+            Some(&grid[cy as usize][(cz + 1) as usize][cx as usize])
+        } else {
+            None
+        },
+        if cz > 0 {
+            Some(&grid[cy as usize][(cz - 1) as usize][cx as usize])
+        } else {
+            None
+        },
+        if cx + 1 < world_cx {
+            Some(&grid[cy as usize][cz as usize][(cx + 1) as usize])
+        } else {
+            None
+        },
+        if cx > 0 {
+            Some(&grid[cy as usize][cz as usize][(cx - 1) as usize])
+        } else {
+            None
+        },
+        if cy + 1 < world_cy {
+            Some(&grid[(cy + 1) as usize][cz as usize][cx as usize])
+        } else {
+            None
+        },
+        if cy > 0 {
+            Some(&grid[(cy - 1) as usize][cz as usize][cx as usize])
+        } else {
+            None
+        },
     ]
 }
 
-fn mesh_chunk_state(chunk: &Chunk, neighbors: Neighbors<'_>, cx: i32, cy: i32, cz: i32) -> ChunkState {
+fn mesh_chunk_state(
+    chunk: &Chunk,
+    neighbors: Neighbors<'_>,
+    cx: i32,
+    cy: i32,
+    cz: i32,
+) -> ChunkState {
     let mesh = greedy_mesh_with_neighbors(chunk, neighbors);
     let mesh_data = mesh_to_data(&mesh);
     let transform = Transform {

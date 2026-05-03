@@ -4,6 +4,9 @@
 //! 平台特定代码（入口、canvas 挂载）由调用方处理。
 
 use std::sync::Arc;
+use vw_core::WorldType;
+use vw_game::{GameConfig, GameState};
+use vw_render_wgpu::WgpuRenderer;
 use winit::{
     application::ApplicationHandler,
     dpi::PhysicalSize,
@@ -12,20 +15,17 @@ use winit::{
     keyboard::{KeyCode as WinitKeyCode, PhysicalKey},
     window::{Window, WindowId},
 };
-use vw_game::{GameConfig, GameState};
-use vw_core::WorldType;
-use vw_render_wgpu::WgpuRenderer;
 
 mod font_config;
 mod input;
-mod ui;
-mod virtual_joystick;
 #[cfg(target_os = "android")]
 mod platform;
-#[cfg(target_os = "android")]
-pub use platform::android_main;
+mod ui;
+mod virtual_joystick;
 use font_config::{apply_font_config, FontConfig, DEFAULT_HUD_FONT_SIZE};
 use input::InputManager;
+#[cfg(target_os = "android")]
+pub use platform::android_main;
 use ui::settings_contents;
 
 #[cfg(target_arch = "wasm32")]
@@ -54,7 +54,10 @@ const DEFAULT_WINDOW_HEIGHT: u32 = 720;
 fn default_window_attrs() -> winit::window::WindowAttributes {
     Window::default_attributes()
         .with_title("Voxel World — wgpu")
-        .with_inner_size(PhysicalSize::new(DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT))
+        .with_inner_size(PhysicalSize::new(
+            DEFAULT_WINDOW_WIDTH,
+            DEFAULT_WINDOW_HEIGHT,
+        ))
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -89,9 +92,7 @@ pub fn desktop_main() {
         let event_loop = EventLoop::new().unwrap();
         event_loop.set_control_flow(winit::event_loop::ControlFlow::Poll);
         #[allow(deprecated)]
-        let window = event_loop
-            .create_window(default_window_attrs())
-            .unwrap();
+        let window = event_loop.create_window(default_window_attrs()).unwrap();
         let mut app = pollster::block_on(App::new_async(window));
         event_loop.run_app(&mut app).unwrap();
     }
@@ -220,18 +221,27 @@ impl App {
 
     fn update_cursor_lock(&self) {
         let Some(window) = &self.window else { return };
-        let Some(game_state) = &self.game_state else { return };
+        let Some(game_state) = &self.game_state else {
+            return;
+        };
         use winit::window::CursorGrabMode;
         let grab_result = if game_state.cursor_locked {
-            window.set_cursor_grab(CursorGrabMode::Locked)
+            window
+                .set_cursor_grab(CursorGrabMode::Locked)
                 .or_else(|_| window.set_cursor_grab(CursorGrabMode::Confined))
         } else {
             window.set_cursor_grab(CursorGrabMode::None)
         };
         match grab_result {
-            Ok(()) => log::info!("[cursor] grab={:?} visible={}",
-                if game_state.cursor_locked { "Locked/Confined" } else { "None" },
-                !game_state.cursor_locked),
+            Ok(()) => log::info!(
+                "[cursor] grab={:?} visible={}",
+                if game_state.cursor_locked {
+                    "Locked/Confined"
+                } else {
+                    "None"
+                },
+                !game_state.cursor_locked
+            ),
             Err(e) => log::warn!("[cursor] grab FAILED: {:?}", e),
         }
         window.set_cursor_visible(!game_state.cursor_locked);
@@ -264,12 +274,7 @@ impl ApplicationHandler for App {
         self.try_android_init(event_loop);
     }
 
-    fn window_event(
-        &mut self,
-        event_loop: &ActiveEventLoop,
-        _id: WindowId,
-        event: WindowEvent,
-    ) {
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         // egui 优先消费事件
         if let Some(egui_winit) = &mut self.egui_winit {
             if let Some(window) = &self.window {
@@ -286,16 +291,19 @@ impl ApplicationHandler for App {
                         touch.location.x as f32 / scale_factor,
                         touch.location.y as f32 / scale_factor,
                     );
-                    let in_ui = self.egui_ctx.layer_id_at(egui_pos)
-                        .map_or(false, |layer| {
-                            let is_joystick = layer.id == egui::Id::new("joystick");
-                            !is_joystick && layer.order != egui::Order::Background
-                        });
+                    let in_ui = self.egui_ctx.layer_id_at(egui_pos).map_or(false, |layer| {
+                        let is_joystick = layer.id == egui::Id::new("joystick");
+                        !is_joystick && layer.order != egui::Order::Background
+                    });
 
                     log::info!(
                         "[App Touch] phase={:?} id={} pos=({:.0},{:.0}) egui_consumed={} in_ui={}",
-                        touch.phase, touch.id, touch.location.x, touch.location.y,
-                        response.consumed, in_ui
+                        touch.phase,
+                        touch.id,
+                        touch.location.x,
+                        touch.location.y,
+                        response.consumed,
+                        in_ui
                     );
 
                     // 如果 egui 消费了事件，但触摸结束，仍要通知 input_manager 清除
@@ -332,7 +340,9 @@ impl ApplicationHandler for App {
                     self.input_manager.on_resized(*new_size);
                 }
             }
-            WindowEvent::KeyboardInput { event: key_event, .. } => {
+            WindowEvent::KeyboardInput {
+                event: key_event, ..
+            } => {
                 if let PhysicalKey::Code(code) = key_event.physical_key {
                     if code == WinitKeyCode::Escape && key_event.state == ElementState::Pressed {
                         event_loop.exit();
@@ -474,11 +484,12 @@ impl App {
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
 
-        let mut encoder = renderer
-            .device()
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("render_encoder"),
-            });
+        let mut encoder =
+            renderer
+                .device()
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("render_encoder"),
+                });
 
         // 1. 世界渲染（阴影 + 主渲染）
         renderer.set_focus_block(game_state.focus_block);
@@ -493,9 +504,19 @@ impl App {
         {
             let raw_input = egui_winit.take_egui_input(window);
             let scale_factor = window.scale_factor() as f32;
+            // 桌面端：pixels_per_point 取整，让 pixel 字体对齐整数像素避免模糊
+            let ppp = if cfg!(not(any(target_arch = "wasm32", target_os = "android"))) {
+                scale_factor.round().max(1.0)
+            } else {
+                scale_factor
+            };
+            self.egui_ctx.set_pixels_per_point(ppp);
             let full_output = self.egui_ctx.run(raw_input, |ctx| {
                 world_type_change = draw_ui(
-                    ctx, game_state, renderer, self.real_fps_display,
+                    ctx,
+                    game_state,
+                    renderer,
+                    self.real_fps_display,
                     &mut self.settings_open,
                     &mut self.settings_anim,
                     &self.input_manager,
@@ -510,7 +531,7 @@ impl App {
                 .tessellate(full_output.shapes, full_output.pixels_per_point);
             let screen_descriptor = egui_wgpu::ScreenDescriptor {
                 size_in_pixels: [renderer.config().width, renderer.config().height],
-                pixels_per_point: window.scale_factor() as f32,
+                pixels_per_point: ppp,
             };
 
             for (id, image_delta) in &full_output.textures_delta.set {
@@ -656,7 +677,13 @@ fn draw_ui(
                 ui.set_height(ui.available_height());
                 ui.set_min_width(content_w);
                 ui.set_max_width(content_w);
-                settings_contents(ui, game_state, renderer, &mut world_type_change, settings_open);
+                settings_contents(
+                    ui,
+                    game_state,
+                    renderer,
+                    &mut world_type_change,
+                    settings_open,
+                );
             });
     }
 
@@ -690,9 +717,12 @@ fn draw_ui(
                 .inner_margin(12.0)
                 .show(ui, |ui| {
                     ui.label(
-                        egui::RichText::new(format!("FPS: {} / {:.0}", real_fps, game_state.fps_display))
-                            .color(egui::Color32::YELLOW)
-                            .size(DEFAULT_HUD_FONT_SIZE),
+                        egui::RichText::new(format!(
+                            "FPS: {} / {:.0}",
+                            real_fps, game_state.fps_display
+                        ))
+                        .color(egui::Color32::YELLOW)
+                        .size(DEFAULT_HUD_FONT_SIZE),
                     );
                     ui.label(
                         egui::RichText::new(format!(
@@ -723,25 +753,42 @@ fn draw_ui(
                     if cfg!(target_os = "android") {
                         ui.separator();
                         let screen = ctx.screen_rect();
-                        ui.label(egui::RichText::new(format!(
-                            "Screen: egui=({:.0},{:.0})",
-                            screen.width(), screen.height()
-                        )).color(egui::Color32::LIGHT_BLUE).size(DEFAULT_HUD_FONT_SIZE));
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "Screen: egui=({:.0},{:.0})",
+                                screen.width(),
+                                screen.height()
+                            ))
+                            .color(egui::Color32::LIGHT_BLUE)
+                            .size(DEFAULT_HUD_FONT_SIZE),
+                        );
 
                         let touch = input_manager.touch_debug();
                         if touch.active {
                             let egui_x = touch.phys_x / scale_factor;
                             let egui_y = touch.phys_y / scale_factor;
-                            ui.label(egui::RichText::new(format!(
-                                "Touch: phys=({:.0},{:.0}) egui=({:.0},{:.0})",
-                                touch.phys_x, touch.phys_y, egui_x, egui_y
-                            )).color(egui::Color32::LIGHT_GREEN).size(DEFAULT_HUD_FONT_SIZE));
-                            ui.label(egui::RichText::new(format!(
-                                "Circle: anchor=LEFT_BOTTOM local=({:.0},{:.0})",
-                                egui_x, egui_y
-                            )).color(egui::Color32::LIGHT_GRAY).size(DEFAULT_HUD_FONT_SIZE));
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "Touch: phys=({:.0},{:.0}) egui=({:.0},{:.0})",
+                                    touch.phys_x, touch.phys_y, egui_x, egui_y
+                                ))
+                                .color(egui::Color32::LIGHT_GREEN)
+                                .size(DEFAULT_HUD_FONT_SIZE),
+                            );
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "Circle: anchor=LEFT_BOTTOM local=({:.0},{:.0})",
+                                    egui_x, egui_y
+                                ))
+                                .color(egui::Color32::LIGHT_GRAY)
+                                .size(DEFAULT_HUD_FONT_SIZE),
+                            );
                         } else {
-                            ui.label(egui::RichText::new("Touch: (released)").color(egui::Color32::GRAY).size(DEFAULT_HUD_FONT_SIZE));
+                            ui.label(
+                                egui::RichText::new("Touch: (released)")
+                                    .color(egui::Color32::GRAY)
+                                    .size(DEFAULT_HUD_FONT_SIZE),
+                            );
                         }
                     }
                 });
@@ -775,7 +822,10 @@ fn draw_ui(
                 p.circle_stroke(
                     egui::pos2(cx, cy),
                     r,
-                    egui::Stroke::new(2.5, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 140)),
+                    egui::Stroke::new(
+                        2.5,
+                        egui::Color32::from_rgba_unmultiplied(255, 255, 255, 140),
+                    ),
                 );
                 // 旋钮：不透明白灰底 + 不透明亮灰描边
                 p.circle_filled(
@@ -786,14 +836,13 @@ fn draw_ui(
                 p.circle_stroke(
                     egui::pos2(kx, ky),
                     kr,
-                    egui::Stroke::new(2.0, egui::Color32::from_rgba_unmultiplied(240, 240, 240, 255)),
+                    egui::Stroke::new(
+                        2.0,
+                        egui::Color32::from_rgba_unmultiplied(240, 240, 240, 255),
+                    ),
                 );
             });
     }
 
     world_type_change
 }
-
-
-
-

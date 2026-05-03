@@ -7,7 +7,7 @@
 //! - 添加逐面法线向量用于光照
 //! - 添加环境光遮蔽顶点着色
 
-use vw_core::{BlockId, Chunk, CHUNK_SIZE, Face};
+use vw_core::{BlockId, Chunk, Face, CHUNK_SIZE};
 
 /// 网格中的单个顶点。
 ///
@@ -106,36 +106,48 @@ fn mesh_one_face(mesh: &mut Mesh, chunk: &Chunk, neighbor: Option<&Chunk>, face:
                     continue;
                 }
                 let exposed = match face {
-                    Face::North => if slice == S - 1 {
-                        neighbor.map_or(true, |n| n.get(b, a, 0) == BlockId::AIR)
-                    } else {
-                        chunk.get(b, a, slice + 1) == BlockId::AIR
-                    },
-                    Face::South => if slice == 0 {
-                        neighbor.map_or(true, |n| n.get(b, a, S - 1) == BlockId::AIR)
-                    } else {
-                        chunk.get(b, a, slice - 1) == BlockId::AIR
-                    },
-                    Face::East => if slice == S - 1 {
-                        neighbor.map_or(true, |n| n.get(0, a, b) == BlockId::AIR)
-                    } else {
-                        chunk.get(slice + 1, a, b) == BlockId::AIR
-                    },
-                    Face::West => if slice == 0 {
-                        neighbor.map_or(true, |n| n.get(S - 1, a, b) == BlockId::AIR)
-                    } else {
-                        chunk.get(slice - 1, a, b) == BlockId::AIR
-                    },
-                    Face::Up => if slice == S - 1 {
-                        neighbor.map_or(true, |n| n.get(b, 0, a) == BlockId::AIR)
-                    } else {
-                        chunk.get(b, slice + 1, a) == BlockId::AIR
-                    },
-                    Face::Down => if slice == 0 {
-                        neighbor.map_or(true, |n| n.get(b, S - 1, a) == BlockId::AIR)
-                    } else {
-                        chunk.get(b, slice - 1, a) == BlockId::AIR
-                    },
+                    Face::North => {
+                        if slice == S - 1 {
+                            neighbor.map_or(true, |n| n.get(b, a, 0) == BlockId::AIR)
+                        } else {
+                            chunk.get(b, a, slice + 1) == BlockId::AIR
+                        }
+                    }
+                    Face::South => {
+                        if slice == 0 {
+                            neighbor.map_or(true, |n| n.get(b, a, S - 1) == BlockId::AIR)
+                        } else {
+                            chunk.get(b, a, slice - 1) == BlockId::AIR
+                        }
+                    }
+                    Face::East => {
+                        if slice == S - 1 {
+                            neighbor.map_or(true, |n| n.get(0, a, b) == BlockId::AIR)
+                        } else {
+                            chunk.get(slice + 1, a, b) == BlockId::AIR
+                        }
+                    }
+                    Face::West => {
+                        if slice == 0 {
+                            neighbor.map_or(true, |n| n.get(S - 1, a, b) == BlockId::AIR)
+                        } else {
+                            chunk.get(slice - 1, a, b) == BlockId::AIR
+                        }
+                    }
+                    Face::Up => {
+                        if slice == S - 1 {
+                            neighbor.map_or(true, |n| n.get(b, 0, a) == BlockId::AIR)
+                        } else {
+                            chunk.get(b, slice + 1, a) == BlockId::AIR
+                        }
+                    }
+                    Face::Down => {
+                        if slice == 0 {
+                            neighbor.map_or(true, |n| n.get(b, S - 1, a) == BlockId::AIR)
+                        } else {
+                            chunk.get(b, slice - 1, a) == BlockId::AIR
+                        }
+                    }
                 };
                 if exposed {
                     grid[a][b] = block_id;
@@ -212,7 +224,8 @@ fn emit_indexed_quad(
 ) {
     let bid = block.0 as u32;
     let base = mesh.vertices.len() as u32;
-    mesh.indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+    mesh.indices
+        .extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
 
     let n = face.normal();
     let normal = [n[0] as f32, n[1] as f32, n[2] as f32];
@@ -225,10 +238,26 @@ fn emit_indexed_quad(
             let y1 = (y + h) as f32;
             let zf = (z + 1) as f32;
             mesh.vertices.extend_from_slice(&[
-                Vertex { position: [x0, y0, zf], normal, block_id: bid },
-                Vertex { position: [x1, y0, zf], normal, block_id: bid },
-                Vertex { position: [x1, y1, zf], normal, block_id: bid },
-                Vertex { position: [x0, y1, zf], normal, block_id: bid },
+                Vertex {
+                    position: [x0, y0, zf],
+                    normal,
+                    block_id: bid,
+                },
+                Vertex {
+                    position: [x1, y0, zf],
+                    normal,
+                    block_id: bid,
+                },
+                Vertex {
+                    position: [x1, y1, zf],
+                    normal,
+                    block_id: bid,
+                },
+                Vertex {
+                    position: [x0, y1, zf],
+                    normal,
+                    block_id: bid,
+                },
             ]);
         }
         Face::South => {
@@ -238,10 +267,26 @@ fn emit_indexed_quad(
             let y1 = (y + h) as f32;
             let zf = z as f32;
             mesh.vertices.extend_from_slice(&[
-                Vertex { position: [x1, y0, zf], normal, block_id: bid },
-                Vertex { position: [x0, y0, zf], normal, block_id: bid },
-                Vertex { position: [x0, y1, zf], normal, block_id: bid },
-                Vertex { position: [x1, y1, zf], normal, block_id: bid },
+                Vertex {
+                    position: [x1, y0, zf],
+                    normal,
+                    block_id: bid,
+                },
+                Vertex {
+                    position: [x0, y0, zf],
+                    normal,
+                    block_id: bid,
+                },
+                Vertex {
+                    position: [x0, y1, zf],
+                    normal,
+                    block_id: bid,
+                },
+                Vertex {
+                    position: [x1, y1, zf],
+                    normal,
+                    block_id: bid,
+                },
             ]);
         }
         Face::East => {
@@ -251,10 +296,26 @@ fn emit_indexed_quad(
             let z1 = (z + w) as f32;
             let xf = (x + 1) as f32;
             mesh.vertices.extend_from_slice(&[
-                Vertex { position: [xf, y0, z0], normal, block_id: bid },
-                Vertex { position: [xf, y1, z0], normal, block_id: bid },
-                Vertex { position: [xf, y1, z1], normal, block_id: bid },
-                Vertex { position: [xf, y0, z1], normal, block_id: bid },
+                Vertex {
+                    position: [xf, y0, z0],
+                    normal,
+                    block_id: bid,
+                },
+                Vertex {
+                    position: [xf, y1, z0],
+                    normal,
+                    block_id: bid,
+                },
+                Vertex {
+                    position: [xf, y1, z1],
+                    normal,
+                    block_id: bid,
+                },
+                Vertex {
+                    position: [xf, y0, z1],
+                    normal,
+                    block_id: bid,
+                },
             ]);
         }
         Face::West => {
@@ -264,10 +325,26 @@ fn emit_indexed_quad(
             let z1 = (z + w) as f32;
             let xf = x as f32;
             mesh.vertices.extend_from_slice(&[
-                Vertex { position: [xf, y0, z1], normal, block_id: bid },
-                Vertex { position: [xf, y1, z1], normal, block_id: bid },
-                Vertex { position: [xf, y1, z0], normal, block_id: bid },
-                Vertex { position: [xf, y0, z0], normal, block_id: bid },
+                Vertex {
+                    position: [xf, y0, z1],
+                    normal,
+                    block_id: bid,
+                },
+                Vertex {
+                    position: [xf, y1, z1],
+                    normal,
+                    block_id: bid,
+                },
+                Vertex {
+                    position: [xf, y1, z0],
+                    normal,
+                    block_id: bid,
+                },
+                Vertex {
+                    position: [xf, y0, z0],
+                    normal,
+                    block_id: bid,
+                },
             ]);
         }
         Face::Up => {
@@ -277,10 +354,26 @@ fn emit_indexed_quad(
             let z1 = (z + h) as f32;
             let yf = (y + 1) as f32;
             mesh.vertices.extend_from_slice(&[
-                Vertex { position: [x0, yf, z0], normal, block_id: bid },
-                Vertex { position: [x0, yf, z1], normal, block_id: bid },
-                Vertex { position: [x1, yf, z1], normal, block_id: bid },
-                Vertex { position: [x1, yf, z0], normal, block_id: bid },
+                Vertex {
+                    position: [x0, yf, z0],
+                    normal,
+                    block_id: bid,
+                },
+                Vertex {
+                    position: [x0, yf, z1],
+                    normal,
+                    block_id: bid,
+                },
+                Vertex {
+                    position: [x1, yf, z1],
+                    normal,
+                    block_id: bid,
+                },
+                Vertex {
+                    position: [x1, yf, z0],
+                    normal,
+                    block_id: bid,
+                },
             ]);
         }
         Face::Down => {
@@ -290,10 +383,26 @@ fn emit_indexed_quad(
             let z1 = (z + h) as f32;
             let yf = y as f32;
             mesh.vertices.extend_from_slice(&[
-                Vertex { position: [x0, yf, z1], normal, block_id: bid },
-                Vertex { position: [x0, yf, z0], normal, block_id: bid },
-                Vertex { position: [x1, yf, z0], normal, block_id: bid },
-                Vertex { position: [x1, yf, z1], normal, block_id: bid },
+                Vertex {
+                    position: [x0, yf, z1],
+                    normal,
+                    block_id: bid,
+                },
+                Vertex {
+                    position: [x0, yf, z0],
+                    normal,
+                    block_id: bid,
+                },
+                Vertex {
+                    position: [x1, yf, z0],
+                    normal,
+                    block_id: bid,
+                },
+                Vertex {
+                    position: [x1, yf, z1],
+                    normal,
+                    block_id: bid,
+                },
             ]);
         }
     }
@@ -339,7 +448,11 @@ mod tests {
 
         // chunk_a 应该只有 5 个暴露面（北面被 chunk_b 剔除）
         // 5 quads × 4 vertices = 20 vertices
-        assert_eq!(mesh_a.vertex_count(), 20, "chunk_a North face should be culled by neighbor");
+        assert_eq!(
+            mesh_a.vertex_count(),
+            20,
+            "chunk_a North face should be culled by neighbor"
+        );
         assert_eq!(mesh_a.triangle_count(), 10);
 
         // chunk_b 以 chunk_a 作为其南邻居
@@ -347,7 +460,11 @@ mod tests {
         let mesh_b = greedy_mesh_with_neighbors(&chunk_b, neighbors);
 
         // chunk_b 应该只有 5 个暴露面（南面被 chunk_a 剔除）
-        assert_eq!(mesh_b.vertex_count(), 20, "chunk_b South face should be culled by neighbor");
+        assert_eq!(
+            mesh_b.vertex_count(),
+            20,
+            "chunk_b South face should be culled by neighbor"
+        );
         assert_eq!(mesh_b.triangle_count(), 10);
     }
 
@@ -362,7 +479,11 @@ mod tests {
         let mesh = greedy_mesh_with_neighbors(&chunk, neighbors);
 
         // 空气邻居意味着北面仍然暴露：6 个面 = 24 个顶点
-        assert_eq!(mesh.vertex_count(), 24, "face to air neighbor should still be exposed");
+        assert_eq!(
+            mesh.vertex_count(),
+            24,
+            "face to air neighbor should still be exposed"
+        );
         assert_eq!(mesh.triangle_count(), 12);
     }
 }

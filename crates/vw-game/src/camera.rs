@@ -1,6 +1,6 @@
+use crate::{ChunkState, InputState};
 use vw_core::{BlockId, CHUNK_SIZE};
 use vw_render_api::Camera;
-use crate::{ChunkState, InputState};
 
 // ------------------------------------------------------------------
 // 相机常量
@@ -38,10 +38,22 @@ impl CameraController {
             near: DEFAULT_NEAR,
             far: DEFAULT_FAR,
         };
-        Self { camera, yaw, pitch, position }
+        Self {
+            camera,
+            yaw,
+            pitch,
+            position,
+        }
     }
 
-    pub fn update(&mut self, dt: f32, input: &InputState, cursor_locked: bool, move_speed: f32, mouse_sensitivity: f32) {
+    pub fn update(
+        &mut self,
+        dt: f32,
+        input: &InputState,
+        cursor_locked: bool,
+        move_speed: f32,
+        mouse_sensitivity: f32,
+    ) {
         let should_look = cursor_locked || cfg!(target_os = "android");
         if should_look {
             self.yaw -= input.mouse_delta[0] * mouse_sensitivity;
@@ -56,7 +68,11 @@ impl CameraController {
             let forward_xz = {
                 let f = [self.yaw.sin(), 0.0, self.yaw.cos()];
                 let len = (f[0] * f[0] + f[2] * f[2]).sqrt();
-                if len > DIR_EPSILON { [f[0] / len, 0.0, f[2] / len] } else { [0.0, 0.0, 1.0] }
+                if len > DIR_EPSILON {
+                    [f[0] / len, 0.0, f[2] / len]
+                } else {
+                    [0.0, 0.0, 1.0]
+                }
             };
             let right = right_vector_xz(forward);
 
@@ -93,13 +109,17 @@ impl CameraController {
     pub fn raycast_focus(&self, chunks: &[ChunkState], max_dist: f32) -> Option<[i32; 3]> {
         let origin = self.position;
         let dir = self.camera.forward;
-        let dir_len = (dir[0]*dir[0] + dir[1]*dir[1] + dir[2]*dir[2]).sqrt();
+        let dir_len = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]).sqrt();
         if dir_len < DIR_EPSILON {
             return None;
         }
-        let rd = [dir[0]/dir_len, dir[1]/dir_len, dir[2]/dir_len];
+        let rd = [dir[0] / dir_len, dir[1] / dir_len, dir[2] / dir_len];
 
-        let mut map_pos = [origin[0].floor() as i32, origin[1].floor() as i32, origin[2].floor() as i32];
+        let mut map_pos = [
+            origin[0].floor() as i32,
+            origin[1].floor() as i32,
+            origin[2].floor() as i32,
+        ];
 
         let step = [
             if rd[0] > 0.0 { 1 } else { -1 },
@@ -165,9 +185,9 @@ fn get_block_world(chunks: &[ChunkState], wx: i32, wy: i32, wz: i32) -> Option<B
     let cx = wx.div_euclid(CHUNK_SIZE as i32);
     let cy = wy.div_euclid(CHUNK_SIZE as i32);
     let cz = wz.div_euclid(CHUNK_SIZE as i32);
-    let chunk = chunks.iter().find(|c| {
-        c.chunk.cx == cx && c.chunk.cy == cy && c.chunk.cz == cz
-    })?;
+    let chunk = chunks
+        .iter()
+        .find(|c| c.chunk.cx == cx && c.chunk.cy == cy && c.chunk.cz == cz)?;
     let lx = wx.rem_euclid(CHUNK_SIZE as i32) as usize;
     let ly = wy.rem_euclid(CHUNK_SIZE as i32) as usize;
     let lz = wz.rem_euclid(CHUNK_SIZE as i32) as usize;
@@ -247,7 +267,13 @@ mod tests {
     fn test_move_vec_forward() {
         let mut cc = CameraController::new([0.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
         let pos_before = cc.position;
-        cc.update(1.0, &input_with_move(glam::Vec2::new(0.0, 1.0)), true, 8.0, 0.005);
+        cc.update(
+            1.0,
+            &input_with_move(glam::Vec2::new(0.0, 1.0)),
+            true,
+            8.0,
+            0.005,
+        );
         assert!((cc.position[0] - pos_before[0]).abs() < 0.001);
         assert!((cc.position[2] - (pos_before[2] + 8.0)).abs() < 0.001);
     }
@@ -256,7 +282,13 @@ mod tests {
     fn test_move_vec_right() {
         let mut cc = CameraController::new([0.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
         let pos_before = cc.position;
-        cc.update(1.0, &input_with_move(glam::Vec2::new(1.0, 0.0)), true, 8.0, 0.005);
+        cc.update(
+            1.0,
+            &input_with_move(glam::Vec2::new(1.0, 0.0)),
+            true,
+            8.0,
+            0.005,
+        );
         assert!((cc.position[0] - (pos_before[0] - 8.0)).abs() < 0.001);
         assert!((cc.position[2] - pos_before[2]).abs() < 0.001);
     }

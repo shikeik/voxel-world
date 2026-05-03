@@ -233,15 +233,26 @@ impl InputManager {
             TouchPhase::Started => {
                 log::info!(
                     "[InputManager] Touch Started id={} pos=({:.0},{:.0})",
-                    touch.id, phys_x, phys_y
+                    touch.id,
+                    phys_x,
+                    phys_y
                 );
                 if self.joystick.on_touch_start(touch.id, pos) {
-                    log::info!("[InputManager] Touch Started id={} captured by joystick", touch.id);
+                    log::info!(
+                        "[InputManager] Touch Started id={} captured by joystick",
+                        touch.id
+                    );
                     return;
                 }
                 // 直接覆盖，防止残留 look_touch 导致跳变
-                self.look_touch = Some(LookTouch { id: touch.id, last_pos: pos });
-                log::info!("[InputManager] Touch Started id={} set look_touch", touch.id);
+                self.look_touch = Some(LookTouch {
+                    id: touch.id,
+                    last_pos: pos,
+                });
+                log::info!(
+                    "[InputManager] Touch Started id={} set look_touch",
+                    touch.id
+                );
             }
             TouchPhase::Moved => {
                 self.joystick.on_touch_move(touch.id, pos);
@@ -258,14 +269,19 @@ impl InputManager {
             TouchPhase::Ended | TouchPhase::Cancelled => {
                 log::info!(
                     "[InputManager] Touch Ended/Cancelled id={} pos=({:.0},{:.0})",
-                    touch.id, phys_x, phys_y
+                    touch.id,
+                    phys_x,
+                    phys_y
                 );
                 self.joystick.on_touch_end(touch.id);
                 self.touch_debug.active = false;
                 if let Some(lt) = self.look_touch {
                     if lt.id == touch.id {
                         self.look_touch = None;
-                        log::info!("[InputManager] Touch Ended id={} cleared look_touch", touch.id);
+                        log::info!(
+                            "[InputManager] Touch Ended id={} cleared look_touch",
+                            touch.id
+                        );
                     }
                 }
             }
@@ -384,7 +400,9 @@ mod tests {
     fn test_clear_frame() {
         let mut im = InputManager::new([1280, 720], 1.6);
         im.press_key(KeyCode::W);
-        im.on_device_event(&DeviceEvent::MouseMotion { delta: (10.0, 20.0) });
+        im.on_device_event(&DeviceEvent::MouseMotion {
+            delta: (10.0, 20.0),
+        });
         im.clear_frame();
         let input = im.build();
         assert!(!input.keys_pressed.contains(&KeyCode::W));

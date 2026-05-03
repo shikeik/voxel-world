@@ -10,7 +10,7 @@ use vw_render_api::{Camera, ChunkHandle, MeshData, Transform};
 pub mod camera;
 pub mod day_night;
 pub mod world_gen;
-use crate::camera::{CameraController, yaw_to_compass};
+use crate::camera::{yaw_to_compass, CameraController};
 use crate::day_night::DayNightCycle;
 use crate::world_gen::WorldGenerator;
 
@@ -110,7 +110,6 @@ impl GameConfig {
             ..Default::default()
         }
     }
-
 }
 
 // ------------------------------------------------------------------
@@ -178,7 +177,6 @@ pub struct ChunkState {
     pub render_handle: ChunkHandle,
 }
 
-
 /// 游戏主状态。
 pub struct GameState {
     pub chunks: Vec<ChunkState>,
@@ -231,7 +229,8 @@ impl GameState {
     /// 增量生成一批 chunks 的 mesh。返回 `(已完成的数量, 总数量)`。
     /// 当返回 `done == total` 时，生成完成。
     pub fn regenerate_step(&mut self, batch_size: usize) -> (usize, usize) {
-        self.world_gen.regenerate_step(&mut self.chunks, &self.config, batch_size)
+        self.world_gen
+            .regenerate_step(&mut self.chunks, &self.config, batch_size)
     }
 
     /// 是否正在增量生成地形。
@@ -252,7 +251,14 @@ impl GameState {
         // ---- 光标锁定切换 ----
         if input.is_key_pressed(KeyCode::Comma) {
             self.cursor_locked = !self.cursor_locked;
-            log::info!("[逗号] 光标切换: {}", if self.cursor_locked { "锁定" } else { "解锁" });
+            log::info!(
+                "[逗号] 光标切换: {}",
+                if self.cursor_locked {
+                    "锁定"
+                } else {
+                    "解锁"
+                }
+            );
         }
 
         // ---- 相机更新 ----
@@ -265,7 +271,9 @@ impl GameState {
         );
 
         // ---- DDA 射线检测焦点方块 ----
-        self.focus_block = self.camera_controller.raycast_focus(&self.chunks, crate::camera::RAYCAST_MAX_DIST);
+        self.focus_block = self
+            .camera_controller
+            .raycast_focus(&self.chunks, crate::camera::RAYCAST_MAX_DIST);
 
         // ---- 日夜循环 ----
         self.day_night.update(dt);

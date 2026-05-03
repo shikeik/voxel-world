@@ -68,7 +68,11 @@ pub fn thick_line_segment(a: [f32; 3], b: [f32; 3], color: [f32; 3]) -> Vec<Line
         return Vec::new();
     }
     let dir = [dx / len, dy / len, dz / len];
-    let up = if dir[1].abs() < 0.9 { [0.0, 1.0, 0.0] } else { [1.0, 0.0, 0.0] };
+    let up = if dir[1].abs() < 0.9 {
+        [0.0, 1.0, 0.0]
+    } else {
+        [1.0, 0.0, 0.0]
+    };
     let ux = up[1] * dir[2] - up[2] * dir[1];
     let uy = up[2] * dir[0] - up[0] * dir[2];
     let uz = up[0] * dir[1] - up[1] * dir[0];
@@ -81,14 +85,46 @@ pub fn thick_line_segment(a: [f32; 3], b: [f32; 3], color: [f32; 3]) -> Vec<Line
 
     let h = thickness * 0.5;
     let corners: [[f32; 3]; 8] = [
-        [a[0] + u[0] * h + v[0] * h, a[1] + u[1] * h + v[1] * h, a[2] + u[2] * h + v[2] * h],
-        [a[0] - u[0] * h + v[0] * h, a[1] - u[1] * h + v[1] * h, a[2] - u[2] * h + v[2] * h],
-        [a[0] - u[0] * h - v[0] * h, a[1] - u[1] * h - v[1] * h, a[2] - u[2] * h - v[2] * h],
-        [a[0] + u[0] * h - v[0] * h, a[1] + u[1] * h - v[1] * h, a[2] + u[2] * h - v[2] * h],
-        [b[0] + u[0] * h + v[0] * h, b[1] + u[1] * h + v[1] * h, b[2] + u[2] * h + v[2] * h],
-        [b[0] - u[0] * h + v[0] * h, b[1] - u[1] * h + v[1] * h, b[2] - u[2] * h + v[2] * h],
-        [b[0] - u[0] * h - v[0] * h, b[1] - u[1] * h - v[1] * h, b[2] - u[2] * h - v[2] * h],
-        [b[0] + u[0] * h - v[0] * h, b[1] + u[1] * h - v[1] * h, b[2] + u[2] * h - v[2] * h],
+        [
+            a[0] + u[0] * h + v[0] * h,
+            a[1] + u[1] * h + v[1] * h,
+            a[2] + u[2] * h + v[2] * h,
+        ],
+        [
+            a[0] - u[0] * h + v[0] * h,
+            a[1] - u[1] * h + v[1] * h,
+            a[2] - u[2] * h + v[2] * h,
+        ],
+        [
+            a[0] - u[0] * h - v[0] * h,
+            a[1] - u[1] * h - v[1] * h,
+            a[2] - u[2] * h - v[2] * h,
+        ],
+        [
+            a[0] + u[0] * h - v[0] * h,
+            a[1] + u[1] * h - v[1] * h,
+            a[2] + u[2] * h - v[2] * h,
+        ],
+        [
+            b[0] + u[0] * h + v[0] * h,
+            b[1] + u[1] * h + v[1] * h,
+            b[2] + u[2] * h + v[2] * h,
+        ],
+        [
+            b[0] - u[0] * h + v[0] * h,
+            b[1] - u[1] * h + v[1] * h,
+            b[2] - u[2] * h + v[2] * h,
+        ],
+        [
+            b[0] - u[0] * h - v[0] * h,
+            b[1] - u[1] * h - v[1] * h,
+            b[2] - u[2] * h - v[2] * h,
+        ],
+        [
+            b[0] + u[0] * h - v[0] * h,
+            b[1] + u[1] * h - v[1] * h,
+            b[2] + u[2] * h - v[2] * h,
+        ],
     ];
     let faces: [[usize; 4]; 6] = [
         [0, 1, 2, 3], // a 端 cap
@@ -100,12 +136,30 @@ pub fn thick_line_segment(a: [f32; 3], b: [f32; 3], color: [f32; 3]) -> Vec<Line
     ];
     let mut vertices = Vec::with_capacity(36);
     for f in &faces {
-        vertices.push(LineVertex { position: corners[f[0]], color });
-        vertices.push(LineVertex { position: corners[f[1]], color });
-        vertices.push(LineVertex { position: corners[f[2]], color });
-        vertices.push(LineVertex { position: corners[f[0]], color });
-        vertices.push(LineVertex { position: corners[f[2]], color });
-        vertices.push(LineVertex { position: corners[f[3]], color });
+        vertices.push(LineVertex {
+            position: corners[f[0]],
+            color,
+        });
+        vertices.push(LineVertex {
+            position: corners[f[1]],
+            color,
+        });
+        vertices.push(LineVertex {
+            position: corners[f[2]],
+            color,
+        });
+        vertices.push(LineVertex {
+            position: corners[f[0]],
+            color,
+        });
+        vertices.push(LineVertex {
+            position: corners[f[2]],
+            color,
+        });
+        vertices.push(LineVertex {
+            position: corners[f[3]],
+            color,
+        });
     }
     vertices
 }
@@ -177,9 +231,25 @@ pub fn chunk_axis_lines(origin: [f32; 3], size: f32) -> Vec<LineVertex> {
     let cx = ox + s * 0.5;
     let cz = oz + s * 0.5;
     let mut vertices = Vec::with_capacity(4 * 36);
-    vertices.extend(thick_line_segment([ox, oy, cz], [ox, oy + s, cz], [0.2, 0.5, 1.0]));
-    vertices.extend(thick_line_segment([ox + s, oy, cz], [ox + s, oy + s, cz], [0.2, 0.5, 1.0]));
-    vertices.extend(thick_line_segment([cx, oy, oz], [cx, oy + s, oz], [1.0, 0.2, 0.2]));
-    vertices.extend(thick_line_segment([cx, oy, oz + s], [cx, oy + s, oz + s], [1.0, 0.2, 0.2]));
+    vertices.extend(thick_line_segment(
+        [ox, oy, cz],
+        [ox, oy + s, cz],
+        [0.2, 0.5, 1.0],
+    ));
+    vertices.extend(thick_line_segment(
+        [ox + s, oy, cz],
+        [ox + s, oy + s, cz],
+        [0.2, 0.5, 1.0],
+    ));
+    vertices.extend(thick_line_segment(
+        [cx, oy, oz],
+        [cx, oy + s, oz],
+        [1.0, 0.2, 0.2],
+    ));
+    vertices.extend(thick_line_segment(
+        [cx, oy, oz + s],
+        [cx, oy + s, oz + s],
+        [1.0, 0.2, 0.2],
+    ));
     vertices
 }

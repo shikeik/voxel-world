@@ -15,9 +15,7 @@ pub fn settings_contents(
     settings_open: &mut bool,
 ) {
     ui.horizontal(|ui| {
-        ui.heading(
-            egui::RichText::new("设置").color(egui::Color32::WHITE),
-        );
+        ui.heading(egui::RichText::new("设置").color(egui::Color32::WHITE));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui.button("×").clicked() {
                 *settings_open = false;
@@ -32,22 +30,26 @@ pub fn settings_contents(
     );
 
     ui.add_space(4.0);
-    ui.label(
-        egui::RichText::new("世界类型:").color(egui::Color32::WHITE),
-    );
+    ui.label(egui::RichText::new("世界类型:").color(egui::Color32::WHITE));
     ui.horizontal(|ui| {
         let current = game_state.world_type;
         let flat_active = current == WorldType::Flat;
         let nature_active = current == WorldType::Nature;
         if ui
-            .selectable_label(flat_active, egui::RichText::new("平坦").color(egui::Color32::WHITE))
+            .selectable_label(
+                flat_active,
+                egui::RichText::new("平坦").color(egui::Color32::WHITE),
+            )
             .clicked()
             && !flat_active
         {
             *world_type_change = Some(WorldType::Flat);
         }
         if ui
-            .selectable_label(nature_active, egui::RichText::new("自然").color(egui::Color32::WHITE))
+            .selectable_label(
+                nature_active,
+                egui::RichText::new("自然").color(egui::Color32::WHITE),
+            )
             .clicked()
             && !nature_active
         {
@@ -99,11 +101,17 @@ pub fn settings_contents(
     });
     ui.horizontal(|ui| {
         ui.label("高度:");
-        ui.add(egui::Slider::new(&mut game_state.config.world_height_blocks, 32..=512).step_by(16.0).text("blocks"));
+        ui.add(
+            egui::Slider::new(&mut game_state.config.world_height_blocks, 32..=512)
+                .step_by(16.0)
+                .text("blocks"),
+        );
     });
     ui.horizontal(|ui| {
         ui.label("最大地形高度:");
-        ui.add(egui::Slider::new(&mut game_state.config.max_terrain_height, 16..=400).text("blocks"));
+        ui.add(
+            egui::Slider::new(&mut game_state.config.max_terrain_height, 16..=400).text("blocks"),
+        );
     });
     if ui.button("应用并重生成").clicked() {
         game_state.start_regenerate(game_state.world_type);

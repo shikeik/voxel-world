@@ -26,7 +26,11 @@ impl WgpuRenderer {
     }
 
     /// 在已有的 main render pass 中绘制线框（chunk boundary + focus block）。
-    pub(crate) fn line_pass(&mut self, render_pass: &mut wgpu::RenderPass<'_>, camera: &vw_render_api::Camera) {
+    pub(crate) fn line_pass(
+        &mut self,
+        render_pass: &mut wgpu::RenderPass<'_>,
+        camera: &vw_render_api::Camera,
+    ) {
         // Chunk 边界：填充粗线轮廓 + 侧面网格 + 坐标轴
         if self.show_chunk_boundaries {
             let s = CHUNK_SIZE as f32;
@@ -39,17 +43,23 @@ impl WgpuRenderer {
                 let oz = cz as f32 * s;
                 let mut vertices = Vec::new();
                 vertices.extend(line_geometry::thick_wireframe_cube(
-                    [ox, oy, oz], s, [1.0, 1.0, 0.2],
+                    [ox, oy, oz],
+                    s,
+                    [1.0, 1.0, 0.2],
                 ));
                 vertices.extend(line_geometry::chunk_side_grid_lines(
-                    [ox, oy, oz], s, [0.85, 0.8, 0.25],
+                    [ox, oy, oz],
+                    s,
+                    [0.85, 0.8, 0.25],
                 ));
                 vertices.extend(line_geometry::chunk_axis_lines([ox, oy, oz], s));
-                let buffer = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("chunk_lines_buffer"),
-                    contents: bytemuck::cast_slice(&vertices),
-                    usage: wgpu::BufferUsages::VERTEX,
-                });
+                let buffer = self
+                    .device
+                    .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some("chunk_lines_buffer"),
+                        contents: bytemuck::cast_slice(&vertices),
+                        usage: wgpu::BufferUsages::VERTEX,
+                    });
                 self.chunk_lines_buffer = Some(buffer);
                 self.chunk_lines_vertex_count = vertices.len() as u32;
                 self.last_boundary_chunk = Some((cx, cy, cz));
@@ -68,14 +78,15 @@ impl WgpuRenderer {
                 let ox = fb[0] as f32;
                 let oy = fb[1] as f32;
                 let oz = fb[2] as f32;
-                let vertices = line_geometry::thick_wireframe_cube(
-                    [ox, oy, oz], 1.0, [1.0, 1.0, 1.0],
-                );
-                let buffer = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("focus_block_buffer"),
-                    contents: bytemuck::cast_slice(&vertices),
-                    usage: wgpu::BufferUsages::VERTEX,
-                });
+                let vertices =
+                    line_geometry::thick_wireframe_cube([ox, oy, oz], 1.0, [1.0, 1.0, 1.0]);
+                let buffer = self
+                    .device
+                    .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some("focus_block_buffer"),
+                        contents: bytemuck::cast_slice(&vertices),
+                        usage: wgpu::BufferUsages::VERTEX,
+                    });
                 self.focus_block_buffer = Some(buffer);
                 self.focus_block_vertex_count = vertices.len() as u32;
             }

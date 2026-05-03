@@ -15,10 +15,10 @@ use winit::window::Window;
 mod error;
 pub use error::RendererError;
 
-mod line_geometry;
-mod shadow_renderer;
-mod line_renderer;
 mod chunk_renderer;
+mod line_geometry;
+mod line_renderer;
+mod shadow_renderer;
 
 // ------------------------------------------------------------------
 // 常量
@@ -353,7 +353,9 @@ impl WgpuRenderer {
 
         let shadow_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("shadow_shader"),
-            source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(include_str!("shaders/shadow.wgsl"))),
+            source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(include_str!(
+                "shaders/shadow.wgsl"
+            ))),
         });
 
         let vertex_buffer_layout = wgpu::VertexBufferLayout {
@@ -418,16 +420,17 @@ impl WgpuRenderer {
         });
 
         // 主管线
-        let main_pipeline_layout =
-            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some("main_pipeline_layout"),
-                bind_group_layouts: &[&camera_bind_group_layout, &shadow_map_bind_group_layout],
-                push_constant_ranges: &[],
-            });
+        let main_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("main_pipeline_layout"),
+            bind_group_layouts: &[&camera_bind_group_layout, &shadow_map_bind_group_layout],
+            push_constant_ranges: &[],
+        });
 
         let main_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("main_shader"),
-            source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(include_str!("shaders/main.wgsl"))),
+            source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(include_str!(
+                "shaders/main.wgsl"
+            ))),
         });
 
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -478,7 +481,11 @@ impl WgpuRenderer {
         queue.write_buffer(&light_buffer, 0, bytemuck::cast_slice(&[light]));
 
         let (depth_texture, depth_view) = Self::create_depth_texture(&device, &config);
-        let colored_line_pipeline = line_renderer::create_colored_line_pipeline(&device, &camera_bind_group_layout, surface_format);
+        let colored_line_pipeline = line_renderer::create_colored_line_pipeline(
+            &device,
+            &camera_bind_group_layout,
+            surface_format,
+        );
 
         Ok(Self {
             surface,
@@ -521,7 +528,8 @@ impl WgpuRenderer {
             self.config.width = new_size.width;
             self.config.height = new_size.height;
             self.surface.configure(&self.device, &self.config);
-            let (depth_texture, depth_view) = Self::create_depth_texture(&self.device, &self.config);
+            let (depth_texture, depth_view) =
+                Self::create_depth_texture(&self.device, &self.config);
             self.depth_texture = depth_texture;
             self.depth_view = depth_view;
         }
@@ -542,8 +550,11 @@ impl WgpuRenderer {
     ) {
         // 更新 light MVP（shadow map 也会使用）
         let light_mvp = self.build_light_view_proj();
-        self.queue
-            .write_buffer(&self.light_mvp_buffer, 0, bytemuck::cast_slice(&[light_mvp]));
+        self.queue.write_buffer(
+            &self.light_mvp_buffer,
+            0,
+            bytemuck::cast_slice(&[light_mvp]),
+        );
 
         // 更新 camera uniform
         let vp = self.build_view_proj_matrix(camera);
@@ -552,8 +563,11 @@ impl WgpuRenderer {
             position: camera.position,
             _pad: 0.0,
         };
-        self.queue
-            .write_buffer(&self.camera_buffer, 0, bytemuck::cast_slice(&[camera_uniform]));
+        self.queue.write_buffer(
+            &self.camera_buffer,
+            0,
+            bytemuck::cast_slice(&[camera_uniform]),
+        );
 
         // 更新 light uniform（日夜循环 + 雾）
         let sun_y = -self.sun_direction[1];
@@ -714,5 +728,4 @@ impl WgpuRenderer {
 
         (proj * view).to_cols_array_2d()
     }
-
 }
