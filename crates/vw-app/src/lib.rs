@@ -44,10 +44,13 @@ pub fn web_main() {
     }
 }
 
+const DEFAULT_WINDOW_WIDTH: u32 = 1280;
+const DEFAULT_WINDOW_HEIGHT: u32 = 720;
+
 fn default_window_attrs() -> winit::window::WindowAttributes {
     Window::default_attributes()
         .with_title("Voxel World — wgpu")
-        .with_inner_size(PhysicalSize::new(1280, 720))
+        .with_inner_size(PhysicalSize::new(DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT))
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -487,9 +490,11 @@ impl App {
         // Animate settings panel (ease-out for snappy feel)
         let target = if self.settings_open { 1.0 } else { 0.0 };
         let diff = target - self.settings_anim;
-        self.settings_anim += diff * 14.0 * dt;
+        const SETTINGS_ANIM_SPEED: f32 = 14.0;
+        const SETTINGS_ANIM_SNAP: f32 = 0.001;
+        self.settings_anim += diff * SETTINGS_ANIM_SPEED * dt;
         // Snap to target when very close to avoid infinite micro-movement
-        if diff.abs() < 0.001 {
+        if diff.abs() < SETTINGS_ANIM_SNAP {
             self.settings_anim = target;
         }
 
@@ -500,7 +505,8 @@ impl App {
             // Real FPS counter
             self.real_fps_frames += 1;
             self.real_fps_timer += dt;
-            if self.real_fps_timer >= 0.5 {
+            const FPS_UPDATE_INTERVAL: f32 = 0.5;
+            if self.real_fps_timer >= FPS_UPDATE_INTERVAL {
                 self.real_fps_display =
                     (self.real_fps_frames as f32 / self.real_fps_timer) as usize;
                 self.real_fps_frames = 0;
@@ -509,7 +515,7 @@ impl App {
 
             // Update window title with FPS every 0.5s
             self.title_timer += dt;
-            if self.title_timer >= 0.5 {
+            if self.title_timer >= FPS_UPDATE_INTERVAL {
                 self.title_timer = 0.0;
                 if let Some(window) = &self.window {
                     let hud = game_state.hud_text(self.real_fps_display);
@@ -728,9 +734,11 @@ fn draw_ui(
     }
 
     // Hamburger button (visible when panel is closed / animating out)
-    if *settings_anim < 0.99 {
+    const HAMBURGER_SHOW_THRESHOLD: f32 = 0.99;
+    const HAMBURGER_POS: [f32; 2] = [10.0, 10.0];
+    if *settings_anim < HAMBURGER_SHOW_THRESHOLD {
         egui::Area::new("hamburger_btn".into())
-            .anchor(egui::Align2::LEFT_TOP, [10.0, 10.0])
+            .anchor(egui::Align2::LEFT_TOP, HAMBURGER_POS)
             .show(ctx, |ui| {
                 egui::Frame::dark_canvas(ui.style())
                     .fill(egui::Color32::from_rgba_premultiplied(30, 30, 30, 230))
@@ -745,8 +753,9 @@ fn draw_ui(
     }
 
     // HUD (monitoring info)
+    const HUD_POS: [f32; 2] = [-10.0, 10.0];
     egui::Area::new("hud_area".into())
-        .anchor(egui::Align2::RIGHT_TOP, [-10.0, 10.0])
+        .anchor(egui::Align2::RIGHT_TOP, HUD_POS)
         .show(ctx, |ui| {
             egui::Frame::dark_canvas(ui.style())
                 .fill(egui::Color32::from_rgba_premultiplied(0, 0, 0, 200))

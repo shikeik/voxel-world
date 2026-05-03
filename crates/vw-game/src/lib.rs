@@ -327,7 +327,7 @@ impl GameState {
         );
 
         // ---- DDA raycast for focus block ----
-        self.focus_block = self.camera_controller.raycast_focus(&self.chunks, 6.0);
+        self.focus_block = self.camera_controller.raycast_focus(&self.chunks, crate::camera::RAYCAST_MAX_DIST);
 
         // ---- Day/night cycle ----
         self.day_night.update(dt);

@@ -2,6 +2,23 @@ use vw_core::{BlockId, CHUNK_SIZE};
 use vw_render_api::Camera;
 use crate::{ChunkState, InputState};
 
+// ------------------------------------------------------------------
+// Camera constants
+// ------------------------------------------------------------------
+
+/// 默认垂直视野（度数）。
+const DEFAULT_FOV_DEG: f32 = 75.0;
+/// 相机近裁剪面。
+const DEFAULT_NEAR: f32 = 0.1;
+/// 相机远裁剪面。
+const DEFAULT_FAR: f32 = 1000.0;
+/// 最大俯仰角（度数），防止相机完全翻转。
+const MAX_PITCH_DEG: f32 = 89.0;
+/// 方向向量归一化 epsilon。
+const DIR_EPSILON: f32 = 0.001;
+/// DDA 射线最大检测距离（blocks）。
+pub const RAYCAST_MAX_DIST: f32 = 6.0;
+
 pub struct CameraController {
     pub camera: Camera,
     yaw: f32,
@@ -17,9 +34,9 @@ impl CameraController {
             position,
             forward,
             up: [0.0, 1.0, 0.0],
-            fov: 75.0_f32.to_radians(),
-            near: 0.1,
-            far: 1000.0,
+            fov: DEFAULT_FOV_DEG.to_radians(),
+            near: DEFAULT_NEAR,
+            far: DEFAULT_FAR,
         };
         Self { camera, yaw, pitch, position }
     }
@@ -29,7 +46,7 @@ impl CameraController {
         if should_look {
             self.yaw -= input.mouse_delta[0] * mouse_sensitivity;
             self.pitch += input.mouse_delta[1] * mouse_sensitivity;
-            let max_pitch = 89.0_f32.to_radians();
+            let max_pitch = MAX_PITCH_DEG.to_radians();
             self.pitch = self.pitch.clamp(-max_pitch, max_pitch);
         }
 
@@ -39,7 +56,7 @@ impl CameraController {
             let forward_xz = {
                 let f = [self.yaw.sin(), 0.0, self.yaw.cos()];
                 let len = (f[0] * f[0] + f[2] * f[2]).sqrt();
-                if len > 0.001 { [f[0] / len, 0.0, f[2] / len] } else { [0.0, 0.0, 1.0] }
+                if len > DIR_EPSILON { [f[0] / len, 0.0, f[2] / len] } else { [0.0, 0.0, 1.0] }
             };
             let right = right_vector_xz(forward);
 
@@ -77,7 +94,7 @@ impl CameraController {
         let origin = self.position;
         let dir = self.camera.forward;
         let dir_len = (dir[0]*dir[0] + dir[1]*dir[1] + dir[2]*dir[2]).sqrt();
-        if dir_len < 0.0001 {
+        if dir_len < DIR_EPSILON {
             return None;
         }
         let rd = [dir[0]/dir_len, dir[1]/dir_len, dir[2]/dir_len];
@@ -175,7 +192,7 @@ fn forward_from_yaw_pitch(yaw: f32, pitch: f32) -> [f32; 3] {
 fn right_vector_xz(forward: [f32; 3]) -> [f32; 3] {
     let right = [-forward[2], 0.0, forward[0]];
     let len = (right[0] * right[0] + right[2] * right[2]).sqrt();
-    if len > 0.001 {
+    if len > DIR_EPSILON {
         [right[0] / len, 0.0, right[2] / len]
     } else {
         [1.0, 0.0, 0.0]

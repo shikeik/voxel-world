@@ -16,6 +16,31 @@ use winit::window::Window;
 
 mod line_geometry;
 
+// ------------------------------------------------------------------
+// Constants
+// ------------------------------------------------------------------
+
+/// Shadow map 纹理尺寸（正方形）。
+const SHADOW_MAP_SIZE: u32 = 2048;
+
+/// Shadow pass 正交投影覆盖半宽（世界空间）。
+const SHADOW_HALF_SIZE: f32 = 80.0;
+/// Shadow pass 近裁剪面。
+const SHADOW_NEAR: f32 = 10.0;
+/// Shadow pass 远裁剪面。
+const SHADOW_FAR: f32 = 400.0;
+/// Shadow pass 光源到场景中心距离。
+const SHADOW_EYE_DISTANCE: f32 = 200.0;
+/// Shadow pass 场景中心（世界空间）。
+const SHADOW_SCENE_CENTER: [f32; 3] = [32.0, 64.0, 32.0];
+
+// 注意：AMBIENT_INTENSITY (0.3) 和 SHADOW_BIAS (0.005) 在 WGSL shader 中硬编码。
+// 外置 shader 文件后应统一为单一来源。
+
+/// 天空/雾颜色 RGB（与 WGSL shader 中的 clear color 必须保持一致）。
+const SKY_COLOR: [f32; 3] = [0.53, 0.81, 0.92];
+/// 默认太阳方向（世界空间）。
+const DEFAULT_SUN_DIRECTION: [f32; 3] = [0.3, -0.8, 0.5];
 
 /// wgpu 渲染器。
 pub struct WgpuRenderer {
@@ -106,7 +131,7 @@ struct LightUniform {
 }
 
 impl LightUniform {
-    const FOG_COLOR: [f32; 3] = [0.53, 0.81, 0.92];
+    const FOG_COLOR: [f32; 3] = SKY_COLOR;
 
     fn new(direction: [f32; 3], color: [f32; 3], fog_near: f32, fog_far: f32) -> Self {
         Self {
@@ -390,10 +415,9 @@ impl WgpuRenderer {
             ],
         });
 
-        // Shadow map (2048x2048 depth texture)
         let shadow_extent = wgpu::Extent3d {
-            width: 2048,
-            height: 2048,
+            width: SHADOW_MAP_SIZE,
+            height: SHADOW_MAP_SIZE,
             depth_or_array_layers: 1,
         };
         let shadow_texture = device.create_texture(&wgpu::TextureDescriptor {
@@ -635,7 +659,7 @@ impl WgpuRenderer {
             cache: None,
         });
 
-        let light = LightUniform::new([0.3, -0.8, 0.5], [1.0, 1.0, 1.0], fog_near, fog_far);
+        let light = LightUniform::new(DEFAULT_SUN_DIRECTION, [1.0, 1.0, 1.0], fog_near, fog_far);
         queue.write_buffer(&light_buffer, 0, bytemuck::cast_slice(&[light]));
 
         let (depth_texture, depth_view) = Self::create_depth_texture(&device, &config);
@@ -670,7 +694,7 @@ impl WgpuRenderer {
             focus_block_buffer: None,
             focus_block_vertex_count: 0,
             last_focus_block: None,
-            sun_direction: [0.3, -0.8, 0.5],
+            sun_direction: DEFAULT_SUN_DIRECTION,
             fog_near,
             fog_far,
         }
@@ -823,9 +847,9 @@ impl WgpuRenderer {
                     resolve_target: None,
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(wgpu::Color {
-                            r: 0.53,
-                            g: 0.81,
-                            b: 0.92,
+                            r: SKY_COLOR[0] as f64,
+                            g: SKY_COLOR[1] as f64,
+                            b: SKY_COLOR[2] as f64,
                             a: 1.0,
                         }),
                         store: wgpu::StoreOp::Store,
@@ -1110,17 +1134,17 @@ impl WgpuRenderer {
         use glam::{Mat4, Vec3};
 
         let light_dir = Vec3::from_array(self.sun_direction).normalize();
-        let scene_center = Vec3::new(32.0, 64.0, 32.0);
-        let eye = scene_center - light_dir * 200.0;
+        let scene_center = Vec3::from_array(SHADOW_SCENE_CENTER);
+        let eye = scene_center - light_dir * SHADOW_EYE_DISTANCE;
         let target = scene_center;
         let up = Vec3::Y;
 
         let view = Mat4::look_at_rh(eye, target, up);
 
         // Orthographic projection covering the whole world
-        let half_size = 80.0;
-        let near = 10.0;
-        let far = 400.0;
+        let half_size = SHADOW_HALF_SIZE;
+        let near = SHADOW_NEAR;
+        let far = SHADOW_FAR;
         let proj = Mat4::orthographic_rh(
             -half_size,
             half_size,
