@@ -3,6 +3,7 @@
 //! 被 vw-web（WebAssembly）、vw-client（桌面端）和 vw-android（Android）共用。
 //! 平台特定代码（入口、canvas 挂载）由调用方处理。
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use vw_core::WorldType;
 use vw_game::{GameConfig, GameState, WindowMode};
@@ -137,6 +138,8 @@ pub struct App {
     #[cfg(target_os = "android")]
     android_app: Option<android_activity::AndroidApp>,
 
+    // chunk 渲染句柄缓存（坐标 → GPU handle），由 vw-app 独立管理。
+    chunk_handles: HashMap<(i32, i32, i32), vw_render_api::ChunkHandle>,
     // UI 安全边距（物理像素，[left, top, right, bottom]）
     safe_insets: [f32; 4],
     #[cfg(target_os = "android")]
@@ -180,6 +183,7 @@ impl App {
             android_surface_needs_reconfig: false,
             #[cfg(target_os = "android")]
             android_app: None,
+            chunk_handles: HashMap::new(),
             safe_insets: [0.0; 4],
             #[cfg(target_os = "android")]
             safe_insets_inited: false,
@@ -206,16 +210,21 @@ impl App {
             .await
             .expect("渲染器初始化失败");
         let surface_format = renderer.surface_format();
-        let mut game_state = GameState::new(config);
+        let game_state = GameState::new(config);
         renderer.set_block_render_scale(game_state.config.block_render_scale);
 
         // 将区块网格上传到 GPU（跳过空网格）
-        for chunk in &mut game_state.chunks {
-            if chunk.mesh_data.indices.is_empty() {
+        let scale = game_state.config.block_render_scale;
+        for chunk_state in &game_state.chunks {
+            let chunk = &chunk_state.chunk;
+            let Some(mesh) = &chunk_state.mesh else { continue };
+            if mesh.indices.is_empty() {
                 continue;
             }
-            let handle = renderer.upload_chunk_mesh(&chunk.mesh_data, &chunk.transform);
-            chunk.render_handle = handle;
+            let mesh_data = vw_render_api::mesh_to_data(mesh);
+            let transform = Self::chunk_transform(chunk.cx, chunk.cy, chunk.cz, scale);
+            let handle = renderer.upload_chunk_mesh(&mesh_data, &transform);
+            self.chunk_handles.insert((chunk.cx, chunk.cy, chunk.cz), handle);
         }
 
         let viewport_id = self.egui_ctx.viewport_id();
@@ -521,6 +530,7 @@ impl ApplicationHandler for App {
                         vw_core::trace_log::flow_begin(has_hit);
                         let block = game_state.selected_block;
                         game_state.place_focus_block(block);
+                        vw_core::trace_log::flow_end();
                     }
                 }
             }
@@ -560,12 +570,28 @@ impl ApplicationHandler for App {
 }
 
 impl App {
+    /// 由 chunk 坐标计算世界空间 Transform。
+    fn chunk_transform(cx: i32, cy: i32, cz: i32, scale: f32) -> vw_render_api::Transform {
+        use glam::Vec3;
+        let offset = Vec3::new(
+            cx as f32 * vw_core::CHUNK_SIZE as f32 * scale,
+            cy as f32 * vw_core::CHUNK_SIZE as f32 * scale,
+            cz as f32 * vw_core::CHUNK_SIZE as f32 * scale,
+        );
+        vw_render_api::Transform {
+            position: offset.to_array(),
+            rotation: [0.0, 0.0, 0.0, 1.0],
+            scale: [scale, scale, scale],
+        }
+    }
+
     /// 重建所有 dirty chunk 的 mesh 并上传到 GPU。
     fn rebuild_dirty_chunks(&mut self) {
         let (Some(game_state), Some(renderer)) = (&mut self.game_state, &mut self.renderer) else {
             return;
         };
-        let to_rebuild: Vec<(usize, i32, i32, i32, vw_render_api::ChunkHandle)> = game_state
+        let scale = game_state.config.block_render_scale;
+        let to_rebuild: Vec<(usize, i32, i32, i32)> = game_state
             .dirty_chunks
             .drain(..)
             .filter_map(|(cx, cy, cz)| {
@@ -573,26 +599,29 @@ impl App {
                     .chunks
                     .iter()
                     .position(|c| c.chunk.cx == cx && c.chunk.cy == cy && c.chunk.cz == cz)
-                    .map(|idx| (idx, cx, cy, cz, game_state.chunks[idx].render_handle))
+                    .map(|idx| (idx, cx, cy, cz))
             })
             .collect();
 
-        for (idx, cx, cy, cz, old_handle) in to_rebuild {
+        for (idx, cx, cy, cz) in to_rebuild {
             let mesh = {
                 let chunk = &game_state.chunks[idx].chunk;
                 let neighbors = build_neighbors_for_states(&game_state.chunks, cx, cy, cz);
                 vw_mesh::greedy_mesh_with_neighbors(chunk, neighbors)
             };
             let mesh_data = vw_render_api::mesh_to_data(&mesh);
-            let chunk_state = &mut game_state.chunks[idx];
-            chunk_state.mesh_data = mesh_data;
-            renderer.remove_chunk_mesh(old_handle);
-            // 空 mesh 不上传，避免 wgpu 空 buffer panic
-            if !chunk_state.mesh_data.indices.is_empty() {
-                let handle = renderer.upload_chunk_mesh(&chunk_state.mesh_data, &chunk_state.transform);
-                chunk_state.render_handle = handle;
+            let transform = Self::chunk_transform(cx, cy, cz, scale);
+            // 更新渲染 handle
+            let key = (cx, cy, cz);
+            let old_handle = self.chunk_handles.get(&key).copied();
+            if let Some(h) = old_handle {
+                renderer.remove_chunk_mesh(h);
+            }
+            if !mesh_data.indices.is_empty() {
+                let handle = renderer.upload_chunk_mesh(&mesh_data, &transform);
+                self.chunk_handles.insert(key, handle);
             } else {
-                chunk_state.render_handle = vw_render_api::ChunkHandle(0);
+                self.chunk_handles.remove(&key);
             }
         }
     }
@@ -897,14 +926,19 @@ impl App {
                     const BATCH_SIZE: usize = 16;
                     let (done, total) = game_state.regenerate_step(BATCH_SIZE);
                     // 将新生成的区块上传到 GPU
+                    let scale = game_state.config.block_render_scale;
                     let start_idx = done.saturating_sub(BATCH_SIZE);
                     for i in start_idx..done {
-                        let chunk = &mut game_state.chunks[i];
-                        if chunk.mesh_data.indices.is_empty() {
+                        let chunk_state = &game_state.chunks[i];
+                        let chunk = &chunk_state.chunk;
+                        let Some(mesh) = &chunk_state.mesh else { continue };
+                        if mesh.indices.is_empty() {
                             continue;
                         }
-                        let handle = renderer.upload_chunk_mesh(&chunk.mesh_data, &chunk.transform);
-                        chunk.render_handle = handle;
+                        let mesh_data = vw_render_api::mesh_to_data(mesh);
+                        let transform = Self::chunk_transform(chunk.cx, chunk.cy, chunk.cz, scale);
+                        let handle = renderer.upload_chunk_mesh(&mesh_data, &transform);
+                        self.chunk_handles.insert((chunk.cx, chunk.cy, chunk.cz), handle);
                     }
                     if done >= total {
                         log::info!("世界重生成完成: {} 个区块", total);
