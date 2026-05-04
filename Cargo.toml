@@ -10,6 +10,7 @@ members = [
     "bins/vw-desktop",
     "bins/vw-web",
     "bins/vw-android",
+    "bins/vw-cli",
     "experiments/chunk-meshing",
 ]
 

@@ -2368,6 +2368,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "vw-cli"
+version = "0.1.0"
+dependencies = [
+ "vw-core",
+ "vw-game",
+]
+
+[[package]]
 name = "vw-core"
 version = "0.1.0"
 dependencies = [
@@ -2390,7 +2398,6 @@ dependencies = [
  "log",
  "vw-core",
  "vw-mesh",
- "vw-render-api",
  "web-time",
  "winit",
 ]
@@ -2406,6 +2413,7 @@ dependencies = [
 name = "vw-render-api"
 version = "0.1.0"
 dependencies = [
+ "vw-core",
  "vw-mesh",
 ]
 

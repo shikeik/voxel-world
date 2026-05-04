@@ -1,0 +1,16 @@
+[package]
+name = "vw-cli"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "vw-cli"
+path = "src/main.rs"
+
+[dependencies]
+vw-core = { path = "../../crates/vw-core" }
+vw-game = { path = "../../crates/vw-game" }
