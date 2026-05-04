@@ -282,6 +282,8 @@ pub struct GameState {
     pub focus_face: Option<Face>,
     /// 需要重建 mesh 的 chunk 坐标列表。
     pub dirty_chunks: Vec<(i32, i32, i32)>,
+    /// 当前手持/选中的方块（右键放置时使用）。
+    pub selected_block: BlockId,
     pub day_night: DayNightCycle,
     pub world_type: WorldType,
 
@@ -310,6 +312,7 @@ impl GameState {
             focus_block: None,
             focus_face: None,
             dirty_chunks: Vec::new(),
+            selected_block: BlockId::SOIL,
             day_night: DayNightCycle::new(8.0),
             world_type,
             fps_frames: 0,

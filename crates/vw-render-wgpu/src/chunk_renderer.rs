@@ -10,6 +10,11 @@ impl WgpuRenderer {
     /// 上传 chunk mesh 到 GPU，返回句柄。
     /// 顶点会根据 `transform.position` 偏移到世界空间。
     pub fn upload_chunk_mesh(&mut self, mesh: &MeshData, transform: &Transform) -> ChunkHandle {
+        // 空 mesh 不上传，避免创建大小为 0 的 buffer 导致 wgpu slice panic
+        if mesh.indices.is_empty() {
+            return ChunkHandle(0);
+        }
+
         let handle = ChunkHandle(self.next_handle);
         self.next_handle += 1;
 

@@ -509,8 +509,8 @@ impl ApplicationHandler for App {
             } => {
                 if let Some(game_state) = &mut self.game_state {
                     if game_state.cursor_locked {
-                        use vw_core::BlockId;
-                        game_state.place_focus_block(BlockId::STONE);
+                        let block = game_state.selected_block;
+                        game_state.place_focus_block(block);
                     }
                 }
             }
@@ -577,8 +577,13 @@ impl App {
             let chunk_state = &mut game_state.chunks[idx];
             chunk_state.mesh_data = mesh_data;
             renderer.remove_chunk_mesh(old_handle);
-            let handle = renderer.upload_chunk_mesh(&chunk_state.mesh_data, &chunk_state.transform);
-            chunk_state.render_handle = handle;
+            // 空 mesh 不上传，避免 wgpu 空 buffer panic
+            if !chunk_state.mesh_data.indices.is_empty() {
+                let handle = renderer.upload_chunk_mesh(&chunk_state.mesh_data, &chunk_state.transform);
+                chunk_state.render_handle = handle;
+            } else {
+                chunk_state.render_handle = vw_render_api::ChunkHandle(0);
+            }
         }
     }
 
@@ -1176,6 +1181,38 @@ fn draw_ui(
                     }
                 });
         });
+
+    // ------------------------------------------------------------------
+    // 十字准星（屏幕中心）
+    // ------------------------------------------------------------------
+    if game_state.cursor_locked {
+        let screen = ctx.screen_rect();
+        let cx = screen.center().x;
+        let cy = screen.center().y;
+        egui::Area::new("crosshair".into())
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                let p = ui.painter();
+                let stroke = egui::Stroke::new(2.0, egui::Color32::from_rgba_premultiplied(255, 255, 255, 200));
+                // 竖线
+                p.line_segment(
+                    [egui::pos2(cx - 1.0, cy - 7.0), egui::pos2(cx - 1.0, cy + 7.0)],
+                    stroke,
+                );
+                // 横线
+                p.line_segment(
+                    [egui::pos2(cx - 7.0, cy - 1.0), egui::pos2(cx + 7.0, cy - 1.0)],
+                    stroke,
+                );
+                // 中心点（小方块，留空）
+                p.rect_stroke(
+                    egui::Rect::from_center_size(egui::pos2(cx - 0.5, cy - 0.5), egui::vec2(3.0, 3.0)),
+                    0.0,
+                    egui::Stroke::new(1.0, egui::Color32::from_rgba_premultiplied(255, 255, 255, 120)),
+                    egui::StrokeKind::Inside,
+                );
+            });
+    }
 
     // Android 摇杆绘制（物理坐标 → egui 逻辑坐标）
     if cfg!(target_os = "android") {

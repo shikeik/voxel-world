@@ -49,6 +49,26 @@ impl BlockId {
             _ => "未知",
         }
     }
+
+    /// 方块在 UI 中显示的代表色（RGB）。
+    pub fn ui_color(&self) -> [u8; 3] {
+        match self.0 {
+            0 => [200, 230, 255],
+            3 => [139, 69, 19],
+            4 => [127, 140, 141],
+            9 => [46, 204, 113],
+            13 => [51, 51, 51],
+            _ => [255, 255, 255],
+        }
+    }
+
+    /// 所有可放置的方块列表（供 UI 选择条使用）。
+    pub const PLACEABLE: &[Self] = &[
+        Self::SOIL,
+        Self::STONE,
+        Self::PLANT,
+        Self::BEDROCK,
+    ];
 }
 
 impl fmt::Display for BlockId {
