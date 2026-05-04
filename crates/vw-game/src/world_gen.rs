@@ -2,7 +2,6 @@
 
 use vw_core::{Chunk, WorldType, CHUNK_SIZE};
 use vw_mesh::{greedy_mesh_with_neighbors, Neighbors};
-use vw_render_api::{mesh_to_data, ChunkHandle, Transform};
 
 use crate::ChunkState;
 
@@ -30,7 +29,7 @@ impl WorldGenerator {
         Self { regen_state: None }
     }
 
-    /// 生成完整世界（含 mesh）。
+    /// 生成完整世界（含引擎无关 mesh）。
     pub fn generate(
         world_type: WorldType,
         config: &crate::GameConfig,
@@ -58,7 +57,7 @@ impl WorldGenerator {
                     let chunk = &chunk_grid[cy as usize][cz as usize][cx as usize];
                     let neighbors =
                         build_neighbors(&chunk_grid, cx, cy, cz, world_cx, world_cy, world_cz);
-                    chunks.push(mesh_chunk_state(chunk, neighbors, cx, cy, cz, config.block_render_scale, perf));
+                    chunks.push(mesh_chunk_state(chunk, neighbors, perf));
                 }
             }
         }
@@ -90,7 +89,7 @@ impl WorldGenerator {
         });
     }
 
-    /// 增量生成一批 chunks 的 mesh。返回 `(已完成的数量, 总数量)`。
+    /// 增量生成一批 chunks 的 mesh（引擎无关）。返回 `(已完成的数量, 总数量)`。
     /// 当返回 `done == total` 时，生成完成。
     pub fn regenerate_step(
         &mut self,
@@ -123,7 +122,7 @@ impl WorldGenerator {
             let chunk = &state.chunk_grid[cy as usize][cz as usize][cx as usize];
             let neighbors =
                 build_neighbors(&state.chunk_grid, cx, cy, cz, world_cx, world_cy, world_cz);
-            chunks.push(mesh_chunk_state(chunk, neighbors, cx, cy, cz, config.block_render_scale, perf));
+            chunks.push(mesh_chunk_state(chunk, neighbors, perf));
 
             processed += 1;
 
@@ -173,6 +172,20 @@ fn build_chunk_grid(
     chunk_grid
 }
 
+fn mesh_chunk_state(
+    chunk: &Chunk,
+    neighbors: Neighbors<'_>,
+    perf: &mut crate::PerfStats,
+) -> ChunkState {
+    let t0 = web_time::Instant::now();
+    let mesh = greedy_mesh_with_neighbors(chunk, neighbors);
+    perf.last_rebuild_ms = t0.elapsed().as_secs_f32() * 1000.0;
+    ChunkState {
+        chunk: chunk.clone(),
+        mesh: Some(mesh),
+    }
+}
+
 fn build_neighbors<'a>(
     grid: &'a [Vec<Vec<Chunk>>],
     cx: i32,
@@ -216,33 +229,4 @@ fn build_neighbors<'a>(
     ]
 }
 
-fn mesh_chunk_state(
-    chunk: &Chunk,
-    neighbors: Neighbors<'_>,
-    cx: i32,
-    cy: i32,
-    cz: i32,
-    block_render_scale: f32,
-    perf: &mut crate::PerfStats,
-) -> ChunkState {
-    let t0 = web_time::Instant::now();
-    let mesh = greedy_mesh_with_neighbors(chunk, neighbors);
-    perf.last_rebuild_ms = t0.elapsed().as_secs_f32() * 1000.0;
-    let mesh_data = mesh_to_data(&mesh);
-    let scale = block_render_scale;
-    let transform = Transform {
-        position: [
-            (cx * CHUNK_SIZE as i32) as f32 * scale,
-            (cy * CHUNK_SIZE as i32) as f32 * scale,
-            (cz * CHUNK_SIZE as i32) as f32 * scale,
-        ],
-        scale: [scale, scale, scale],
-        ..Default::default()
-    };
-    ChunkState {
-        chunk: chunk.clone(),
-        mesh_data,
-        transform,
-        render_handle: ChunkHandle(0),
-    }
-}
+

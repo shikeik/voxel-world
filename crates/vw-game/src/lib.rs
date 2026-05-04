@@ -4,8 +4,7 @@
 //! 不依赖任何渲染引擎。
 
 use std::collections::HashSet;
-use vw_core::{noise::TerrainNoiseConfig, BlockId, Chunk, Face, WorldType, CHUNK_SIZE};
-use vw_render_api::{Camera, ChunkHandle, MeshData, Transform};
+use vw_core::{noise::TerrainNoiseConfig, BlockId, Camera, Chunk, Face, WorldType, CHUNK_SIZE};
 
 pub mod camera;
 pub mod day_night;
@@ -259,13 +258,11 @@ impl InputState {
 // 游戏状态
 // ------------------------------------------------------------------
 
-/// Chunk 世界状态（含预生成的 mesh）。
+/// Chunk 世界状态（含预生成的引擎无关 mesh）。
 pub struct ChunkState {
     pub chunk: Chunk,
-    pub mesh_data: MeshData,
-    pub transform: Transform,
-    /// 渲染句柄，由前端填充。
-    pub render_handle: ChunkHandle,
+    /// 引擎无关 mesh 数据（由前端转成 MeshData 后上传 GPU）。
+    pub mesh: Option<vw_mesh::Mesh>,
 }
 
 /// 游戏主状态。
@@ -296,7 +293,10 @@ pub struct GameState {
 
 impl GameState {
     pub fn new(config: GameConfig) -> Self {
-        let world_type = WorldType::Flat;
+        Self::new_with_world_type(config, WorldType::Flat)
+    }
+
+    pub fn new_with_world_type(config: GameConfig, world_type: WorldType) -> Self {
         let mut perf_stats = PerfStats::new();
         let chunks = WorldGenerator::generate(world_type, &config, &mut perf_stats);
 
@@ -372,7 +372,7 @@ impl GameState {
     }
 
     /// 设置世界坐标处的方块，并标记相关 chunk 为 dirty。
-    fn set_block_world(&mut self, wx: i32, wy: i32, wz: i32, block: BlockId) {
+    pub fn set_block_world(&mut self, wx: i32, wy: i32, wz: i32, block: BlockId) {
         let cx = wx.div_euclid(CHUNK_SIZE as i32);
         let cy = wy.div_euclid(CHUNK_SIZE as i32);
         let cz = wz.div_euclid(CHUNK_SIZE as i32);
@@ -401,7 +401,7 @@ impl GameState {
         }
     }
 
-    fn get_block_world(&self, wx: i32, wy: i32, wz: i32) -> Option<BlockId> {
+    pub fn get_block_world(&self, wx: i32, wy: i32, wz: i32) -> Option<BlockId> {
         let cx = wx.div_euclid(CHUNK_SIZE as i32);
         let cy = wy.div_euclid(CHUNK_SIZE as i32);
         let cz = wz.div_euclid(CHUNK_SIZE as i32);
@@ -448,7 +448,7 @@ impl GameState {
     }
 
     fn is_gravity_affected(block: BlockId) -> bool {
-        block == BlockId::SOIL
+        block == BlockId::SAND || block == BlockId::SOIL
     }
 
     fn mark_chunk_dirty(&mut self, cx: i32, cy: i32, cz: i32) {

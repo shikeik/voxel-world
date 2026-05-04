@@ -8,4 +8,5 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+vw-core = { path = "../vw-core" }
 vw-mesh = { path = "../vw-mesh" }

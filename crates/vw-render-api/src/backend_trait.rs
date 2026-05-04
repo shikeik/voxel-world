@@ -43,29 +43,7 @@ impl Default for Transform {
     }
 }
 
-/// 相机参数。
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Camera {
-    pub position: [f32; 3],
-    pub forward: [f32; 3],
-    pub up: [f32; 3],
-    pub fov: f32,
-    pub near: f32,
-    pub far: f32,
-}
-
-impl Default for Camera {
-    fn default() -> Self {
-        Self {
-            position: [0.0, 0.0, 0.0],
-            forward: [0.0, 0.0, -1.0],
-            up: [0.0, 1.0, 0.0],
-            fov: 75.0_f32.to_radians(),
-            near: 0.1,
-            far: 1000.0,
-        }
-    }
-}
+pub use vw_core::Camera;
 
 /// 轴对齐包围盒，用于视锥体裁剪。
 #[derive(Debug, Clone, Copy, PartialEq)]

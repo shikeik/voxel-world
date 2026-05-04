@@ -10,7 +10,6 @@ rust-version.workspace = true
 [dependencies]
 vw-core = { path = "../vw-core" }
 vw-mesh = { path = "../vw-mesh" }
-vw-render-api = { path = "../vw-render-api" }
 glam = "0.29"
 log = "0.4"
 web-time = "1.1"

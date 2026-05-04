@@ -27,6 +27,8 @@ pub struct BlockId(pub u16);
 impl BlockId {
     /// 空气 —— 默认的空方块。
     pub const AIR: Self = Self(0);
+    /// 沙子 —— 受重力影响。
+    pub const SAND: Self = Self(1);
     /// 土壤 / 泥土。
     pub const SOIL: Self = Self(3);
     /// 石头。
@@ -42,6 +44,7 @@ impl BlockId {
     pub fn name(&self) -> &'static str {
         match self.0 {
             0 => "空气",
+            1 => "沙子",
             3 => "土壤",
             4 => "石头",
             9 => "草地",
@@ -54,6 +57,7 @@ impl BlockId {
     pub fn ui_color(&self) -> [u8; 3] {
         match self.0 {
             0 => [200, 230, 255],
+            1 => [230, 194, 136],
             3 => [139, 69, 19],
             4 => [127, 140, 141],
             9 => [46, 204, 113],
@@ -64,6 +68,7 @@ impl BlockId {
 
     /// 所有可放置的方块列表（供 UI 选择条使用）。
     pub const PLACEABLE: &[Self] = &[
+        Self::SAND,
         Self::SOIL,
         Self::STONE,
         Self::PLANT,
@@ -74,6 +79,30 @@ impl BlockId {
 impl fmt::Display for BlockId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}({})", self.name(), self.0)
+    }
+}
+
+/// 相机参数。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Camera {
+    pub position: [f32; 3],
+    pub forward: [f32; 3],
+    pub up: [f32; 3],
+    pub fov: f32,
+    pub near: f32,
+    pub far: f32,
+}
+
+impl Default for Camera {
+    fn default() -> Self {
+        Self {
+            position: [0.0, 0.0, 0.0],
+            forward: [0.0, 0.0, -1.0],
+            up: [0.0, 1.0, 0.0],
+            fov: 75.0_f32.to_radians(),
+            near: 0.1,
+            far: 1000.0,
+        }
     }
 }
 
@@ -210,10 +239,22 @@ impl Chunk {
                                 self.set(x, y, z, BlockId::BEDROCK);
                             } else if wy < h - 4 {
                                 self.set(x, y, z, BlockId::STONE);
-                            } else if wy < h {
+                            } else if wy < h - 1 {
                                 self.set(x, y, z, BlockId::SOIL);
+                            } else if wy == h - 1 {
+                                // 地表下一层：低海拔用沙子，高海拔用土壤
+                                if h < max_terrain_height / 3 {
+                                    self.set(x, y, z, BlockId::SAND);
+                                } else {
+                                    self.set(x, y, z, BlockId::SOIL);
+                                }
                             } else if wy == h {
-                                self.set(x, y, z, BlockId::PLANT);
+                                // 最顶层：低海拔沙子表面，高海拔草地
+                                if h < max_terrain_height / 3 {
+                                    self.set(x, y, z, BlockId::SAND);
+                                } else {
+                                    self.set(x, y, z, BlockId::PLANT);
+                                }
                             } else {
                                 self.set(x, y, z, BlockId::AIR);
                             }

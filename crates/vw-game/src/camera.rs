@@ -1,6 +1,6 @@
 use crate::{ChunkState, InputState};
 use vw_core::{BlockId, CHUNK_SIZE};
-use vw_render_api::Camera;
+use vw_core::Camera;
 
 // ------------------------------------------------------------------
 // 相机常量
@@ -45,6 +45,24 @@ impl CameraController {
             pitch,
             position,
         }
+    }
+
+    /// 强制设置相机位置（不触发移动插值）。
+    pub fn set_position(&mut self, position: [f32; 3]) {
+        self.position = position;
+        self.camera.position = position;
+    }
+
+    /// 强制设置观察方向（通过 yaw/pitch）。
+    pub fn look_dir(&mut self, dir: [f32; 3]) {
+        let (yaw, pitch) = look_at(self.position, [
+            self.position[0] + dir[0],
+            self.position[1] + dir[1],
+            self.position[2] + dir[2],
+        ]);
+        self.yaw = yaw;
+        self.pitch = pitch;
+        self.camera.forward = forward_from_yaw_pitch(yaw, pitch);
     }
 
     pub fn update(
