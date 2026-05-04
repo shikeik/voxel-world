@@ -13,8 +13,10 @@ use winit::{
     event::{DeviceEvent, ElementState, TouchPhase, WindowEvent},
     event_loop::{ActiveEventLoop, EventLoop},
     keyboard::{KeyCode as WinitKeyCode, PhysicalKey},
-    window::{Fullscreen, Window, WindowId},
+    window::{Window, WindowId},
 };
+#[cfg(not(target_arch = "wasm32"))]
+use winit::window::Fullscreen;
 
 mod font_config;
 mod input;
@@ -245,6 +247,12 @@ impl App {
         self.update_cursor_lock();
     }
 
+    #[cfg(target_arch = "wasm32")]
+    fn apply_window_mode(&self) {
+        // Web 端不支持全屏切换
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     fn apply_window_mode(&self) {
         let Some(window) = &self.window else { return };
         let Some(game_state) = &self.game_state else { return };
@@ -509,6 +517,8 @@ impl ApplicationHandler for App {
             } => {
                 if let Some(game_state) = &mut self.game_state {
                     if game_state.cursor_locked {
+                        let has_hit = game_state.focus_face.is_some();
+                        vw_core::trace_log::flow_begin(has_hit);
                         let block = game_state.selected_block;
                         game_state.place_focus_block(block);
                     }

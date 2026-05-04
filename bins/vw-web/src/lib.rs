@@ -24,7 +24,10 @@ pub fn request_pointer_lock() {
 #[wasm_bindgen]
 pub fn exit_pointer_lock() {
     let document = web_sys::window().unwrap().document().unwrap();
-    document.exit_pointer_lock();
+    // 只有当前处于 pointer lock 状态才调用 exit，避免 NotAllowedError
+    if document.pointer_lock_element().is_some() {
+        document.exit_pointer_lock();
+    }
 }
 
 #[wasm_bindgen]
