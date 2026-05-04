@@ -935,7 +935,7 @@ fn draw_ui(
             .constrain(false)
             .order(egui::Order::Foreground)
             .current_pos(egui::pos2(offset_x, 0.0))
-            .fixed_size([content_w, screen_h])
+            .fixed_size([content_w, screen_h - margin * 2.0])
             .frame(
                 egui::Frame::default()
                     .fill(egui::Color32::from_rgb(30, 30, 30))

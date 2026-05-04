@@ -10,7 +10,6 @@
 
 
 ## 进行中 / 待办 ⏳
-- [ ] settings内容需要滑动布局
 - [ ] 多层噪声地形（Perlin/Simplex + fbm octave 叠加）
   - 当前是 4 个固定三角函数波，地形有规律波浪感
   - 需要：frequency/lacunarity/persistence/octave 参数化
@@ -19,6 +18,7 @@
 
 
 ## 已完成(倒序) ✅
+- [x] settings内容需要滑动布局
 - [x] 方块渲染大小可配置
 - [x] 交互距离配置与动态调整拖拽条
 - [x] android适配: 
