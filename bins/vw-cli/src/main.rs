@@ -256,7 +256,9 @@ fn print_single_help() {
     println!("  cargo run --package vw-cli -- raycast <x> <y> <z> <dx> <dy> <dz>  DDA 射线检测");
     println!("  cargo run --package vw-cli -- place <x> <y> <z> <block>            放置方块");
     println!("  cargo run --package vw-cli -- break <x> <y> <z>                    破坏方块");
-    println!("  cargo run --package vw-cli -- gravity                              应用重力并显示变化");
+    println!(
+        "  cargo run --package vw-cli -- gravity                              应用重力并显示变化"
+    );
     println!();
     println!("可用方块: sand, soil, stone, plant, bedrock");
     println!();
@@ -419,7 +421,10 @@ fn cmd_place(args: &[String]) {
         std::process::exit(1);
     });
     let block = parse_block(&args[5]).unwrap_or_else(|| {
-        eprintln!("未知方块: {}。可用: sand, soil, stone, plant, bedrock", args[5]);
+        eprintln!(
+            "未知方块: {}。可用: sand, soil, stone, plant, bedrock",
+            args[5]
+        );
         std::process::exit(1);
     });
 
@@ -507,7 +512,10 @@ fn repl_place(args: &[String], game_state: &mut GameState) {
     let block = match parse_block(&args[4]) {
         Some(b) => b,
         None => {
-            eprintln!("未知方块: {}。可用: sand, soil, stone, plant, bedrock", args[4]);
+            eprintln!(
+                "未知方块: {}。可用: sand, soil, stone, plant, bedrock",
+                args[4]
+            );
             return;
         }
     };
@@ -588,9 +596,15 @@ fn parse_vec3_f32(args: &[String]) -> Result<[f32; 3], String> {
         return Err("需要 3 个浮点数参数".into());
     }
     Ok([
-        args[0].parse::<f32>().map_err(|_| format!("无法解析为数字: {}", args[0]))?,
-        args[1].parse::<f32>().map_err(|_| format!("无法解析为数字: {}", args[1]))?,
-        args[2].parse::<f32>().map_err(|_| format!("无法解析为数字: {}", args[2]))?,
+        args[0]
+            .parse::<f32>()
+            .map_err(|_| format!("无法解析为数字: {}", args[0]))?,
+        args[1]
+            .parse::<f32>()
+            .map_err(|_| format!("无法解析为数字: {}", args[1]))?,
+        args[2]
+            .parse::<f32>()
+            .map_err(|_| format!("无法解析为数字: {}", args[2]))?,
     ])
 }
 
@@ -599,9 +613,15 @@ fn parse_vec3_i32(args: &[String]) -> Result<[i32; 3], String> {
         return Err("需要 3 个整数参数".into());
     }
     Ok([
-        args[0].parse::<i32>().map_err(|_| format!("无法解析为整数: {}", args[0]))?,
-        args[1].parse::<i32>().map_err(|_| format!("无法解析为整数: {}", args[1]))?,
-        args[2].parse::<i32>().map_err(|_| format!("无法解析为整数: {}", args[2]))?,
+        args[0]
+            .parse::<i32>()
+            .map_err(|_| format!("无法解析为整数: {}", args[0]))?,
+        args[1]
+            .parse::<i32>()
+            .map_err(|_| format!("无法解析为整数: {}", args[1]))?,
+        args[2]
+            .parse::<i32>()
+            .map_err(|_| format!("无法解析为整数: {}", args[2]))?,
     ])
 }
 

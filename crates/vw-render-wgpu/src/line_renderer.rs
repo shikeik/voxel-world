@@ -47,12 +47,8 @@ impl WgpuRenderer {
                 || self.chunk_lines_index_buffer.is_none()
             {
                 let grid_step = 2.0 * scale; // 每 2 格一条线
-                let (vertices, indices) = line_geometry::chunk_boundary_lines(
-                    [ox, 0.0, oz],
-                    s,
-                    world_height,
-                    grid_step,
-                );
+                let (vertices, indices) =
+                    line_geometry::chunk_boundary_lines([ox, 0.0, oz], s, world_height, grid_step);
                 let vertex_buffer =
                     self.device
                         .create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -102,8 +98,7 @@ impl WgpuRenderer {
                 let ox = fb[0] as f32 * scale;
                 let oy = fb[1] as f32 * scale;
                 let oz = fb[2] as f32 * scale;
-                let (vertices, indices) =
-                    line_geometry::focus_block_wireframe([ox, oy, oz], scale);
+                let (vertices, indices) = line_geometry::focus_block_wireframe([ox, oy, oz], scale);
                 let vertex_buffer =
                     self.device
                         .create_buffer_init(&wgpu::util::BufferInitDescriptor {

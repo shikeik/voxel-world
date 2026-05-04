@@ -8,6 +8,8 @@ use std::sync::Arc;
 use vw_core::WorldType;
 use vw_game::{GameConfig, GameState, WindowMode};
 use vw_render_wgpu::WgpuRenderer;
+#[cfg(not(target_arch = "wasm32"))]
+use winit::window::Fullscreen;
 use winit::{
     application::ApplicationHandler,
     dpi::PhysicalSize,
@@ -16,8 +18,6 @@ use winit::{
     keyboard::{KeyCode as WinitKeyCode, PhysicalKey},
     window::{Window, WindowId},
 };
-#[cfg(not(target_arch = "wasm32"))]
-use winit::window::Fullscreen;
 
 mod font_config;
 mod input;
@@ -217,14 +217,17 @@ impl App {
         let scale = game_state.config.block_render_scale;
         for chunk_state in &game_state.chunks {
             let chunk = &chunk_state.chunk;
-            let Some(mesh) = &chunk_state.mesh else { continue };
+            let Some(mesh) = &chunk_state.mesh else {
+                continue;
+            };
             if mesh.indices.is_empty() {
                 continue;
             }
             let mesh_data = vw_render_api::mesh_to_data(mesh);
             let transform = Self::chunk_transform(chunk.cx, chunk.cy, chunk.cz, scale);
             let handle = renderer.upload_chunk_mesh(&mesh_data, &transform);
-            self.chunk_handles.insert((chunk.cx, chunk.cy, chunk.cz), handle);
+            self.chunk_handles
+                .insert((chunk.cx, chunk.cy, chunk.cz), handle);
         }
 
         let viewport_id = self.egui_ctx.viewport_id();
@@ -264,7 +267,9 @@ impl App {
     #[cfg(not(target_arch = "wasm32"))]
     fn apply_window_mode(&self) {
         let Some(window) = &self.window else { return };
-        let Some(game_state) = &self.game_state else { return };
+        let Some(game_state) = &self.game_state else {
+            return;
+        };
         let mode = game_state.config.window_mode;
         let fs = match mode {
             WindowMode::Windowed => None,
@@ -276,18 +281,37 @@ impl App {
                         log::warn!("无法获取视频模式，回退到无边框全屏");
                         Some(Fullscreen::Borderless(None))
                     } else {
-                        let chosen = game_state.config.exclusive_video_mode.and_then(|(w, h, hz)| {
-                            modes.iter().find(|m| {
-                                let size = m.size();
-                                size.width == w && size.height == h && m.refresh_rate_millihertz() == hz
-                            }).cloned()
-                        });
+                        let chosen =
+                            game_state
+                                .config
+                                .exclusive_video_mode
+                                .and_then(|(w, h, hz)| {
+                                    modes
+                                        .iter()
+                                        .find(|m| {
+                                            let size = m.size();
+                                            size.width == w
+                                                && size.height == h
+                                                && m.refresh_rate_millihertz() == hz
+                                        })
+                                        .cloned()
+                                });
                         if let Some(vm) = chosen {
-                            log::info!("独占全屏: {}x{} @ {}Hz", vm.size().width, vm.size().height, vm.refresh_rate_millihertz() / 1000);
+                            log::info!(
+                                "独占全屏: {}x{} @ {}Hz",
+                                vm.size().width,
+                                vm.size().height,
+                                vm.refresh_rate_millihertz() / 1000
+                            );
                             Some(Fullscreen::Exclusive(vm))
                         } else {
                             let vm = modes.into_iter().next().unwrap();
-                            log::info!("独占全屏（默认）: {}x{} @ {}Hz", vm.size().width, vm.size().height, vm.refresh_rate_millihertz() / 1000);
+                            log::info!(
+                                "独占全屏（默认）: {}x{} @ {}Hz",
+                                vm.size().width,
+                                vm.size().height,
+                                vm.refresh_rate_millihertz() / 1000
+                            );
                             Some(Fullscreen::Exclusive(vm))
                         }
                     }
@@ -599,7 +623,9 @@ impl App {
             glam::Vec3::X.cross(forward).normalize()
         };
         let up = forward.cross(right);
-        Some(glam::Quat::from_mat3(&glam::Mat3::from_cols(forward, up, -right)))
+        Some(glam::Quat::from_mat3(&glam::Mat3::from_cols(
+            forward, up, -right,
+        )))
     }
 
     /// 重建所有 dirty chunk 的 mesh 并上传到 GPU。
@@ -651,7 +677,9 @@ impl App {
         self.rebuild_dirty_chunks();
 
         // 3. 准备渲染目标（Surface → TextureView → CommandEncoder）
-        let Some((mut encoder, view, output)) = self.begin_render_frame() else { return };
+        let Some((mut encoder, view, output)) = self.begin_render_frame() else {
+            return;
+        };
 
         // 4. 渲染 Gizmos 演示场景
         self.draw_gizmos_scene(&mut encoder);
@@ -721,8 +749,7 @@ impl App {
         self.real_fps_timer += dt;
         const FPS_UPDATE_INTERVAL: f32 = 0.5;
         if self.real_fps_timer >= FPS_UPDATE_INTERVAL {
-            self.real_fps_display =
-                (self.real_fps_frames as f32 / self.real_fps_timer) as usize;
+            self.real_fps_display = (self.real_fps_frames as f32 / self.real_fps_timer) as usize;
             self.real_fps_frames = 0;
             self.real_fps_timer = 0.0;
         }
@@ -730,7 +757,9 @@ impl App {
 
     /// 每 0.5 秒用当前 FPS 更新窗口标题。
     fn update_window_title(&mut self) {
-        let Some(game_state) = &self.game_state else { return };
+        let Some(game_state) = &self.game_state else {
+            return;
+        };
         self.title_timer += 0.016; // 近似，实际由调用方控制间隔
         const TITLE_UPDATE_INTERVAL: f32 = 0.5;
         if self.title_timer >= TITLE_UPDATE_INTERVAL {
@@ -748,9 +777,18 @@ impl App {
     /// 获取当前帧的渲染目标（Surface、TextureView、CommandEncoder）。
     ///
     /// 若 renderer / game_state / window 任一未就绪，或 Surface 出错，返回 `None`。
-    fn begin_render_frame(&mut self) -> Option<(wgpu::CommandEncoder, wgpu::TextureView, wgpu::SurfaceTexture)> {
-        let (renderer, _game_state, window) =
-            (self.renderer.as_mut()?, self.game_state.as_ref()?, self.window.as_ref()?);
+    fn begin_render_frame(
+        &mut self,
+    ) -> Option<(
+        wgpu::CommandEncoder,
+        wgpu::TextureView,
+        wgpu::SurfaceTexture,
+    )> {
+        let (renderer, _game_state, window) = (
+            self.renderer.as_mut()?,
+            self.game_state.as_ref()?,
+            self.window.as_ref()?,
+        );
 
         let surface = renderer.surface()?;
         let output = match surface.get_current_texture() {
@@ -818,7 +856,15 @@ impl App {
         // 3. 绿色 Billboard 面片（始终面向相机）
         let billboard_pos = (GIZMO_DEMO_POS + glam::Vec3::new(0.0, 0.0, -5.0)) * s;
         if let Some(rot) = Self::billboard_quat(billboard_pos, camera_pos) {
-            g.draw_fixed_plane(billboard_pos, rot, 80.0, [0.2, 1.0, 0.2], glam::Vec3::ONE, glam::Vec3::ONE, 0.0);
+            g.draw_fixed_plane(
+                billboard_pos,
+                rot,
+                80.0,
+                [0.2, 1.0, 0.2],
+                glam::Vec3::ONE,
+                glam::Vec3::ONE,
+                0.0,
+            );
         }
 
         // 4. 蓝色细长柱子（无旋转）
@@ -836,13 +882,29 @@ impl App {
         // 5. 黄色细长 Billboard 面片（始终面向相机）
         let billboard_pos2 = (GIZMO_DEMO_POS + glam::Vec3::new(0.0, 0.0, -10.0)) * s;
         if let Some(rot) = Self::billboard_quat(billboard_pos2, camera_pos) {
-            g.draw_fixed_plane(billboard_pos2, rot, 80.0, [1.0, 1.0, 0.2], thin, glam::Vec3::ONE, 0.0);
+            g.draw_fixed_plane(
+                billboard_pos2,
+                rot,
+                80.0,
+                [1.0, 1.0, 0.2],
+                thin,
+                glam::Vec3::ONE,
+                0.0,
+            );
         }
 
         // 6. 黄色细长 Billboard 面片副本，放在右侧，不受光照
         let billboard_pos3 = (GIZMO_DEMO_POS + glam::Vec3::new(2.5, 0.0, -10.0)) * s;
         if let Some(rot) = Self::billboard_quat(billboard_pos3, camera_pos) {
-            g.draw_fixed_plane(billboard_pos3, rot, 80.0, [1.0, 1.0, 0.2], thin, glam::Vec3::ONE, 1.0);
+            g.draw_fixed_plane(
+                billboard_pos3,
+                rot,
+                80.0,
+                [1.0, 1.0, 0.2],
+                thin,
+                glam::Vec3::ONE,
+                1.0,
+            );
         }
     }
 
@@ -863,7 +925,11 @@ impl App {
     }
 
     /// 渲染 egui UI，返回用户可能请求的世界类型变更。
-    fn render_egui_ui(&mut self, encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView) -> Option<WorldType> {
+    fn render_egui_ui(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        view: &wgpu::TextureView,
+    ) -> Option<WorldType> {
         // 先收集视频模式（只需要 &self，避免与后续 &mut self.renderer 冲突）
         let video_modes = self.enumerate_video_modes();
 
@@ -1018,14 +1084,17 @@ impl App {
         for i in start_idx..done {
             let chunk_state = &game_state.chunks[i];
             let chunk = &chunk_state.chunk;
-            let Some(mesh) = &chunk_state.mesh else { continue };
+            let Some(mesh) = &chunk_state.mesh else {
+                continue;
+            };
             if mesh.indices.is_empty() {
                 continue;
             }
             let mesh_data = vw_render_api::mesh_to_data(mesh);
             let transform = Self::chunk_transform(chunk.cx, chunk.cy, chunk.cz, scale);
             let handle = renderer.upload_chunk_mesh(&mesh_data, &transform);
-            self.chunk_handles.insert((chunk.cx, chunk.cy, chunk.cz), handle);
+            self.chunk_handles
+                .insert((chunk.cx, chunk.cy, chunk.cz), handle);
         }
         if done >= total {
             log::info!("世界重生成完成: {} 个区块", total);
@@ -1034,7 +1103,9 @@ impl App {
 
     /// 同步光标锁定状态到系统。
     fn sync_cursor_lock(&mut self) {
-        let Some(game_state) = &self.game_state else { return };
+        let Some(game_state) = &self.game_state else {
+            return;
+        };
         if self.last_frame_cursor_locked != game_state.cursor_locked {
             self.update_cursor_lock();
             self.last_frame_cursor_locked = game_state.cursor_locked;
@@ -1043,7 +1114,9 @@ impl App {
 
     /// 同步窗口模式切换（含窗口化尺寸/位置恢复）。
     fn sync_window_mode(&mut self) {
-        let Some(game_state) = &self.game_state else { return };
+        let Some(game_state) = &self.game_state else {
+            return;
+        };
 
         let mode_changed = self.last_window_mode != game_state.config.window_mode;
         let exclusive_mode_changed = game_state.config.window_mode == WindowMode::Exclusive
@@ -1191,7 +1264,9 @@ fn draw_ui(
                     ui.label(
                         egui::RichText::new(format!(
                             "玩家: [{:.1},{:.1},{:.1}] {} | {:.0}°/{:.0}°",
-                            pos[0], pos[1], pos[2],
+                            pos[0],
+                            pos[1],
+                            pos[2],
                             game_state.compass(),
                             game_state.yaw().to_degrees(),
                             game_state.pitch().to_degrees(),
@@ -1202,14 +1277,20 @@ fn draw_ui(
                     ui.label(
                         egui::RichText::new(format!(
                             "Gizmos: {} (按 2 切换)",
-                            if renderer.gizmos().show() { "显示" } else { "隐藏" }
+                            if renderer.gizmos().show() {
+                                "显示"
+                            } else {
+                                "隐藏"
+                            }
                         ))
                         .color(egui::Color32::LIGHT_BLUE)
                         .size(DEFAULT_HUD_FONT_SIZE),
                     );
                     if let Some(fb) = game_state.focus_block {
                         let s = vw_core::CHUNK_SIZE as i32;
-                        let block = game_state.chunks.iter()
+                        let block = game_state
+                            .chunks
+                            .iter()
                             .find(|c| {
                                 let bx = fb[0] - c.chunk.cx * s;
                                 let by = fb[1] - c.chunk.cy * s;
@@ -1237,44 +1318,33 @@ fn draw_ui(
 
                     let perf = &game_state.perf_stats;
                     ui.label(
-                        egui::RichText::new(format!(
-                            "Draw Calls: {}",
-                            perf.draw_calls
-                        ))
-                        .color(egui::Color32::WHITE)
-                        .size(DEFAULT_HUD_FONT_SIZE),
+                        egui::RichText::new(format!("Draw Calls: {}", perf.draw_calls))
+                            .color(egui::Color32::WHITE)
+                            .size(DEFAULT_HUD_FONT_SIZE),
                     );
                     ui.label(
-                        egui::RichText::new(format!(
-                            "Triangles: {}",
-                            perf.triangles
-                        ))
-                        .color(egui::Color32::WHITE)
-                        .size(DEFAULT_HUD_FONT_SIZE),
+                        egui::RichText::new(format!("Triangles: {}", perf.triangles))
+                            .color(egui::Color32::WHITE)
+                            .size(DEFAULT_HUD_FONT_SIZE),
                     );
                     ui.label(
-                        egui::RichText::new(format!(
-                            "Voxels: {}",
-                            perf.voxel_count
-                        ))
-                        .color(egui::Color32::WHITE)
-                        .size(DEFAULT_HUD_FONT_SIZE),
+                        egui::RichText::new(format!("Voxels: {}", perf.voxel_count))
+                            .color(egui::Color32::WHITE)
+                            .size(DEFAULT_HUD_FONT_SIZE),
                     );
                     ui.label(
                         egui::RichText::new(format!(
                             "Chunks: {}/{}",
-                            perf.non_empty_chunks, game_state.chunks.len()
+                            perf.non_empty_chunks,
+                            game_state.chunks.len()
                         ))
                         .color(egui::Color32::WHITE)
                         .size(DEFAULT_HUD_FONT_SIZE),
                     );
                     ui.label(
-                        egui::RichText::new(format!(
-                            "Rebuild: {:.1}ms",
-                            perf.last_rebuild_ms
-                        ))
-                        .color(egui::Color32::WHITE)
-                        .size(DEFAULT_HUD_FONT_SIZE),
+                        egui::RichText::new(format!("Rebuild: {:.1}ms", perf.last_rebuild_ms))
+                            .color(egui::Color32::WHITE)
+                            .size(DEFAULT_HUD_FONT_SIZE),
                     );
 
                     // Android 触摸调试信息
@@ -1333,22 +1403,37 @@ fn draw_ui(
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
                 let p = ui.painter();
-                let stroke = egui::Stroke::new(2.0, egui::Color32::from_rgba_premultiplied(255, 255, 255, 200));
+                let stroke = egui::Stroke::new(
+                    2.0,
+                    egui::Color32::from_rgba_premultiplied(255, 255, 255, 200),
+                );
                 // 竖线
                 p.line_segment(
-                    [egui::pos2(cx - 1.0, cy - 7.0), egui::pos2(cx - 1.0, cy + 7.0)],
+                    [
+                        egui::pos2(cx - 1.0, cy - 7.0),
+                        egui::pos2(cx - 1.0, cy + 7.0),
+                    ],
                     stroke,
                 );
                 // 横线
                 p.line_segment(
-                    [egui::pos2(cx - 7.0, cy - 1.0), egui::pos2(cx + 7.0, cy - 1.0)],
+                    [
+                        egui::pos2(cx - 7.0, cy - 1.0),
+                        egui::pos2(cx + 7.0, cy - 1.0),
+                    ],
                     stroke,
                 );
                 // 中心点（小方块，留空）
                 p.rect_stroke(
-                    egui::Rect::from_center_size(egui::pos2(cx - 0.5, cy - 0.5), egui::vec2(3.0, 3.0)),
+                    egui::Rect::from_center_size(
+                        egui::pos2(cx - 0.5, cy - 0.5),
+                        egui::vec2(3.0, 3.0),
+                    ),
                     0.0,
-                    egui::Stroke::new(1.0, egui::Color32::from_rgba_premultiplied(255, 255, 255, 120)),
+                    egui::Stroke::new(
+                        1.0,
+                        egui::Color32::from_rgba_premultiplied(255, 255, 255, 120),
+                    ),
                     egui::StrokeKind::Inside,
                 );
             });
@@ -1415,11 +1500,29 @@ fn build_neighbors_for_states(
     cz: i32,
 ) -> vw_mesh::Neighbors<'_> {
     [
-        chunks.iter().find(|c| c.chunk.cx == cx && c.chunk.cy == cy && c.chunk.cz == cz + 1).map(|c| &c.chunk),
-        chunks.iter().find(|c| c.chunk.cx == cx && c.chunk.cy == cy && c.chunk.cz == cz - 1).map(|c| &c.chunk),
-        chunks.iter().find(|c| c.chunk.cx == cx + 1 && c.chunk.cy == cy && c.chunk.cz == cz).map(|c| &c.chunk),
-        chunks.iter().find(|c| c.chunk.cx == cx - 1 && c.chunk.cy == cy && c.chunk.cz == cz).map(|c| &c.chunk),
-        chunks.iter().find(|c| c.chunk.cx == cx && c.chunk.cy == cy + 1 && c.chunk.cz == cz).map(|c| &c.chunk),
-        chunks.iter().find(|c| c.chunk.cx == cx && c.chunk.cy == cy - 1 && c.chunk.cz == cz).map(|c| &c.chunk),
+        chunks
+            .iter()
+            .find(|c| c.chunk.cx == cx && c.chunk.cy == cy && c.chunk.cz == cz + 1)
+            .map(|c| &c.chunk),
+        chunks
+            .iter()
+            .find(|c| c.chunk.cx == cx && c.chunk.cy == cy && c.chunk.cz == cz - 1)
+            .map(|c| &c.chunk),
+        chunks
+            .iter()
+            .find(|c| c.chunk.cx == cx + 1 && c.chunk.cy == cy && c.chunk.cz == cz)
+            .map(|c| &c.chunk),
+        chunks
+            .iter()
+            .find(|c| c.chunk.cx == cx - 1 && c.chunk.cy == cy && c.chunk.cz == cz)
+            .map(|c| &c.chunk),
+        chunks
+            .iter()
+            .find(|c| c.chunk.cx == cx && c.chunk.cy == cy + 1 && c.chunk.cz == cz)
+            .map(|c| &c.chunk),
+        chunks
+            .iter()
+            .find(|c| c.chunk.cx == cx && c.chunk.cy == cy - 1 && c.chunk.cz == cz)
+            .map(|c| &c.chunk),
     ]
 }

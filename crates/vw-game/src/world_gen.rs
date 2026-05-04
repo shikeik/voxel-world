@@ -162,7 +162,12 @@ fn build_chunk_grid(
             let mut row = Vec::with_capacity(world_cx as usize);
             for cx in 0..world_cx {
                 let mut chunk = Chunk::new(cx, cy, cz);
-                chunk.generate_terrain(world_type, max_terrain_height, world_height_blocks, noise_config);
+                chunk.generate_terrain(
+                    world_type,
+                    max_terrain_height,
+                    world_height_blocks,
+                    noise_config,
+                );
                 row.push(chunk);
             }
             z_layer.push(row);
@@ -228,5 +233,3 @@ fn build_neighbors<'a>(
         },
     ]
 }
-
-

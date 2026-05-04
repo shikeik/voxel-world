@@ -85,8 +85,7 @@ impl PerfStats {
 // ------------------------------------------------------------------
 
 /// 帧率控制模式。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[derive(Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum FrameRateMode {
     #[default]
     Unlimited,
@@ -94,8 +93,7 @@ pub enum FrameRateMode {
 }
 
 /// 窗口显示模式。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[derive(Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum WindowMode {
     /// 窗口化
     #[default]
@@ -332,8 +330,12 @@ impl GameState {
     /// 增量生成一批 chunks 的 mesh。返回 `(已完成的数量, 总数量)`。
     /// 当返回 `done == total` 时，生成完成。
     pub fn regenerate_step(&mut self, batch_size: usize) -> (usize, usize) {
-        self.world_gen
-            .regenerate_step(&mut self.chunks, &self.config, batch_size, &mut self.perf_stats)
+        self.world_gen.regenerate_step(
+            &mut self.chunks,
+            &self.config,
+            batch_size,
+            &mut self.perf_stats,
+        )
     }
 
     /// 是否正在增量生成地形。
@@ -376,23 +378,31 @@ impl GameState {
         let cx = wx.div_euclid(CHUNK_SIZE as i32);
         let cy = wy.div_euclid(CHUNK_SIZE as i32);
         let cz = wz.div_euclid(CHUNK_SIZE as i32);
-        if let Some(cs) = self.chunks.iter_mut().find(|c| {
-            c.chunk.cx == cx && c.chunk.cy == cy && c.chunk.cz == cz
-        }) {
+        if let Some(cs) = self
+            .chunks
+            .iter_mut()
+            .find(|c| c.chunk.cx == cx && c.chunk.cy == cy && c.chunk.cz == cz)
+        {
             let lx = wx.rem_euclid(CHUNK_SIZE as i32) as usize;
             let ly = wy.rem_euclid(CHUNK_SIZE as i32) as usize;
             let lz = wz.rem_euclid(CHUNK_SIZE as i32) as usize;
             cs.chunk.set(lx, ly, lz, block);
             self.mark_chunk_dirty(cx, cy, cz);
             // 若修改的是 chunk 边界上的方块，邻居 chunk 的面剔除也会变化
-            let on_edge = lx == 0 || lx == CHUNK_SIZE - 1
-                || ly == 0 || ly == CHUNK_SIZE - 1
-                || lz == 0 || lz == CHUNK_SIZE - 1;
+            let on_edge = lx == 0
+                || lx == CHUNK_SIZE - 1
+                || ly == 0
+                || ly == CHUNK_SIZE - 1
+                || lz == 0
+                || lz == CHUNK_SIZE - 1;
             if on_edge {
                 let neighbors = [
-                    (cx + 1, cy, cz), (cx - 1, cy, cz),
-                    (cx, cy + 1, cz), (cx, cy - 1, cz),
-                    (cx, cy, cz + 1), (cx, cy, cz - 1),
+                    (cx + 1, cy, cz),
+                    (cx - 1, cy, cz),
+                    (cx, cy + 1, cz),
+                    (cx, cy - 1, cz),
+                    (cx, cy, cz + 1),
+                    (cx, cy, cz - 1),
                 ];
                 for &(nx, ny, nz) in &neighbors {
                     self.mark_chunk_dirty(nx, ny, nz);
@@ -405,9 +415,10 @@ impl GameState {
         let cx = wx.div_euclid(CHUNK_SIZE as i32);
         let cy = wy.div_euclid(CHUNK_SIZE as i32);
         let cz = wz.div_euclid(CHUNK_SIZE as i32);
-        let chunk = self.chunks.iter().find(|c| {
-            c.chunk.cx == cx && c.chunk.cy == cy && c.chunk.cz == cz
-        })?;
+        let chunk = self
+            .chunks
+            .iter()
+            .find(|c| c.chunk.cx == cx && c.chunk.cy == cy && c.chunk.cz == cz)?;
         let lx = wx.rem_euclid(CHUNK_SIZE as i32) as usize;
         let ly = wy.rem_euclid(CHUNK_SIZE as i32) as usize;
         let lz = wz.rem_euclid(CHUNK_SIZE as i32) as usize;
@@ -463,7 +474,11 @@ impl GameState {
     }
 
     fn mark_chunk_dirty(&mut self, cx: i32, cy: i32, cz: i32) {
-        if !self.dirty_chunks.iter().any(|&(x, y, z)| x == cx && y == cy && z == cz) {
+        if !self
+            .dirty_chunks
+            .iter()
+            .any(|&(x, y, z)| x == cx && y == cy && z == cz)
+        {
             self.dirty_chunks.push((cx, cy, cz));
         }
     }

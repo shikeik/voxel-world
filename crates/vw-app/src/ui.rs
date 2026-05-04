@@ -121,9 +121,8 @@ fn game_tab(
     ui.horizontal(|ui| {
         ui.checkbox(&mut game_state.day_night.auto, "自动推进");
     });
-    let slider = ui.add(
-        egui::Slider::new(&mut game_state.day_night.time_of_day, 0.0..=24.0).text("h"),
-    );
+    let slider =
+        ui.add(egui::Slider::new(&mut game_state.day_night.time_of_day, 0.0..=24.0).text("h"));
     if slider.dragged() {
         game_state.day_night.auto = false;
     }
@@ -159,9 +158,7 @@ fn game_tab(
     ui.add_space(8.0);
     ui.horizontal(|ui| {
         ui.label("移动速度:");
-        ui.add(
-            egui::Slider::new(&mut game_state.config.move_speed, 1.0..=30.0).text("blocks/s"),
-        );
+        ui.add(egui::Slider::new(&mut game_state.config.move_speed, 1.0..=30.0).text("blocks/s"));
     });
 
     ui.add_space(8.0);
@@ -182,13 +179,11 @@ fn game_tab(
 
     ui.horizontal(|ui| {
         ui.add_space(4.0);
-        for (_idx, block) in placeable.iter().enumerate() {
+        for block in placeable.iter() {
             let is_selected = *block == selected;
             let color = block.ui_color();
-            let (rect, resp) = ui.allocate_exact_size(
-                egui::vec2(slot_size, slot_size),
-                egui::Sense::click(),
-            );
+            let (rect, resp) =
+                ui.allocate_exact_size(egui::vec2(slot_size, slot_size), egui::Sense::click());
 
             // 背景槽
             let bg_color = if is_selected {
@@ -209,7 +204,10 @@ fn game_tab(
                 ui.painter().rect_stroke(
                     rect,
                     6.0,
-                    egui::Stroke::new(1.0, egui::Color32::from_rgba_premultiplied(255, 255, 255, 60)),
+                    egui::Stroke::new(
+                        1.0,
+                        egui::Color32::from_rgba_premultiplied(255, 255, 255, 60),
+                    ),
                     egui::StrokeKind::Inside,
                 );
             }
@@ -219,7 +217,11 @@ fn game_tab(
                 rect.center() - egui::vec2(0.0, 6.0),
                 egui::vec2(24.0, 24.0),
             );
-            ui.painter().rect_filled(dot_rect, 4.0, egui::Color32::from_rgb(color[0], color[1], color[2]));
+            ui.painter().rect_filled(
+                dot_rect,
+                4.0,
+                egui::Color32::from_rgb(color[0], color[1], color[2]),
+            );
 
             // 方块名称（底部居中）
             ui.painter().text(
@@ -284,7 +286,10 @@ fn display_tab(
             for (mode, label) in modes {
                 let active = current == mode;
                 if ui
-                    .selectable_label(active, egui::RichText::new(label).color(egui::Color32::WHITE))
+                    .selectable_label(
+                        active,
+                        egui::RichText::new(label).color(egui::Color32::WHITE),
+                    )
                     .clicked()
                     && !active
                 {
@@ -294,7 +299,8 @@ fn display_tab(
         });
 
         // 独占全屏分辨率选择
-        if game_state.config.window_mode == vw_game::WindowMode::Exclusive && !video_modes.is_empty()
+        if game_state.config.window_mode == vw_game::WindowMode::Exclusive
+            && !video_modes.is_empty()
         {
             ui.add_space(4.0);
             ui.label(egui::RichText::new("分辨率:").color(egui::Color32::WHITE));

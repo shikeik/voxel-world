@@ -1,6 +1,6 @@
 use crate::{ChunkState, InputState};
-use vw_core::{BlockId, CHUNK_SIZE};
 use vw_core::Camera;
+use vw_core::{BlockId, CHUNK_SIZE};
 
 // ------------------------------------------------------------------
 // 相机常量
@@ -55,11 +55,14 @@ impl CameraController {
 
     /// 强制设置观察方向（通过 yaw/pitch）。
     pub fn look_dir(&mut self, dir: [f32; 3]) {
-        let (yaw, pitch) = look_at(self.position, [
-            self.position[0] + dir[0],
-            self.position[1] + dir[1],
-            self.position[2] + dir[2],
-        ]);
+        let (yaw, pitch) = look_at(
+            self.position,
+            [
+                self.position[0] + dir[0],
+                self.position[1] + dir[1],
+                self.position[2] + dir[2],
+            ],
+        );
         self.yaw = yaw;
         self.pitch = pitch;
         self.camera.forward = forward_from_yaw_pitch(yaw, pitch);
@@ -136,7 +139,11 @@ impl CameraController {
     /// - 命中实体方块 → `(方块坐标, Some(命中的面))`
     /// - 未命中 → `(终点空气坐标, None)`
     /// - 射线长度为零 → `None`
-    pub fn raycast_focus(&self, chunks: &[ChunkState], max_dist: f32) -> Option<([i32; 3], Option<vw_core::Face>)> {
+    pub fn raycast_focus(
+        &self,
+        chunks: &[ChunkState],
+        max_dist: f32,
+    ) -> Option<([i32; 3], Option<vw_core::Face>)> {
         let origin = self.position;
         let dir = self.camera.forward;
         let dir_len = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]).sqrt();
@@ -146,9 +153,21 @@ impl CameraController {
         let rd_raw = [dir[0] / dir_len, dir[1] / dir_len, dir[2] / dir_len];
         // epsilon 截断：极小数视为精确 0，避免 DDA 中 t_max 比较链出错
         let rd = [
-            if rd_raw[0].abs() < DIR_EPSILON { 0.0 } else { rd_raw[0] },
-            if rd_raw[1].abs() < DIR_EPSILON { 0.0 } else { rd_raw[1] },
-            if rd_raw[2].abs() < DIR_EPSILON { 0.0 } else { rd_raw[2] },
+            if rd_raw[0].abs() < DIR_EPSILON {
+                0.0
+            } else {
+                rd_raw[0]
+            },
+            if rd_raw[1].abs() < DIR_EPSILON {
+                0.0
+            } else {
+                rd_raw[1]
+            },
+            if rd_raw[2].abs() < DIR_EPSILON {
+                0.0
+            } else {
+                rd_raw[2]
+            },
         ];
 
         let mut map_pos = [
@@ -164,9 +183,21 @@ impl CameraController {
         ];
 
         let t_delta = [
-            if rd[0] == 0.0 { f32::INFINITY } else { (1.0 / rd[0]).abs() },
-            if rd[1] == 0.0 { f32::INFINITY } else { (1.0 / rd[1]).abs() },
-            if rd[2] == 0.0 { f32::INFINITY } else { (1.0 / rd[2]).abs() },
+            if rd[0] == 0.0 {
+                f32::INFINITY
+            } else {
+                (1.0 / rd[0]).abs()
+            },
+            if rd[1] == 0.0 {
+                f32::INFINITY
+            } else {
+                (1.0 / rd[1]).abs()
+            },
+            if rd[2] == 0.0 {
+                f32::INFINITY
+            } else {
+                (1.0 / rd[2]).abs()
+            },
         ];
 
         let mut t_max = init_t_max(origin, map_pos, rd, t_delta);
@@ -226,7 +257,12 @@ fn init_t_max(origin: [f32; 3], map_pos: [i32; 3], rd: [f32; 3], t_delta: [f32; 
 ///
 /// face 与 `last_step` 同向：表示射线步进方向的对面（Minecraft 风格的"被点击面"）。
 /// 若 `last_step == 0`（初始位置即实体），根据相机位置推断最近面。
-fn infer_hit_face(origin: [f32; 3], map_pos: [i32; 3], last_axis: usize, last_step: i32) -> vw_core::Face {
+fn infer_hit_face(
+    origin: [f32; 3],
+    map_pos: [i32; 3],
+    last_axis: usize,
+    last_step: i32,
+) -> vw_core::Face {
     match (last_axis, last_step) {
         (0, 1) => vw_core::Face::East,   // +X 步进 => East 面
         (0, -1) => vw_core::Face::West,  // -X 步进 => West 面
@@ -247,11 +283,23 @@ fn infer_hit_face_from_origin(origin: [f32; 3], map_pos: [i32; 3]) -> vw_core::F
     let dy = (origin[1] - cy).abs();
     let dz = (origin[2] - cz).abs();
     if dx >= dy && dx >= dz {
-        if origin[0] < cx { vw_core::Face::East } else { vw_core::Face::West }
+        if origin[0] < cx {
+            vw_core::Face::East
+        } else {
+            vw_core::Face::West
+        }
     } else if dy >= dx && dy >= dz {
-        if origin[1] < cy { vw_core::Face::Up } else { vw_core::Face::Down }
+        if origin[1] < cy {
+            vw_core::Face::Up
+        } else {
+            vw_core::Face::Down
+        }
     } else {
-        if origin[2] < cz { vw_core::Face::North } else { vw_core::Face::South }
+        if origin[2] < cz {
+            vw_core::Face::North
+        } else {
+            vw_core::Face::South
+        }
     }
 }
 

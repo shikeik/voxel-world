@@ -217,7 +217,6 @@ impl WgpuRenderer {
         };
         surface.configure(&device, &config);
 
-
         // Camera 与 Light uniform buffer
         let camera_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("camera_uniform"),
@@ -709,7 +708,8 @@ impl WgpuRenderer {
             // line_pass 的 draw 调用也计入统计（在 line_pass 内部累加）
 
             if self.gizmos.show() || self.show_chunk_boundaries {
-                self.gizmos.render_always(&mut render_pass, &self.queue, &self.camera_bind_group);
+                self.gizmos
+                    .render_always(&mut render_pass, &self.queue, &self.camera_bind_group);
             }
             self.gizmos.clear();
         }

@@ -92,45 +92,77 @@ pub enum FlowVar {
 
 impl FlowVar {
     pub fn as_f32(&self) -> Option<f32> {
-        match self { FlowVar::F32(v) => Some(*v), _ => None }
+        match self {
+            FlowVar::F32(v) => Some(*v),
+            _ => None,
+        }
     }
     pub fn as_i32(&self) -> Option<i32> {
-        match self { FlowVar::I32(v) => Some(*v), _ => None }
+        match self {
+            FlowVar::I32(v) => Some(*v),
+            _ => None,
+        }
     }
     pub fn as_bool(&self) -> Option<bool> {
-        match self { FlowVar::Bool(v) => Some(*v), _ => None }
+        match self {
+            FlowVar::Bool(v) => Some(*v),
+            _ => None,
+        }
     }
     pub fn as_f32_array_2(&self) -> Option<[f32; 2]> {
-        match self { FlowVar::F32Array2(v) => Some(*v), _ => None }
+        match self {
+            FlowVar::F32Array2(v) => Some(*v),
+            _ => None,
+        }
     }
     pub fn as_f32_array_3(&self) -> Option<[f32; 3]> {
-        match self { FlowVar::F32Array3(v) => Some(*v), _ => None }
+        match self {
+            FlowVar::F32Array3(v) => Some(*v),
+            _ => None,
+        }
     }
     pub fn as_string(&self) -> Option<&str> {
-        match self { FlowVar::String(v) => Some(v), _ => None }
+        match self {
+            FlowVar::String(v) => Some(v),
+            _ => None,
+        }
     }
 }
 
 impl From<f32> for FlowVar {
-    fn from(v: f32) -> Self { FlowVar::F32(v) }
+    fn from(v: f32) -> Self {
+        FlowVar::F32(v)
+    }
 }
 impl From<i32> for FlowVar {
-    fn from(v: i32) -> Self { FlowVar::I32(v) }
+    fn from(v: i32) -> Self {
+        FlowVar::I32(v)
+    }
 }
 impl From<bool> for FlowVar {
-    fn from(v: bool) -> Self { FlowVar::Bool(v) }
+    fn from(v: bool) -> Self {
+        FlowVar::Bool(v)
+    }
 }
 impl From<[f32; 2]> for FlowVar {
-    fn from(v: [f32; 2]) -> Self { FlowVar::F32Array2(v) }
+    fn from(v: [f32; 2]) -> Self {
+        FlowVar::F32Array2(v)
+    }
 }
 impl From<[f32; 3]> for FlowVar {
-    fn from(v: [f32; 3]) -> Self { FlowVar::F32Array3(v) }
+    fn from(v: [f32; 3]) -> Self {
+        FlowVar::F32Array3(v)
+    }
 }
 impl From<String> for FlowVar {
-    fn from(v: String) -> Self { FlowVar::String(v) }
+    fn from(v: String) -> Self {
+        FlowVar::String(v)
+    }
 }
 impl From<&str> for FlowVar {
-    fn from(v: &str) -> Self { FlowVar::String(v.to_string()) }
+    fn from(v: &str) -> Self {
+        FlowVar::String(v.to_string())
+    }
 }
 
 // ------------------------------------------------------------------
@@ -272,7 +304,9 @@ pub fn flow_step(key: &'static str, fn_name: &str, msg: String) {
 /// 指定流的 step。
 pub fn flow_step_with_handle(handle: u64, key: &'static str, fn_name: &str, msg: String) {
     let mut table = lock_table();
-    let Some(flow) = table.get_mut(&handle) else { return; };
+    let Some(flow) = table.get_mut(&handle) else {
+        return;
+    };
     if flow.state != FlowState::Running {
         return;
     }
@@ -296,7 +330,15 @@ pub fn flow_assert_impl(
     cond_str: &'static str,
     detail: Option<String>,
 ) {
-    flow_assert_impl_with_handle(DEFAULT_FLOW_HANDLE, key, fn_name, desc, cond, cond_str, detail);
+    flow_assert_impl_with_handle(
+        DEFAULT_FLOW_HANDLE,
+        key,
+        fn_name,
+        desc,
+        cond,
+        cond_str,
+        detail,
+    );
 }
 
 /// 指定流的断言。
@@ -310,7 +352,9 @@ pub fn flow_assert_impl_with_handle(
     detail: Option<String>,
 ) {
     let mut table = lock_table();
-    let Some(flow) = table.get_mut(&handle) else { return; };
+    let Some(flow) = table.get_mut(&handle) else {
+        return;
+    };
     if flow.state != FlowState::Running {
         return;
     }
@@ -319,16 +363,42 @@ pub fn flow_assert_impl_with_handle(
         let prefix = flow_prefix(handle);
         if cond {
             if let Some(d) = detail {
-                log::info!("[Flow{}] {} | [✅PASS] {} | {} | {}", prefix, loc, desc, cond_str, d);
+                log::info!(
+                    "[Flow{}] {} | [✅PASS] {} | {} | {}",
+                    prefix,
+                    loc,
+                    desc,
+                    cond_str,
+                    d
+                );
             } else {
-                log::info!("[Flow{}] {} | [✅PASS] {} | {}", prefix, loc, desc, cond_str);
+                log::info!(
+                    "[Flow{}] {} | [✅PASS] {} | {}",
+                    prefix,
+                    loc,
+                    desc,
+                    cond_str
+                );
             }
             flow.pass_count += 1;
         } else {
             if let Some(d) = detail {
-                log::error!("[Flow{}] {} | [❌FAIL] {} | {} | {}", prefix, loc, desc, cond_str, d);
+                log::error!(
+                    "[Flow{}] {} | [❌FAIL] {} | {} | {}",
+                    prefix,
+                    loc,
+                    desc,
+                    cond_str,
+                    d
+                );
             } else {
-                log::error!("[Flow{}] {} | [❌FAIL] {} | {}", prefix, loc, desc, cond_str);
+                log::error!(
+                    "[Flow{}] {} | [❌FAIL] {} | {}",
+                    prefix,
+                    loc,
+                    desc,
+                    cond_str
+                );
             }
             flow.fail_count += 1;
         }
@@ -348,7 +418,9 @@ pub fn flow_end() {
 /// 结束指定流。命名流结束后自动从表中移除。
 pub fn flow_end_with_handle(handle: u64) {
     let mut table = lock_table();
-    let Some(flow) = table.get_mut(&handle) else { return; };
+    let Some(flow) = table.get_mut(&handle) else {
+        return;
+    };
     if flow.state != FlowState::Running {
         if handle != DEFAULT_FLOW_HANDLE {
             table.remove(&handle);
@@ -363,7 +435,12 @@ pub fn flow_end_with_handle(handle: u64) {
         if fail == 0 {
             log::info!("[Flow{}] ===== END ({} PASS) =====", prefix, pass);
         } else {
-            log::error!("[Flow{}] ===== END ({} PASS, {} FAIL) =====", prefix, pass, fail);
+            log::error!(
+                "[Flow{}] ===== END ({} PASS, {} FAIL) =====",
+                prefix,
+                pass,
+                fail
+            );
         }
     } else {
         log::info!("[Flow{}] ===== END =====", prefix);
@@ -403,7 +480,9 @@ pub fn flow_store_impl(key: &'static str, value: FlowVar) {
 /// 指定流存储变量。
 pub fn flow_store_impl_with_handle(handle: u64, key: &'static str, value: FlowVar) {
     let mut table = lock_table();
-    let Some(flow) = table.get_mut(&handle) else { return; };
+    let Some(flow) = table.get_mut(&handle) else {
+        return;
+    };
     if flow.state == FlowState::Running {
         flow.vars.insert(key, value);
     }
@@ -537,7 +616,11 @@ macro_rules! flow_assert_with_handle {
 #[macro_export]
 macro_rules! flow_store_with_handle {
     ($handle:expr, $key:expr, $value:expr) => {
-        $crate::trace_log::flow_store_impl_with_handle($handle, $key, $crate::trace_log::FlowVar::from($value))
+        $crate::trace_log::flow_store_impl_with_handle(
+            $handle,
+            $key,
+            $crate::trace_log::FlowVar::from($value),
+        )
     };
 }
 
@@ -582,8 +665,8 @@ pub fn trace_reset() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::thread;
     use std::sync::Mutex;
+    use std::thread;
 
     /// 默认流是全局共享的，并行测试会互相污染，因此所有默认流测试必须串行。
     static TEST_LOCK: Mutex<()> = Mutex::new(());
@@ -597,14 +680,20 @@ mod tests {
     #[test]
     fn test_extract_fn_name() {
         assert_eq!(extract_fn_name("crate::mod::func::__Marker"), "func");
-        assert_eq!(extract_fn_name("crate::mod::func::{{closure}}::__Marker"), "{{closure}}");
+        assert_eq!(
+            extract_fn_name("crate::mod::func::{{closure}}::__Marker"),
+            "{{closure}}"
+        );
         assert_eq!(extract_fn_name("a::b::__Marker"), "b");
         assert_eq!(extract_fn_name("__Marker"), "?");
     }
 
     #[test]
     fn test_format_key() {
-        assert_eq!(format_key("vw_app::input:153", "build"), "vw_app::input::build:153");
+        assert_eq!(
+            format_key("vw_app::input:153", "build"),
+            "vw_app::input::build:153"
+        );
         assert_eq!(format_key("vw_game:42", "update"), "vw_game::update:42");
     }
 

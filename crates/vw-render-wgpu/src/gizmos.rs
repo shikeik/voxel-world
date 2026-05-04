@@ -83,10 +83,22 @@ fn create_plane_mesh(device: &wgpu::Device) -> GizmoMesh {
     // ZY 平面上的单位正方形，法线朝 +X（仅面向 x+ 方向可见，单面）
     // 顶点从 x+ 方向看为 CCW（配合 FrontFace::Ccw + CullMode::Back）
     let vertices = vec![
-        GizmoVertex { position: [0.0, -0.5, -0.5], normal: [1.0, 0.0, 0.0] },
-        GizmoVertex { position: [0.0, -0.5,  0.5], normal: [1.0, 0.0, 0.0] },
-        GizmoVertex { position: [0.0,  0.5,  0.5], normal: [1.0, 0.0, 0.0] },
-        GizmoVertex { position: [0.0,  0.5, -0.5], normal: [1.0, 0.0, 0.0] },
+        GizmoVertex {
+            position: [0.0, -0.5, -0.5],
+            normal: [1.0, 0.0, 0.0],
+        },
+        GizmoVertex {
+            position: [0.0, -0.5, 0.5],
+            normal: [1.0, 0.0, 0.0],
+        },
+        GizmoVertex {
+            position: [0.0, 0.5, 0.5],
+            normal: [1.0, 0.0, 0.0],
+        },
+        GizmoVertex {
+            position: [0.0, 0.5, -0.5],
+            normal: [1.0, 0.0, 0.0],
+        },
     ];
     // indices 反转，使正面从 x+ 方向看为 CCW
     let indices: Vec<u32> = vec![2, 1, 0, 3, 2, 0];
@@ -110,43 +122,111 @@ fn create_plane_mesh(device: &wgpu::Device) -> GizmoMesh {
 fn create_box_mesh(device: &wgpu::Device) -> GizmoMesh {
     let vertices = vec![
         // +X
-        GizmoVertex { position: [ 0.5, -0.5, -0.5], normal: [ 1.0,  0.0,  0.0] },
-        GizmoVertex { position: [ 0.5,  0.5, -0.5], normal: [ 1.0,  0.0,  0.0] },
-        GizmoVertex { position: [ 0.5,  0.5,  0.5], normal: [ 1.0,  0.0,  0.0] },
-        GizmoVertex { position: [ 0.5, -0.5,  0.5], normal: [ 1.0,  0.0,  0.0] },
+        GizmoVertex {
+            position: [0.5, -0.5, -0.5],
+            normal: [1.0, 0.0, 0.0],
+        },
+        GizmoVertex {
+            position: [0.5, 0.5, -0.5],
+            normal: [1.0, 0.0, 0.0],
+        },
+        GizmoVertex {
+            position: [0.5, 0.5, 0.5],
+            normal: [1.0, 0.0, 0.0],
+        },
+        GizmoVertex {
+            position: [0.5, -0.5, 0.5],
+            normal: [1.0, 0.0, 0.0],
+        },
         // -X
-        GizmoVertex { position: [-0.5, -0.5,  0.5], normal: [-1.0,  0.0,  0.0] },
-        GizmoVertex { position: [-0.5,  0.5,  0.5], normal: [-1.0,  0.0,  0.0] },
-        GizmoVertex { position: [-0.5,  0.5, -0.5], normal: [-1.0,  0.0,  0.0] },
-        GizmoVertex { position: [-0.5, -0.5, -0.5], normal: [-1.0,  0.0,  0.0] },
+        GizmoVertex {
+            position: [-0.5, -0.5, 0.5],
+            normal: [-1.0, 0.0, 0.0],
+        },
+        GizmoVertex {
+            position: [-0.5, 0.5, 0.5],
+            normal: [-1.0, 0.0, 0.0],
+        },
+        GizmoVertex {
+            position: [-0.5, 0.5, -0.5],
+            normal: [-1.0, 0.0, 0.0],
+        },
+        GizmoVertex {
+            position: [-0.5, -0.5, -0.5],
+            normal: [-1.0, 0.0, 0.0],
+        },
         // +Y
-        GizmoVertex { position: [-0.5,  0.5,  0.5], normal: [ 0.0,  1.0,  0.0] },
-        GizmoVertex { position: [ 0.5,  0.5,  0.5], normal: [ 0.0,  1.0,  0.0] },
-        GizmoVertex { position: [ 0.5,  0.5, -0.5], normal: [ 0.0,  1.0,  0.0] },
-        GizmoVertex { position: [-0.5,  0.5, -0.5], normal: [ 0.0,  1.0,  0.0] },
+        GizmoVertex {
+            position: [-0.5, 0.5, 0.5],
+            normal: [0.0, 1.0, 0.0],
+        },
+        GizmoVertex {
+            position: [0.5, 0.5, 0.5],
+            normal: [0.0, 1.0, 0.0],
+        },
+        GizmoVertex {
+            position: [0.5, 0.5, -0.5],
+            normal: [0.0, 1.0, 0.0],
+        },
+        GizmoVertex {
+            position: [-0.5, 0.5, -0.5],
+            normal: [0.0, 1.0, 0.0],
+        },
         // -Y
-        GizmoVertex { position: [-0.5, -0.5, -0.5], normal: [ 0.0, -1.0,  0.0] },
-        GizmoVertex { position: [ 0.5, -0.5, -0.5], normal: [ 0.0, -1.0,  0.0] },
-        GizmoVertex { position: [ 0.5, -0.5,  0.5], normal: [ 0.0, -1.0,  0.0] },
-        GizmoVertex { position: [-0.5, -0.5,  0.5], normal: [ 0.0, -1.0,  0.0] },
+        GizmoVertex {
+            position: [-0.5, -0.5, -0.5],
+            normal: [0.0, -1.0, 0.0],
+        },
+        GizmoVertex {
+            position: [0.5, -0.5, -0.5],
+            normal: [0.0, -1.0, 0.0],
+        },
+        GizmoVertex {
+            position: [0.5, -0.5, 0.5],
+            normal: [0.0, -1.0, 0.0],
+        },
+        GizmoVertex {
+            position: [-0.5, -0.5, 0.5],
+            normal: [0.0, -1.0, 0.0],
+        },
         // +Z
-        GizmoVertex { position: [-0.5, -0.5,  0.5], normal: [ 0.0,  0.0,  1.0] },
-        GizmoVertex { position: [ 0.5, -0.5,  0.5], normal: [ 0.0,  0.0,  1.0] },
-        GizmoVertex { position: [ 0.5,  0.5,  0.5], normal: [ 0.0,  0.0,  1.0] },
-        GizmoVertex { position: [-0.5,  0.5,  0.5], normal: [ 0.0,  0.0,  1.0] },
+        GizmoVertex {
+            position: [-0.5, -0.5, 0.5],
+            normal: [0.0, 0.0, 1.0],
+        },
+        GizmoVertex {
+            position: [0.5, -0.5, 0.5],
+            normal: [0.0, 0.0, 1.0],
+        },
+        GizmoVertex {
+            position: [0.5, 0.5, 0.5],
+            normal: [0.0, 0.0, 1.0],
+        },
+        GizmoVertex {
+            position: [-0.5, 0.5, 0.5],
+            normal: [0.0, 0.0, 1.0],
+        },
         // -Z
-        GizmoVertex { position: [ 0.5, -0.5, -0.5], normal: [ 0.0,  0.0, -1.0] },
-        GizmoVertex { position: [-0.5, -0.5, -0.5], normal: [ 0.0,  0.0, -1.0] },
-        GizmoVertex { position: [-0.5,  0.5, -0.5], normal: [ 0.0,  0.0, -1.0] },
-        GizmoVertex { position: [ 0.5,  0.5, -0.5], normal: [ 0.0,  0.0, -1.0] },
+        GizmoVertex {
+            position: [0.5, -0.5, -0.5],
+            normal: [0.0, 0.0, -1.0],
+        },
+        GizmoVertex {
+            position: [-0.5, -0.5, -0.5],
+            normal: [0.0, 0.0, -1.0],
+        },
+        GizmoVertex {
+            position: [-0.5, 0.5, -0.5],
+            normal: [0.0, 0.0, -1.0],
+        },
+        GizmoVertex {
+            position: [0.5, 0.5, -0.5],
+            normal: [0.0, 0.0, -1.0],
+        },
     ];
     let indices: Vec<u32> = vec![
-        0, 1, 2, 0, 2, 3,
-        4, 5, 6, 4, 6, 7,
-        8, 9, 10, 8, 10, 11,
-        12, 13, 14, 12, 14, 15,
-        16, 17, 18, 16, 18, 19,
-        20, 21, 22, 20, 22, 23,
+        0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7, 8, 9, 10, 8, 10, 11, 12, 13, 14, 12, 14, 15, 16, 17,
+        18, 16, 18, 19, 20, 21, 22, 20, 22, 23,
     ];
     let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("gizmo_box_vertex"),
@@ -383,13 +463,7 @@ impl Gizmos {
         unlit: f32,
     ) {
         self.box_instances.push(GizmoInstance::new(
-            center,
-            color,
-            pixel_size,
-            rotation,
-            base_scale,
-            scale_mask,
-            unlit,
+            center, color, pixel_size, rotation, base_scale, scale_mask, unlit,
         ));
     }
 
@@ -405,13 +479,7 @@ impl Gizmos {
         unlit: f32,
     ) {
         self.plane_instances.push(GizmoInstance::new(
-            center,
-            color,
-            pixel_size,
-            rotation,
-            base_scale,
-            scale_mask,
-            unlit,
+            center, color, pixel_size, rotation, base_scale, scale_mask, unlit,
         ));
     }
 
@@ -456,9 +524,17 @@ impl Gizmos {
             } else {
                 queue.write_buffer(&self.box_instance_buffer, 0, data);
                 render_pass.set_vertex_buffer(0, self.box_mesh.vertex_buffer.slice(..));
-                render_pass.set_vertex_buffer(1, self.box_instance_buffer.slice(..data.len() as u64));
-                render_pass.set_index_buffer(self.box_mesh.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-                render_pass.draw_indexed(0..self.box_mesh.index_count, 0, 0..self.box_instances.len() as u32);
+                render_pass
+                    .set_vertex_buffer(1, self.box_instance_buffer.slice(..data.len() as u64));
+                render_pass.set_index_buffer(
+                    self.box_mesh.index_buffer.slice(..),
+                    wgpu::IndexFormat::Uint32,
+                );
+                render_pass.draw_indexed(
+                    0..self.box_mesh.index_count,
+                    0,
+                    0..self.box_instances.len() as u32,
+                );
             }
         }
 
@@ -469,9 +545,17 @@ impl Gizmos {
             } else {
                 queue.write_buffer(&self.plane_instance_buffer, 0, data);
                 render_pass.set_vertex_buffer(0, self.plane_mesh.vertex_buffer.slice(..));
-                render_pass.set_vertex_buffer(1, self.plane_instance_buffer.slice(..data.len() as u64));
-                render_pass.set_index_buffer(self.plane_mesh.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-                render_pass.draw_indexed(0..self.plane_mesh.index_count, 0, 0..self.plane_instances.len() as u32);
+                render_pass
+                    .set_vertex_buffer(1, self.plane_instance_buffer.slice(..data.len() as u64));
+                render_pass.set_index_buffer(
+                    self.plane_mesh.index_buffer.slice(..),
+                    wgpu::IndexFormat::Uint32,
+                );
+                render_pass.draw_indexed(
+                    0..self.plane_mesh.index_count,
+                    0,
+                    0..self.plane_instances.len() as u32,
+                );
             }
         }
     }

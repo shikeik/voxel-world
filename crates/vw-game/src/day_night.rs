@@ -11,7 +11,10 @@ pub struct DayNightCycle {
 
 impl DayNightCycle {
     pub fn new(time_of_day: f32) -> Self {
-        Self { time_of_day, auto: true }
+        Self {
+            time_of_day,
+            auto: true,
+        }
     }
 
     /// 推进时间。

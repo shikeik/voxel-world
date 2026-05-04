@@ -371,7 +371,12 @@ mod tests {
     #[test]
     fn flat_terrain_layering() {
         let mut chunk = Chunk::new(0, 0, 0);
-        chunk.generate_terrain(WorldType::Flat, 192, 256, &noise::TerrainNoiseConfig::default());
+        chunk.generate_terrain(
+            WorldType::Flat,
+            192,
+            256,
+            &noise::TerrainNoiseConfig::default(),
+        );
         // y=0 基岩
         assert_eq!(chunk.get(0, 0, 0), BlockId::BEDROCK);
         // y=1 石头
@@ -422,7 +427,12 @@ mod tests {
     #[test]
     fn nature_terrain_has_bedrock() {
         let mut chunk = Chunk::new(0, 0, 0);
-        chunk.generate_terrain(WorldType::Nature, 192, 256, &noise::TerrainNoiseConfig::default());
+        chunk.generate_terrain(
+            WorldType::Nature,
+            192,
+            256,
+            &noise::TerrainNoiseConfig::default(),
+        );
         // y=0 必须是基岩
         assert_eq!(chunk.get(0, 0, 0), BlockId::BEDROCK);
     }
