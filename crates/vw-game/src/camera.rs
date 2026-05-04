@@ -189,13 +189,14 @@ impl CameraController {
         for _ in 0..max_steps {
             if let Some(block) = get_block_world(chunks, map_pos[0], map_pos[1], map_pos[2]) {
                 if block != BlockId::AIR {
+                    // face 与 last_step 同向：表示射线步进方向的对面（即 Minecraft 风格的"被点击面"）。
                     let face = match (last_axis, last_step) {
-                        (0, 1) => vw_core::Face::West,   // 从 -X 进入
-                        (0, -1) => vw_core::Face::East,  // 从 +X 进入
-                        (1, 1) => vw_core::Face::Down,   // 从 -Y 进入
-                        (1, -1) => vw_core::Face::Up,    // 从 +Y 进入
-                        (2, 1) => vw_core::Face::South,  // 从 -Z 进入
-                        (2, -1) => vw_core::Face::North, // 从 +Z 进入
+                        (0, 1) => vw_core::Face::East,   // +X 步进 => East 面
+                        (0, -1) => vw_core::Face::West,  // -X 步进 => West 面
+                        (1, 1) => vw_core::Face::Up,     // +Y 步进 => Up 面
+                        (1, -1) => vw_core::Face::Down,  // -Y 步进 => Down 面
+                        (2, 1) => vw_core::Face::North,  // +Z 步进 => North 面
+                        (2, -1) => vw_core::Face::South, // -Z 步进 => South 面
                         _ => {
                             // 初始位置即实体方块，根据相机位置推断最近面
                             let cx = map_pos[0] as f32 + 0.5;
@@ -205,11 +206,11 @@ impl CameraController {
                             let dy = (origin[1] - cy).abs();
                             let dz = (origin[2] - cz).abs();
                             if dx >= dy && dx >= dz {
-                                if origin[0] < cx { vw_core::Face::West } else { vw_core::Face::East }
+                                if origin[0] < cx { vw_core::Face::East } else { vw_core::Face::West }
                             } else if dy >= dx && dy >= dz {
-                                if origin[1] < cy { vw_core::Face::Down } else { vw_core::Face::Up }
+                                if origin[1] < cy { vw_core::Face::Up } else { vw_core::Face::Down }
                             } else {
-                                if origin[2] < cz { vw_core::Face::South } else { vw_core::Face::North }
+                                if origin[2] < cz { vw_core::Face::North } else { vw_core::Face::South }
                             }
                         }
                     };
