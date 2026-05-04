@@ -10,10 +10,11 @@
 项目核心目标是在保持跨平台一致性的前提下，验证体素引擎的地基技术：
 Chunk 数据结构、贪婪网格合并（Greedy Meshing）、阴影渲染、跨平台输入抽象。
 
-当前支持三端：
+当前支持四端：
 - **PC 桌面端** (`vw-desktop`)：原生 wgpu + winit
 - **Web 端** (`vw-web`)：WebAssembly，通过 `wasm-pack` 编译
 - **Android 端** (`vw-android`)：基于 `android-activity` + `cargo-apk`
+- **CLI 端** (`vw-cli`)：纯逻辑命令行入口，零渲染依赖
 
 项目内所有注释、文档、日志、UI 文案均使用**中文**。
 
@@ -81,6 +82,8 @@ voxel-world/
 │   └── vw-android/
 │       ├── src/lib.rs          # android_main() 入口（cdylib）
 │       └── .cargo/config.toml  # Android linker 配置
+│   └── vw-cli/
+│       └── src/main.rs         # 纯逻辑 CLI 入口（世界生成、raycast、重力验证）
 ├── experiments/
 │   └── chunk-meshing/          # Greedy Meshing 独立验证程序
 ├── scripts/
@@ -143,6 +146,21 @@ adb -s <device> shell am start -n "rust.vw_android/android.app.NativeActivity"
 
 > `run-android.bat` 中硬编码了设备 IP `192.168.31.17`，使用前需确认 adb 已连接对应设备。
 
+### CLI 端
+
+```bash
+# 编译
+cargo build --package vw-cli
+
+# 运行（示例）
+cargo run --package vw-cli -- generate flat
+cargo run --package vw-cli -- generate nature
+cargo run --package vw-cli -- raycast 0 12 0 1 -0.5 1
+cargo run --package vw-cli -- place 0 10 0 stone
+cargo run --package vw-cli -- break 0 10 0
+cargo run --package vw-cli -- gravity
+```
+
 ### 通用测试
 
 ```bash
@@ -154,6 +172,7 @@ cargo test --package vw-core
 cargo test --package vw-mesh
 cargo test --package vw-game
 cargo test --package vw-app
+cargo test --package vw-cli
 ```
 
 ---
@@ -161,7 +180,7 @@ cargo test --package vw-app
 ## Crate 依赖关系
 
 ```
-vw-core          ← 最底层，零外部依赖（仅标准库）
+vw-core          ← 最底层，零外部依赖（仅标准库），含 Camera
   ↑
 vw-mesh          ← 依赖 vw-core
   ↑
@@ -169,14 +188,16 @@ vw-render-api    ← 依赖 vw-mesh
   ↑
 vw-render-wgpu   ← 依赖 vw-render-api, vw-core, vw-mesh
   ↑
-vw-game          ← 依赖 vw-core, vw-mesh, vw-render-api
+vw-game          ← 纯逻辑层，依赖 vw-core, vw-mesh（零渲染依赖）
   ↑
 vw-app           ← 依赖 vw-game, vw-render-wgpu, vw-render-api, vw-core
   ↑
-vw-desktop / vw-web / vw-android  ← 仅依赖 vw-app
+vw-desktop / vw-web / vw-android / vw-cli  ← 仅依赖 vw-app（CLI 仅依赖 vw-game, vw-core）
 ```
 
 > **原则**：上层 crate 禁止跳过抽象直接依赖下层实现。例如游戏逻辑在 `vw-game` 中，不直接引用 `wgpu` 或 `winit`。
+>
+> `vw-game` 已彻底脱离 `vw-render-api`，`Camera` 已下移至 `vw-core`，`ChunkState` 的渲染字段（`mesh_data`/`transform`/`render_handle`）已全部上移至 `vw-app` 独立管理。`vw-cli` 作为纯逻辑入口，仅依赖 `vw-core` + `vw-game`。
 
 ---
 
