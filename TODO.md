@@ -1,23 +1,24 @@
 # 开发待办
 - [ ] 方块动态: 挖掘, 放置, 重力方块坠落
-- [ ] 日夜循环默认不自动步进时间，可配置变量开启步进，拖拽条拉动 0-24 小时
 
 - [ ] 测试三端资源路径一致性问题.
 - [ ] android触控需要适配, 看vox-sandbox, 抄它的操作区布局.
 - [ ] web端需要deploy.sh部署到云端, 所以可能要升级为vite或者就是把dist给集中起来隔离, 但是deploy.sh直接上传dist
 - [ ] 信息全量中文化: 注释, 提示信息等
-- settings内容需要参考vox-sandbox做成分tab页
 
 
-## 进行中 / 待办 ⏳
-- [ ] 多层噪声地形（Perlin/Simplex + fbm octave 叠加）
-  - 当前是 4 个固定三角函数波，地形有规律波浪感
-  - 需要：frequency/lacunarity/persistence/octave 参数化
-  - 参考 vox-sandbox 的 `noise()` 多层叠加逻辑
+## 已完成(倒序) ✅
+- [x] 多层噪声地形（Simplex + fbm octave 叠加）
+  - 自研 2D Simplex 噪声（零外部依赖）
+  - frequency / lacunarity / persistence / octaves / seed / amplitude 参数化
+  - Settings "世界"Tab 可实时调整并应用重生成
+- [x] settings内容需要滑动布局
 
 
 
 ## 已完成(倒序) ✅
+- [ ] settings内容需要参考vox-sandbox做成分tab页
+- [x] 日夜循环默认不自动步进时间，可配置变量开启步进，拖拽条拉动 0-24 小时
 - [x] settings内容需要滑动布局
 - [x] 方块渲染大小可配置
 - [x] 交互距离配置与动态调整拖拽条

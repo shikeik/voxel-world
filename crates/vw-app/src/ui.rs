@@ -293,6 +293,51 @@ fn world_tab(ui: &mut egui::Ui, game_state: &mut GameState, renderer: &mut WgpuR
     });
 
     ui.add_space(8.0);
+    ui.separator();
+    ui.label(egui::RichText::new("地形噪声:").color(egui::Color32::WHITE));
+
+    let noise = &mut game_state.config.terrain_noise;
+    ui.horizontal(|ui| {
+        ui.label("频率:");
+        ui.add(
+            egui::Slider::new(&mut noise.frequency, 0.001..=0.1)
+                .logarithmic(true)
+                .text(""),
+        );
+    });
+    ui.horizontal(|ui| {
+        ui.label("倍频:");
+        ui.add(egui::Slider::new(&mut noise.lacunarity, 1.5..=3.0).text(""));
+    });
+    ui.horizontal(|ui| {
+        ui.label("衰减:");
+        ui.add(egui::Slider::new(&mut noise.persistence, 0.1..=0.9).text(""));
+    });
+    ui.horizontal(|ui| {
+        ui.label("层数:");
+        ui.add(
+            egui::Slider::new(&mut noise.octaves, 1..=8)
+                .step_by(1.0)
+                .text("octaves"),
+        );
+    });
+    ui.horizontal(|ui| {
+        ui.label("振幅:");
+        ui.add(egui::Slider::new(&mut noise.amplitude, 0.5..=2.0).text(""));
+    });
+    ui.horizontal(|ui| {
+        ui.label("种子:");
+        ui.add(
+            egui::Slider::new(&mut noise.seed, 0..=10_000)
+                .step_by(1.0)
+                .text(""),
+        );
+        if ui.button("🎲").clicked() {
+            noise.seed = rand::random::<u32>() % 10_001;
+        }
+    });
+
+    ui.add_space(8.0);
     if ui.button("应用并重生成").clicked() {
         game_state.start_regenerate(game_state.world_type);
         renderer.clear_chunk_meshes();

@@ -8,6 +8,7 @@
 //! - 添加 Chunk 脏标记以支持增量更新
 
 pub mod config;
+pub mod noise;
 pub mod trace_log;
 
 pub use config::CHUNK_SIZE;
@@ -66,14 +67,12 @@ pub enum WorldType {
     Nature,
 }
 
-/// vox-sandbox 地形噪声（移植到 Rust）。
-/// 返回一个 [0, 1] 范围内的值，表示相对地形高度。
-fn terrain_noise(x: f32, z: f32) -> f32 {
+/// 旧版三角函数地形噪声（保留作 fallback）。
+fn legacy_terrain_noise(x: f32, z: f32) -> f32 {
     let n = (x * 0.05).sin() * 20.0
         + (z * 0.05).cos() * 20.0
         + (x * 0.01 + z * 0.01).sin() * 50.0
         + (x * 0.03 - z * 0.02).cos() * 15.0;
-    // 从理论范围 [-105, 105] 归一化到 [0, 1]
     ((n + 105.0) / 210.0).clamp(0.0, 1.0)
 }
 
@@ -138,7 +137,7 @@ impl Chunk {
         self.data.iter().filter(|&&b| b != BlockId::AIR).count()
     }
 
-    /// 使用 vox-sandbox 噪声 + MC 风格分层生成地形。
+    /// 使用 Simplex + fbm 噪声 + MC 风格分层生成地形。
     ///
     /// 分层（自底向上）：
     ///   y == 0          → BEDROCK
@@ -151,6 +150,7 @@ impl Chunk {
         world_type: WorldType,
         max_terrain_height: i32,
         world_height_blocks: i32,
+        noise_config: &noise::TerrainNoiseConfig,
     ) {
         let base_y = self.cy * CHUNK_SIZE as i32;
         for z in 0..CHUNK_SIZE {
@@ -176,7 +176,12 @@ impl Chunk {
                         }
                     }
                     WorldType::Nature => {
-                        let h = terrain_noise(wx as f32, wz as f32) * max_terrain_height as f32;
+                        let h = if noise_config.octaves == 0 {
+                            legacy_terrain_noise(wx as f32, wz as f32) * max_terrain_height as f32
+                        } else {
+                            noise::terrain_height_factor(wx as f32, wz as f32, noise_config)
+                                * max_terrain_height as f32
+                        };
                         // 按世界高度硬截断：世界顶部上方不能存在任何方块
                         let h = h.max(1.0).min((world_height_blocks - 1) as f32).round() as i32;
                         for y in 0..CHUNK_SIZE {
@@ -305,7 +310,7 @@ mod tests {
     #[test]
     fn flat_terrain_layering() {
         let mut chunk = Chunk::new(0, 0, 0);
-        chunk.generate_terrain(WorldType::Flat, 192, 256);
+        chunk.generate_terrain(WorldType::Flat, 192, 256, &noise::TerrainNoiseConfig::default());
         // y=0 基岩
         assert_eq!(chunk.get(0, 0, 0), BlockId::BEDROCK);
         // y=1 石头
@@ -329,6 +334,7 @@ mod tests {
                         WorldType::Nature,
                         MAX_TERRAIN_HEIGHT,
                         WORLD_HEIGHT_BLOCKS,
+                        &noise::TerrainNoiseConfig::default(),
                     );
                     for z in 0..CHUNK_SIZE {
                         for x in 0..CHUNK_SIZE {
@@ -355,7 +361,7 @@ mod tests {
     #[test]
     fn nature_terrain_has_bedrock() {
         let mut chunk = Chunk::new(0, 0, 0);
-        chunk.generate_terrain(WorldType::Nature, 192, 256);
+        chunk.generate_terrain(WorldType::Nature, 192, 256, &noise::TerrainNoiseConfig::default());
         // y=0 必须是基岩
         assert_eq!(chunk.get(0, 0, 0), BlockId::BEDROCK);
     }

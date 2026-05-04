@@ -4,7 +4,7 @@
 //! 不依赖任何渲染引擎。
 
 use std::collections::HashSet;
-use vw_core::{Chunk, WorldType};
+use vw_core::{noise::TerrainNoiseConfig, Chunk, WorldType};
 use vw_render_api::{Camera, ChunkHandle, MeshData, Transform};
 
 pub mod camera;
@@ -142,6 +142,8 @@ pub struct GameConfig {
     pub window_mode: WindowMode,
     /// 独占全屏时使用的分辨率 (width, height, refresh_rate_millihertz)
     pub exclusive_video_mode: Option<(u32, u32, u32)>,
+    /// 地形噪声生成参数
+    pub terrain_noise: TerrainNoiseConfig,
 }
 
 impl Default for GameConfig {
@@ -163,6 +165,7 @@ impl Default for GameConfig {
             block_render_scale: 5.0,
             window_mode: WindowMode::Windowed,
             exclusive_video_mode: None,
+            terrain_noise: TerrainNoiseConfig::default(),
         }
     }
 }

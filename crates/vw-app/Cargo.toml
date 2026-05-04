@@ -17,6 +17,7 @@ winit = "0.30"
 wgpu = "24"
 glam = "0.29"
 log = "0.4"
+rand = "0.8"
 web-time = "1.1"
 
 egui = "0.31"

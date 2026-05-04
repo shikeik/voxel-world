@@ -47,6 +47,7 @@ impl WorldGenerator {
             world_type,
             config.max_terrain_height,
             config.world_height_blocks,
+            &config.terrain_noise,
         );
 
         let total_chunks = (world_cx * world_cy * world_cz) as usize;
@@ -78,6 +79,7 @@ impl WorldGenerator {
             world_type,
             config.max_terrain_height,
             config.world_height_blocks,
+            &config.terrain_noise,
         );
 
         self.regen_state = Some(RegenState {
@@ -152,6 +154,7 @@ fn build_chunk_grid(
     world_type: WorldType,
     max_terrain_height: i32,
     world_height_blocks: i32,
+    noise_config: &vw_core::noise::TerrainNoiseConfig,
 ) -> Vec<Vec<Vec<Chunk>>> {
     let mut chunk_grid = Vec::with_capacity(world_cy as usize);
     for cy in 0..world_cy {
@@ -160,7 +163,7 @@ fn build_chunk_grid(
             let mut row = Vec::with_capacity(world_cx as usize);
             for cx in 0..world_cx {
                 let mut chunk = Chunk::new(cx, cy, cz);
-                chunk.generate_terrain(world_type, max_terrain_height, world_height_blocks);
+                chunk.generate_terrain(world_type, max_terrain_height, world_height_blocks, noise_config);
                 row.push(chunk);
             }
             z_layer.push(row);
