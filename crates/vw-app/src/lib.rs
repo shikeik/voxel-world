@@ -407,12 +407,16 @@ impl ApplicationHandler for App {
                             if let Some(game_state) = &mut self.game_state {
                                 game_state.cursor_locked = true;
                             }
-                            if self.input_manager.is_touch_claimed(touch.id) {
+                            // 修复：先判断是否在 UI 区域（排除摇杆），再检查 is_touch_claimed。
+                            // 因为 on_window_event 会无条件设置 look_touch，如果先检查
+                            // is_touch_claimed 则永远走不到 clear_look_touch 的分支。
+                            if !self.input_manager.joystick().is_active()
+                                && (response.consumed || in_ui)
+                            {
+                                self.input_manager.clear_look_touch();
                                 return;
                             }
-                            if response.consumed || in_ui {
-                                // 按在 UI 上，清除 look_touch 避免后续滑屏冲突
-                                self.input_manager.clear_look_touch();
+                            if self.input_manager.is_touch_claimed(touch.id) {
                                 return;
                             }
                         }
