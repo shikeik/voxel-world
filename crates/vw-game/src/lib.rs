@@ -414,7 +414,15 @@ impl GameState {
         Some(chunk.chunk.get(lx, ly, lz))
     }
 
-    /// 对指定列应用重力：受重力影响的方块下落到最近的实体方块上方。
+    /// 对指定列应用重力：受重力影响的方块（SOIL/SAND）下落到最近的实体方块上方。
+    ///
+    /// ## 算法思路
+    ///
+    /// 从底向上扫描一列方块，维护 `write_y`（下一个可写入位置）：
+    /// - 遇到空气：跳过，不占用写入位置
+    /// - 遇到受重力方块（SOIL/SAND）：堆积到 `write_y`，然后 `write_y += 1`
+    /// - 遇到不受重力方块（STONE/BEDROCK 等）：固定在原地，`write_y = wy + 1`，
+    ///   后续重力方块只能堆积在该支撑方块上方
     fn apply_gravity_to_column(&mut self, wx: i32, wz: i32) {
         let world_height = self.config.world_height_blocks;
         let column: Vec<BlockId> = (0..world_height)
@@ -422,22 +430,25 @@ impl GameState {
             .collect();
 
         let mut new_column = vec![BlockId::AIR; world_height as usize];
-        let mut write_y = 0usize;
+        let mut write_y = 0usize; // 下一个重力方块可以下落到的高度
 
         for wy in 0..world_height as usize {
             let block = column[wy];
             if block == BlockId::AIR {
-                continue;
+                continue; // 空气不占空间
             }
             if Self::is_gravity_affected(block) {
+                // 重力方块：下落到当前最低可堆积位置
                 new_column[write_y] = block;
                 write_y += 1;
             } else {
+                // 实体支撑方块：固定在原地，后续方块只能从它上方开始堆积
                 new_column[wy] = block;
                 write_y = wy + 1;
             }
         }
 
+        // 只写回发生变化的方块，减少 dirty chunk 标记
         for wy in 0..world_height {
             let old = column[wy as usize];
             let new = new_column[wy as usize];
@@ -516,7 +527,10 @@ impl GameState {
     pub fn compass(&self) -> &'static str {
         const DIRS: [&str; 8] = ["南", "西南", "西", "西北", "北", "东北", "东", "东南"];
         let deg = self.yaw().to_degrees();
-        let idx = (((-deg + 180.0 + 360.0) % 360.0) / 45.0).round() as usize % 8;
+        // 将 yaw 转换为 0~360 的罗盘角度，然后映射到 8 个方向扇区
+        let normalized = (-deg + 180.0 + 360.0) % 360.0; // 0~360
+        let sector = (normalized / 45.0).round() as usize; // 0~8
+        let idx = sector % 8; // 处理 360° 与 0° 重叠
         DIRS[idx]
     }
 

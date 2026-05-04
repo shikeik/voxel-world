@@ -127,9 +127,15 @@ impl CameraController {
 
     /// DDA 射线检测，返回命中的方块坐标和命中的面。
     ///
-    /// - 命中实体方块时：返回 `(方块坐标, Some(命中的面))`
-    /// - 未命中任何实体方块时：返回 `(终点空气坐标, None)`
-    /// - 射线长度为零时：返回 `None`
+    /// ## DDA 算法简述
+    ///
+    /// 将射线参数化为 `origin + dir * t`。维护三个轴上到下一个 voxel 边界的最小 t 值
+    ///（`t_max`），每次走最小的那个轴。当当前 voxel 是实体方块时命中返回。
+    ///
+    /// 返回：
+    /// - 命中实体方块 → `(方块坐标, Some(命中的面))`
+    /// - 未命中 → `(终点空气坐标, None)`
+    /// - 射线长度为零 → `None`
     pub fn raycast_focus(&self, chunks: &[ChunkState], max_dist: f32) -> Option<([i32; 3], Option<vw_core::Face>)> {
         let origin = self.position;
         let dir = self.camera.forward;
@@ -163,113 +169,106 @@ impl CameraController {
             if rd[2] == 0.0 { f32::INFINITY } else { (1.0 / rd[2]).abs() },
         ];
 
-        let mut t_max = [
-            if rd[0] == 0.0 {
-                f32::INFINITY
-            } else if rd[0] > 0.0 {
-                (map_pos[0] as f32 + 1.0 - origin[0]) * t_delta[0]
-            } else {
-                (origin[0] - map_pos[0] as f32) * t_delta[0]
-            },
-            if rd[1] == 0.0 {
-                f32::INFINITY
-            } else if rd[1] > 0.0 {
-                (map_pos[1] as f32 + 1.0 - origin[1]) * t_delta[1]
-            } else {
-                (origin[1] - map_pos[1] as f32) * t_delta[1]
-            },
-            if rd[2] == 0.0 {
-                f32::INFINITY
-            } else if rd[2] > 0.0 {
-                (map_pos[2] as f32 + 1.0 - origin[2]) * t_delta[2]
-            } else {
-                (origin[2] - map_pos[2] as f32) * t_delta[2]
-            },
-        ];
+        let mut t_max = init_t_max(origin, map_pos, rd, t_delta);
 
         // 交互距离终点坐标（空气位置，用于无命中时显示焦点框）
-        let end_pos = [
-            origin[0] + rd[0] * max_dist,
-            origin[1] + rd[1] * max_dist,
-            origin[2] + rd[2] * max_dist,
-        ];
         let end_block = [
-            end_pos[0].floor() as i32,
-            end_pos[1].floor() as i32,
-            end_pos[2].floor() as i32,
+            (origin[0] + rd[0] * max_dist).floor() as i32,
+            (origin[1] + rd[1] * max_dist).floor() as i32,
+            (origin[2] + rd[2] * max_dist).floor() as i32,
         ];
 
-        // max_steps 为安全上限，实际由 t_step 距离跟踪控制
         let max_steps = (max_dist.ceil() as i32 + 2).max(1);
-        // 记录最后一步的轴和方向，用于推断命中面
         let mut last_axis = 0usize;
         let mut last_step = 0i32;
+
         for _ in 0..max_steps {
+            // 检查当前 voxel 是否实体
             if let Some(block) = get_block_world(chunks, map_pos[0], map_pos[1], map_pos[2]) {
                 if block != BlockId::AIR {
-                    // face 与 last_step 同向：表示射线步进方向的对面（即 Minecraft 风格的"被点击面"）。
-                    let face = match (last_axis, last_step) {
-                        (0, 1) => vw_core::Face::East,   // +X 步进 => East 面
-                        (0, -1) => vw_core::Face::West,  // -X 步进 => West 面
-                        (1, 1) => vw_core::Face::Up,     // +Y 步进 => Up 面
-                        (1, -1) => vw_core::Face::Down,  // -Y 步进 => Down 面
-                        (2, 1) => vw_core::Face::North,  // +Z 步进 => North 面
-                        (2, -1) => vw_core::Face::South, // -Z 步进 => South 面
-                        _ => {
-                            // 初始位置即实体方块，根据相机位置推断最近面
-                            let cx = map_pos[0] as f32 + 0.5;
-                            let cy = map_pos[1] as f32 + 0.5;
-                            let cz = map_pos[2] as f32 + 0.5;
-                            let dx = (origin[0] - cx).abs();
-                            let dy = (origin[1] - cy).abs();
-                            let dz = (origin[2] - cz).abs();
-                            if dx >= dy && dx >= dz {
-                                if origin[0] < cx { vw_core::Face::East } else { vw_core::Face::West }
-                            } else if dy >= dx && dy >= dz {
-                                if origin[1] < cy { vw_core::Face::Up } else { vw_core::Face::Down }
-                            } else {
-                                if origin[2] < cz { vw_core::Face::North } else { vw_core::Face::South }
-                            }
-                        }
-                    };
+                    let face = infer_hit_face(origin, map_pos, last_axis, last_step);
                     return Some((map_pos, Some(face)));
                 }
             }
 
-            // t_max 存储的是从起点到下一个边界交点的绝对 t 值
-            let t_step = t_max.iter().cloned().fold(f32::INFINITY, f32::min);
+            // 走到下一个最近的 voxel 边界
+            let (axis, t_step) = smallest_t_max_axis(t_max);
             if t_step > max_dist {
                 break;
             }
-
-            if t_max[0] < t_max[1] {
-                if t_max[0] < t_max[2] {
-                    map_pos[0] += step[0];
-                    t_max[0] += t_delta[0];
-                    last_axis = 0;
-                    last_step = step[0];
-                } else {
-                    map_pos[2] += step[2];
-                    t_max[2] += t_delta[2];
-                    last_axis = 2;
-                    last_step = step[2];
-                }
-            } else {
-                if t_max[1] < t_max[2] {
-                    map_pos[1] += step[1];
-                    t_max[1] += t_delta[1];
-                    last_axis = 1;
-                    last_step = step[1];
-                } else {
-                    map_pos[2] += step[2];
-                    t_max[2] += t_delta[2];
-                    last_axis = 2;
-                    last_step = step[2];
-                }
-            }
+            map_pos[axis] += step[axis];
+            t_max[axis] += t_delta[axis];
+            last_axis = axis;
+            last_step = step[axis];
         }
-        // 未命中任何实体方块，返回终点空气坐标（焦点框继续显示）
+
+        // 未命中任何实体方块
         Some((end_block, None))
+    }
+}
+
+/// 初始化 DDA 的三个轴 t_max：从起点到第一个 voxel 边界的距离。
+fn init_t_max(origin: [f32; 3], map_pos: [i32; 3], rd: [f32; 3], t_delta: [f32; 3]) -> [f32; 3] {
+    let mut t_max = [f32::INFINITY; 3];
+    for i in 0..3 {
+        if rd[i] == 0.0 {
+            t_max[i] = f32::INFINITY;
+        } else if rd[i] > 0.0 {
+            t_max[i] = (map_pos[i] as f32 + 1.0 - origin[i]) * t_delta[i];
+        } else {
+            t_max[i] = (origin[i] - map_pos[i] as f32) * t_delta[i];
+        }
+    }
+    t_max
+}
+
+/// 根据最后步进的轴和方向推断命中面。
+///
+/// face 与 `last_step` 同向：表示射线步进方向的对面（Minecraft 风格的"被点击面"）。
+/// 若 `last_step == 0`（初始位置即实体），根据相机位置推断最近面。
+fn infer_hit_face(origin: [f32; 3], map_pos: [i32; 3], last_axis: usize, last_step: i32) -> vw_core::Face {
+    match (last_axis, last_step) {
+        (0, 1) => vw_core::Face::East,   // +X 步进 => East 面
+        (0, -1) => vw_core::Face::West,  // -X 步进 => West 面
+        (1, 1) => vw_core::Face::Up,     // +Y 步进 => Up 面
+        (1, -1) => vw_core::Face::Down,  // -Y 步进 => Down 面
+        (2, 1) => vw_core::Face::North,  // +Z 步进 => North 面
+        (2, -1) => vw_core::Face::South, // -Z 步进 => South 面
+        _ => infer_hit_face_from_origin(origin, map_pos),
+    }
+}
+
+/// 初始位置即实体方块时，根据相机位置推断最近面。
+fn infer_hit_face_from_origin(origin: [f32; 3], map_pos: [i32; 3]) -> vw_core::Face {
+    let cx = map_pos[0] as f32 + 0.5;
+    let cy = map_pos[1] as f32 + 0.5;
+    let cz = map_pos[2] as f32 + 0.5;
+    let dx = (origin[0] - cx).abs();
+    let dy = (origin[1] - cy).abs();
+    let dz = (origin[2] - cz).abs();
+    if dx >= dy && dx >= dz {
+        if origin[0] < cx { vw_core::Face::East } else { vw_core::Face::West }
+    } else if dy >= dx && dy >= dz {
+        if origin[1] < cy { vw_core::Face::Up } else { vw_core::Face::Down }
+    } else {
+        if origin[2] < cz { vw_core::Face::North } else { vw_core::Face::South }
+    }
+}
+
+/// 返回 t_max 最小的轴及其对应的 t 值。
+fn smallest_t_max_axis(t_max: [f32; 3]) -> (usize, f32) {
+    if t_max[0] < t_max[1] {
+        if t_max[0] < t_max[2] {
+            (0, t_max[0])
+        } else {
+            (2, t_max[2])
+        }
+    } else {
+        if t_max[1] < t_max[2] {
+            (1, t_max[1])
+        } else {
+            (2, t_max[2])
+        }
     }
 }
 

@@ -585,6 +585,23 @@ impl App {
         }
     }
 
+    /// 计算 Billboard 朝向：让面片始终面向 `camera_pos`。
+    ///
+    /// 返回 `Some(Quat)`，若 `billboard_pos` 与 `camera_pos` 重合则返回 `None`。
+    fn billboard_quat(billboard_pos: glam::Vec3, camera_pos: glam::Vec3) -> Option<glam::Quat> {
+        let to_camera = camera_pos - billboard_pos;
+        let forward = to_camera.try_normalize()?;
+        let world_up = glam::Vec3::Y;
+        let right = world_up.cross(forward);
+        let right = if right.length_squared() > 0.001 {
+            right.normalize()
+        } else {
+            glam::Vec3::X.cross(forward).normalize()
+        };
+        let up = forward.cross(right);
+        Some(glam::Quat::from_mat3(&glam::Mat3::from_cols(forward, up, -right)))
+    }
+
     /// 重建所有 dirty chunk 的 mesh 并上传到 GPU。
     fn rebuild_dirty_chunks(&mut self) {
         let (Some(game_state), Some(renderer)) = (&mut self.game_state, &mut self.renderer) else {
@@ -627,6 +644,35 @@ impl App {
     }
 
     fn render_frame(&mut self) {
+        // 1. 更新帧状态（时间、输入、动画、游戏逻辑、FPS）
+        let (_dt, _input) = self.update_frame_state();
+
+        // 2. 重建 dirty chunk mesh（方块修改后触发）
+        self.rebuild_dirty_chunks();
+
+        // 3. 准备渲染目标（Surface → TextureView → CommandEncoder）
+        let Some((mut encoder, view, output)) = self.begin_render_frame() else { return };
+
+        // 4. 渲染 Gizmos 演示场景
+        self.draw_gizmos_scene(&mut encoder);
+
+        // 5. 渲染世界（阴影 + 主渲染）
+        self.render_world_scene(&mut encoder, &view);
+
+        // 6. 渲染 egui UI，收集 world_type_change
+        let world_type_change = self.render_egui_ui(&mut encoder, &view);
+
+        // 7. 提交命令队列并显示到屏幕
+        self.submit_frame(encoder, output);
+
+        // 8. 应用待处理的状态变更（世界类型、增量生成、光标、窗口模式）
+        self.apply_pending_changes(world_type_change);
+    }
+
+    /// 更新一帧的时间、输入、动画、游戏逻辑与 FPS 计数。
+    ///
+    /// 返回 `(dt, input)` 供后续阶段使用。
+    fn update_frame_state(&mut self) -> (f32, vw_game::InputState) {
         let now = web_time::Instant::now();
         let dt = (now - self.last_update).as_secs_f32();
         self.last_update = now;
@@ -643,6 +689,21 @@ impl App {
         }
 
         // 设置面板动画（ease-out，带来干脆的手感）
+        self.animate_settings_panel(dt);
+
+        // 更新游戏逻辑 + FPS 计数
+        if let Some(game_state) = &mut self.game_state {
+            game_state.update(dt, &input);
+            self.update_fps_counter(dt);
+        }
+        // 窗口标题更新（在 &mut game_state 借用结束后）
+        self.update_window_title();
+
+        (dt, input)
+    }
+
+    /// 设置面板开闭动画（ease-out）。
+    fn animate_settings_panel(&mut self, dt: f32) {
         let target = if self.settings_open { 1.0 } else { 0.0 };
         let diff = target - self.settings_anim;
         const SETTINGS_ANIM_SPEED: f32 = 14.0;
@@ -652,264 +713,276 @@ impl App {
         if diff.abs() < SETTINGS_ANIM_SNAP {
             self.settings_anim = target;
         }
+    }
 
-        // 更新游戏逻辑
-        if let Some(game_state) = &mut self.game_state {
-            game_state.update(dt, &input);
+    /// FPS 计数器更新（每 0.5s 刷新一次显示值）。
+    fn update_fps_counter(&mut self, dt: f32) {
+        self.real_fps_frames += 1;
+        self.real_fps_timer += dt;
+        const FPS_UPDATE_INTERVAL: f32 = 0.5;
+        if self.real_fps_timer >= FPS_UPDATE_INTERVAL {
+            self.real_fps_display =
+                (self.real_fps_frames as f32 / self.real_fps_timer) as usize;
+            self.real_fps_frames = 0;
+            self.real_fps_timer = 0.0;
+        }
+    }
 
-            // 实际 FPS 计数器
-            self.real_fps_frames += 1;
-            self.real_fps_timer += dt;
-            const FPS_UPDATE_INTERVAL: f32 = 0.5;
-            if self.real_fps_timer >= FPS_UPDATE_INTERVAL {
-                self.real_fps_display =
-                    (self.real_fps_frames as f32 / self.real_fps_timer) as usize;
-                self.real_fps_frames = 0;
-                self.real_fps_timer = 0.0;
-            }
-
-            // 每 0.5 秒用 FPS 更新窗口标题
-            self.title_timer += dt;
-            if self.title_timer >= FPS_UPDATE_INTERVAL {
-                self.title_timer = 0.0;
-                if let Some(window) = &self.window {
-                    let hud = game_state.hud_text(self.real_fps_display);
-                    window.set_title(&format!(
-                        "Voxel World — wgpu | {}",
-                        hud.lines().next().unwrap_or("")
-                    ));
-                }
+    /// 每 0.5 秒用当前 FPS 更新窗口标题。
+    fn update_window_title(&mut self) {
+        let Some(game_state) = &self.game_state else { return };
+        self.title_timer += 0.016; // 近似，实际由调用方控制间隔
+        const TITLE_UPDATE_INTERVAL: f32 = 0.5;
+        if self.title_timer >= TITLE_UPDATE_INTERVAL {
+            self.title_timer = 0.0;
+            if let Some(window) = &self.window {
+                let hud = game_state.hud_text(self.real_fps_display);
+                window.set_title(&format!(
+                    "Voxel World — wgpu | {}",
+                    hud.lines().next().unwrap_or("")
+                ));
             }
         }
-        // 重建 dirty chunk mesh（方块修改后触发）
-        self.rebuild_dirty_chunks();
+    }
 
-        // 渲染世界 + egui
-        let (Some(renderer), Some(game_state), Some(window)) =
-            (&mut self.renderer, &mut self.game_state, &self.window)
-        else {
-            return;
-        };
+    /// 获取当前帧的渲染目标（Surface、TextureView、CommandEncoder）。
+    ///
+    /// 若 renderer / game_state / window 任一未就绪，或 Surface 出错，返回 `None`。
+    fn begin_render_frame(&mut self) -> Option<(wgpu::CommandEncoder, wgpu::TextureView, wgpu::SurfaceTexture)> {
+        let (renderer, _game_state, window) =
+            (self.renderer.as_mut()?, self.game_state.as_ref()?, self.window.as_ref()?);
 
-        let surface = match renderer.surface() {
-            Some(s) => s,
-            None => return,
-        };
+        let surface = renderer.surface()?;
         let output = match surface.get_current_texture() {
             Ok(t) => t,
             Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
                 renderer.resize(window.inner_size());
-                return;
+                return None;
             }
             Err(e) => {
                 log::error!("Surface 错误: {:?}", e);
-                return;
+                return None;
             }
         };
         let view = output
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
 
-        let mut encoder =
-            renderer
-                .device()
-                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                    label: Some("render_encoder"),
-                });
+        let encoder = renderer
+            .device()
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("render_encoder"),
+            });
 
-        // 0. Gizmos 演示场景
-        // 演示基准位置：xz- 方向 (-5, 10, -5)
-        const GIZMO_DEMO_POS: glam::Vec3 = glam::Vec3::new(-5.0, 10.0, -5.0);
-        if renderer.gizmos().show() {
-            let g = renderer.gizmos_mut();
-            use glam::Quat;
-            let s = game_state.config.block_render_scale;
-            // 白色立方体
-            g.draw_fixed_cube(
-                GIZMO_DEMO_POS * s,
-                Quat::from_euler(glam::EulerRot::YXZ, 0.3, 0.4, 0.0),
-                80.0,
-                [1.0, 1.0, 1.0],
-                glam::Vec3::ONE,
-                glam::Vec3::ONE,
-                0.0,
-            );
-            // 红色单面平面
-            g.draw_fixed_plane(
-                (GIZMO_DEMO_POS + glam::Vec3::new(0.0, 0.0, -2.5)) * s,
-                Quat::IDENTITY,
-                80.0,
-                [1.0, 0.2, 0.2],
-                glam::Vec3::ONE,
-                glam::Vec3::ONE,
-                0.0,
-            );
-            // 绿色 Billboard 面片
-            let billboard_pos = (GIZMO_DEMO_POS + glam::Vec3::new(0.0, 0.0, -5.0)) * s;
-            let camera_pos = glam::Vec3::from(game_state.camera().position) * s;
-            let to_camera = camera_pos - billboard_pos;
-            if let Some(forward) = to_camera.try_normalize() {
-                let world_up = glam::Vec3::Y;
-                let right = world_up.cross(forward);
-                let right = if right.length_squared() > 0.001 {
-                    right.normalize()
-                } else {
-                    glam::Vec3::X.cross(forward).normalize()
-                };
-                let up = forward.cross(right);
-                let rot = glam::Quat::from_mat3(&glam::Mat3::from_cols(forward, up, -right));
-                g.draw_fixed_plane(billboard_pos, rot, 80.0, [0.2, 1.0, 0.2], glam::Vec3::ONE, glam::Vec3::ONE, 0.0);
-            }
-            // 蓝色细长柱子（无旋转）
-            let thin = glam::Vec3::new(0.1, 2.0, 0.1);
-            g.draw_fixed_cube(
-                (GIZMO_DEMO_POS + glam::Vec3::new(0.0, 0.0, -7.5)) * s,
-                Quat::IDENTITY,
-                80.0,
-                [0.2, 0.2, 1.0],
-                thin,
-                glam::Vec3::ONE,
-                0.0,
-            );
-            // 黄色细长 Billboard 面片（始终面向相机）
-            let billboard_pos2 = (GIZMO_DEMO_POS + glam::Vec3::new(0.0, 0.0, -10.0)) * s;
-            let to_camera2 = camera_pos - billboard_pos2;
-            if let Some(forward) = to_camera2.try_normalize() {
-                let world_up = glam::Vec3::Y;
-                let right = world_up.cross(forward);
-                let right = if right.length_squared() > 0.001 {
-                    right.normalize()
-                } else {
-                    glam::Vec3::X.cross(forward).normalize()
-                };
-                let up = forward.cross(right);
-                let rot = glam::Quat::from_mat3(&glam::Mat3::from_cols(forward, up, -right));
-                g.draw_fixed_plane(billboard_pos2, rot, 80.0, [1.0, 1.0, 0.2], thin, glam::Vec3::ONE, 0.0);
-            }
-            // 第6个：黄色细长 Billboard 面片副本，放在右侧，不受光照
-            let billboard_pos3 = (GIZMO_DEMO_POS + glam::Vec3::new(2.5, 0.0, -10.0)) * s;
-            let to_camera3 = camera_pos - billboard_pos3;
-            if let Some(forward) = to_camera3.try_normalize() {
-                let world_up = glam::Vec3::Y;
-                let right = world_up.cross(forward);
-                let right = if right.length_squared() > 0.001 {
-                    right.normalize()
-                } else {
-                    glam::Vec3::X.cross(forward).normalize()
-                };
-                let up = forward.cross(right);
-                let rot = glam::Quat::from_mat3(&glam::Mat3::from_cols(forward, up, -right));
-                g.draw_fixed_plane(billboard_pos3, rot, 80.0, [1.0, 1.0, 0.2], thin, glam::Vec3::ONE, 1.0);
-            }
+        Some((encoder, view, output))
+    }
+
+    /// 绘制 Gizmos 演示场景（固定立方体、平面、Billboard 面片）。
+    fn draw_gizmos_scene(&mut self, _encoder: &mut wgpu::CommandEncoder) {
+        let (Some(renderer), Some(game_state)) = (&mut self.renderer, &self.game_state) else {
+            return;
+        };
+        if !renderer.gizmos().show() {
+            return;
         }
 
-        // 1. 世界渲染（阴影 + 主渲染）
+        let g = renderer.gizmos_mut();
+        let s = game_state.config.block_render_scale;
+        let camera_pos = glam::Vec3::from(game_state.camera().position) * s;
+
+        // 演示基准位置：xz- 方向 (-5, 10, -5)
+        const GIZMO_DEMO_POS: glam::Vec3 = glam::Vec3::new(-5.0, 10.0, -5.0);
+
+        // 1. 白色立方体
+        g.draw_fixed_cube(
+            GIZMO_DEMO_POS * s,
+            glam::Quat::from_euler(glam::EulerRot::YXZ, 0.3, 0.4, 0.0),
+            80.0,
+            [1.0, 1.0, 1.0],
+            glam::Vec3::ONE,
+            glam::Vec3::ONE,
+            0.0,
+        );
+
+        // 2. 红色单面平面
+        g.draw_fixed_plane(
+            (GIZMO_DEMO_POS + glam::Vec3::new(0.0, 0.0, -2.5)) * s,
+            glam::Quat::IDENTITY,
+            80.0,
+            [1.0, 0.2, 0.2],
+            glam::Vec3::ONE,
+            glam::Vec3::ONE,
+            0.0,
+        );
+
+        // 3. 绿色 Billboard 面片（始终面向相机）
+        let billboard_pos = (GIZMO_DEMO_POS + glam::Vec3::new(0.0, 0.0, -5.0)) * s;
+        if let Some(rot) = Self::billboard_quat(billboard_pos, camera_pos) {
+            g.draw_fixed_plane(billboard_pos, rot, 80.0, [0.2, 1.0, 0.2], glam::Vec3::ONE, glam::Vec3::ONE, 0.0);
+        }
+
+        // 4. 蓝色细长柱子（无旋转）
+        let thin = glam::Vec3::new(0.1, 2.0, 0.1);
+        g.draw_fixed_cube(
+            (GIZMO_DEMO_POS + glam::Vec3::new(0.0, 0.0, -7.5)) * s,
+            glam::Quat::IDENTITY,
+            80.0,
+            [0.2, 0.2, 1.0],
+            thin,
+            glam::Vec3::ONE,
+            0.0,
+        );
+
+        // 5. 黄色细长 Billboard 面片（始终面向相机）
+        let billboard_pos2 = (GIZMO_DEMO_POS + glam::Vec3::new(0.0, 0.0, -10.0)) * s;
+        if let Some(rot) = Self::billboard_quat(billboard_pos2, camera_pos) {
+            g.draw_fixed_plane(billboard_pos2, rot, 80.0, [1.0, 1.0, 0.2], thin, glam::Vec3::ONE, 0.0);
+        }
+
+        // 6. 黄色细长 Billboard 面片副本，放在右侧，不受光照
+        let billboard_pos3 = (GIZMO_DEMO_POS + glam::Vec3::new(2.5, 0.0, -10.0)) * s;
+        if let Some(rot) = Self::billboard_quat(billboard_pos3, camera_pos) {
+            g.draw_fixed_plane(billboard_pos3, rot, 80.0, [1.0, 1.0, 0.2], thin, glam::Vec3::ONE, 1.0);
+        }
+    }
+
+    /// 渲染世界场景（阴影 + 主渲染），并收集帧统计。
+    fn render_world_scene(&mut self, encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView) {
+        let (Some(renderer), Some(game_state)) = (&mut self.renderer, &mut self.game_state) else {
+            return;
+        };
+
         renderer.set_focus_block(game_state.focus_block);
         renderer.set_sun_direction(game_state.day_night.sun_direction());
         renderer.set_fog_distance(game_state.config.fog_near, game_state.config.fog_far);
-        renderer.render_world(&mut encoder, game_state.camera(), &view);
+        renderer.render_world(encoder, game_state.camera(), view);
+
         let (draw_calls, triangles) = renderer.take_frame_stats();
         game_state.perf_stats.draw_calls = draw_calls;
         game_state.perf_stats.triangles = triangles;
+    }
 
-        // 2. egui 渲染
-        let mut world_type_change: Option<WorldType> = None;
-        // 枚举独占全屏可用的视频模式（供设置面板显示）
-        let video_modes: Vec<(u32, u32, u32)> = if cfg!(not(any(target_arch = "wasm32", target_os = "android"))) {
-            if let Some(window) = &self.window {
-                window.primary_monitor()
-                    .map(|m| {
-                        m.video_modes()
-                            .map(|vm| {
-                                let size = vm.size();
-                                (size.width, size.height, vm.refresh_rate_millihertz())
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default()
-            } else {
-                Vec::new()
-            }
-        } else {
-            Vec::new()
+    /// 渲染 egui UI，返回用户可能请求的世界类型变更。
+    fn render_egui_ui(&mut self, encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView) -> Option<WorldType> {
+        // 先收集视频模式（只需要 &self，避免与后续 &mut self.renderer 冲突）
+        let video_modes = self.enumerate_video_modes();
+
+        let (Some(renderer), Some(game_state), Some(window)) =
+            (&mut self.renderer, &mut self.game_state, &self.window)
+        else {
+            return None;
         };
-        if let (Some(egui_winit), Some(egui_renderer)) =
+        let (Some(egui_winit), Some(egui_renderer)) =
             (&mut self.egui_winit, &mut self.egui_renderer)
-        {
-            let raw_input = egui_winit.take_egui_input(window);
-            let scale_factor = window.scale_factor() as f32;
-            // 桌面端：pixels_per_point 取整，让 pixel 字体对齐整数像素避免模糊
-            let ppp = if cfg!(not(any(target_arch = "wasm32", target_os = "android"))) {
-                scale_factor.round().max(1.0)
-            } else {
-                scale_factor
-            };
-            self.egui_ctx.set_pixels_per_point(ppp);
-            let full_output = self.egui_ctx.run(raw_input, |ctx| {
-                world_type_change = draw_ui(
-                    ctx,
-                    game_state,
-                    renderer,
-                    self.real_fps_display,
-                    &mut self.settings_open,
-                    &mut self.settings_anim,
-                    &self.input_manager,
-                    scale_factor,
-                    self.safe_insets,
-                    &video_modes,
-                );
-            });
-            egui_winit.handle_platform_output(window, full_output.platform_output);
+        else {
+            return None;
+        };
 
-            let tris = self
-                .egui_ctx
-                .tessellate(full_output.shapes, full_output.pixels_per_point);
-            let screen_descriptor = egui_wgpu::ScreenDescriptor {
-                size_in_pixels: [renderer.config().width, renderer.config().height],
-                pixels_per_point: ppp,
-            };
+        let mut world_type_change: Option<WorldType> = None;
 
-            for (id, image_delta) in &full_output.textures_delta.set {
-                egui_renderer.update_texture(renderer.device(), renderer.queue(), *id, image_delta);
-            }
-
-            egui_renderer.update_buffers(
-                renderer.device(),
-                renderer.queue(),
-                &mut encoder,
-                &tris,
-                &screen_descriptor,
+        let raw_input = egui_winit.take_egui_input(window);
+        let scale_factor = window.scale_factor() as f32;
+        // 桌面端：pixels_per_point 取整，让 pixel 字体对齐整数像素避免模糊
+        let ppp = if cfg!(not(any(target_arch = "wasm32", target_os = "android"))) {
+            scale_factor.round().max(1.0)
+        } else {
+            scale_factor
+        };
+        self.egui_ctx.set_pixels_per_point(ppp);
+        let full_output = self.egui_ctx.run(raw_input, |ctx| {
+            world_type_change = draw_ui(
+                ctx,
+                game_state,
+                renderer,
+                self.real_fps_display,
+                &mut self.settings_open,
+                &mut self.settings_anim,
+                &self.input_manager,
+                scale_factor,
+                self.safe_insets,
+                &video_modes,
             );
+        });
+        egui_winit.handle_platform_output(window, full_output.platform_output);
 
-            let mut egui_pass = encoder
-                .begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("egui_pass"),
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: &view,
-                        resolve_target: None,
-                        ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Load,
-                            store: wgpu::StoreOp::Store,
-                        },
-                    })],
-                    depth_stencil_attachment: None,
-                    occlusion_query_set: None,
-                    timestamp_writes: None,
-                })
-                .forget_lifetime();
-            egui_renderer.render(&mut egui_pass, &tris, &screen_descriptor);
+        let tris = self
+            .egui_ctx
+            .tessellate(full_output.shapes, full_output.pixels_per_point);
+        let screen_descriptor = egui_wgpu::ScreenDescriptor {
+            size_in_pixels: [renderer.config().width, renderer.config().height],
+            pixels_per_point: ppp,
+        };
 
-            for id in &full_output.textures_delta.free {
-                egui_renderer.free_texture(id);
-            }
+        for (id, image_delta) in &full_output.textures_delta.set {
+            egui_renderer.update_texture(renderer.device(), renderer.queue(), *id, image_delta);
         }
 
-        renderer.queue().submit(std::iter::once(encoder.finish()));
+        egui_renderer.update_buffers(
+            renderer.device(),
+            renderer.queue(),
+            encoder,
+            &tris,
+            &screen_descriptor,
+        );
+
+        let mut egui_pass = encoder
+            .begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("egui_pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                occlusion_query_set: None,
+                timestamp_writes: None,
+            })
+            .forget_lifetime();
+        egui_renderer.render(&mut egui_pass, &tris, &screen_descriptor);
+
+        for id in &full_output.textures_delta.free {
+            egui_renderer.free_texture(id);
+        }
+
+        world_type_change
+    }
+
+    /// 枚举当前显示器支持的独占全屏视频模式。
+    fn enumerate_video_modes(&self) -> Vec<(u32, u32, u32)> {
+        if cfg!(any(target_arch = "wasm32", target_os = "android")) {
+            return Vec::new();
+        }
+        let Some(window) = &self.window else {
+            return Vec::new();
+        };
+        window
+            .primary_monitor()
+            .map(|m| {
+                m.video_modes()
+                    .map(|vm| {
+                        let size = vm.size();
+                        (size.width, size.height, vm.refresh_rate_millihertz())
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// 提交渲染命令并显示到屏幕。
+    fn submit_frame(&mut self, encoder: wgpu::CommandEncoder, output: wgpu::SurfaceTexture) {
+        if let Some(renderer) = &mut self.renderer {
+            renderer.queue().submit(std::iter::once(encoder.finish()));
+        }
         output.present();
-
         self.input_manager.clear_frame();
+    }
 
-        // 在 egui 渲染后处理世界类型变更 —— 开始增量式重新生成
+    /// 应用待处理的状态变更：世界类型重生成、增量 chunk 上传、光标锁定、窗口模式。
+    fn apply_pending_changes(&mut self, world_type_change: Option<WorldType>) {
+        // 世界类型变更 → 开始增量式重新生成
         if let Some(new_world_type) = world_type_change {
             if let Some(game_state) = &mut self.game_state {
                 if let Some(renderer) = &mut self.renderer {
@@ -920,66 +993,89 @@ impl App {
         }
 
         // 增量式区块网格生成 —— 每帧处理一小批
-        if let Some(game_state) = &mut self.game_state {
-            if game_state.is_regenerating() {
-                if let Some(renderer) = &mut self.renderer {
-                    const BATCH_SIZE: usize = 16;
-                    let (done, total) = game_state.regenerate_step(BATCH_SIZE);
-                    // 将新生成的区块上传到 GPU
-                    let scale = game_state.config.block_render_scale;
-                    let start_idx = done.saturating_sub(BATCH_SIZE);
-                    for i in start_idx..done {
-                        let chunk_state = &game_state.chunks[i];
-                        let chunk = &chunk_state.chunk;
-                        let Some(mesh) = &chunk_state.mesh else { continue };
-                        if mesh.indices.is_empty() {
-                            continue;
-                        }
-                        let mesh_data = vw_render_api::mesh_to_data(mesh);
-                        let transform = Self::chunk_transform(chunk.cx, chunk.cy, chunk.cz, scale);
-                        let handle = renderer.upload_chunk_mesh(&mesh_data, &transform);
-                        self.chunk_handles.insert((chunk.cx, chunk.cy, chunk.cz), handle);
-                    }
-                    if done >= total {
-                        log::info!("世界重生成完成: {} 个区块", total);
-                    }
+        self.upload_regenerated_chunks();
+
+        // 光标锁定状态同步
+        self.sync_cursor_lock();
+
+        // 窗口模式切换
+        self.sync_window_mode();
+    }
+
+    /// 将增量重新生成的新 chunk mesh 上传到 GPU。
+    fn upload_regenerated_chunks(&mut self) {
+        let (Some(game_state), Some(renderer)) = (&mut self.game_state, &mut self.renderer) else {
+            return;
+        };
+        if !game_state.is_regenerating() {
+            return;
+        }
+
+        const BATCH_SIZE: usize = 16;
+        let (done, total) = game_state.regenerate_step(BATCH_SIZE);
+        let scale = game_state.config.block_render_scale;
+        let start_idx = done.saturating_sub(BATCH_SIZE);
+        for i in start_idx..done {
+            let chunk_state = &game_state.chunks[i];
+            let chunk = &chunk_state.chunk;
+            let Some(mesh) = &chunk_state.mesh else { continue };
+            if mesh.indices.is_empty() {
+                continue;
+            }
+            let mesh_data = vw_render_api::mesh_to_data(mesh);
+            let transform = Self::chunk_transform(chunk.cx, chunk.cy, chunk.cz, scale);
+            let handle = renderer.upload_chunk_mesh(&mesh_data, &transform);
+            self.chunk_handles.insert((chunk.cx, chunk.cy, chunk.cz), handle);
+        }
+        if done >= total {
+            log::info!("世界重生成完成: {} 个区块", total);
+        }
+    }
+
+    /// 同步光标锁定状态到系统。
+    fn sync_cursor_lock(&mut self) {
+        let Some(game_state) = &self.game_state else { return };
+        if self.last_frame_cursor_locked != game_state.cursor_locked {
+            self.update_cursor_lock();
+            self.last_frame_cursor_locked = game_state.cursor_locked;
+        }
+    }
+
+    /// 同步窗口模式切换（含窗口化尺寸/位置恢复）。
+    fn sync_window_mode(&mut self) {
+        let Some(game_state) = &self.game_state else { return };
+
+        let mode_changed = self.last_window_mode != game_state.config.window_mode;
+        let exclusive_mode_changed = game_state.config.window_mode == WindowMode::Exclusive
+            && self.last_exclusive_video_mode != game_state.config.exclusive_video_mode;
+        if !mode_changed && !exclusive_mode_changed {
+            return;
+        }
+
+        // 离开窗口化时保存当前尺寸和位置
+        if self.last_window_mode == WindowMode::Windowed {
+            if let Some(window) = &self.window {
+                self.windowed_size = Some(window.inner_size());
+                self.windowed_position = window.outer_position().ok();
+            }
+        }
+
+        self.apply_window_mode();
+
+        // 进入窗口化时恢复尺寸和位置
+        if game_state.config.window_mode == WindowMode::Windowed {
+            if let Some(window) = &self.window {
+                if let Some(size) = self.windowed_size {
+                    let _ = window.request_inner_size(size);
+                }
+                if let Some(pos) = self.windowed_position {
+                    window.set_outer_position(pos);
                 }
             }
         }
 
-        // 统一处理光标锁定状态变化（所有路径只改状态，此处统一应用到系统）
-        if let Some(game_state) = &self.game_state {
-            if self.last_frame_cursor_locked != game_state.cursor_locked {
-                self.update_cursor_lock();
-                self.last_frame_cursor_locked = game_state.cursor_locked;
-            }
-            let mode_changed = self.last_window_mode != game_state.config.window_mode;
-            let exclusive_mode_changed = game_state.config.window_mode == WindowMode::Exclusive
-                && self.last_exclusive_video_mode != game_state.config.exclusive_video_mode;
-            if mode_changed || exclusive_mode_changed {
-                // 离开窗口化时保存当前尺寸和位置
-                if self.last_window_mode == WindowMode::Windowed {
-                    if let Some(window) = &self.window {
-                        self.windowed_size = Some(window.inner_size());
-                        self.windowed_position = window.outer_position().ok();
-                    }
-                }
-                self.apply_window_mode();
-                // 进入窗口化时恢复尺寸和位置
-                if game_state.config.window_mode == WindowMode::Windowed {
-                    if let Some(window) = &self.window {
-                        if let Some(size) = self.windowed_size {
-                            let _ = window.request_inner_size(size);
-                        }
-                        if let Some(pos) = self.windowed_position {
-                            window.set_outer_position(pos);
-                        }
-                    }
-                }
-                self.last_window_mode = game_state.config.window_mode;
-                self.last_exclusive_video_mode = game_state.config.exclusive_video_mode;
-            }
-        }
+        self.last_window_mode = game_state.config.window_mode;
+        self.last_exclusive_video_mode = game_state.config.exclusive_video_mode;
     }
 }
 
