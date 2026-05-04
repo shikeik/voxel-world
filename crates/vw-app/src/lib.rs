@@ -497,6 +497,20 @@ impl ApplicationHandler for App {
                 if let Some(game_state) = &mut self.game_state {
                     if !game_state.cursor_locked {
                         game_state.cursor_locked = true;
+                    } else {
+                        game_state.break_focus_block();
+                    }
+                }
+            }
+            WindowEvent::MouseInput {
+                button: winit::event::MouseButton::Right,
+                state: ElementState::Pressed,
+                ..
+            } => {
+                if let Some(game_state) = &mut self.game_state {
+                    if game_state.cursor_locked {
+                        use vw_core::BlockId;
+                        game_state.place_focus_block(BlockId::STONE);
                     }
                 }
             }
@@ -536,6 +550,38 @@ impl ApplicationHandler for App {
 }
 
 impl App {
+    /// 重建所有 dirty chunk 的 mesh 并上传到 GPU。
+    fn rebuild_dirty_chunks(&mut self) {
+        let (Some(game_state), Some(renderer)) = (&mut self.game_state, &mut self.renderer) else {
+            return;
+        };
+        let to_rebuild: Vec<(usize, i32, i32, i32, vw_render_api::ChunkHandle)> = game_state
+            .dirty_chunks
+            .drain(..)
+            .filter_map(|(cx, cy, cz)| {
+                game_state
+                    .chunks
+                    .iter()
+                    .position(|c| c.chunk.cx == cx && c.chunk.cy == cy && c.chunk.cz == cz)
+                    .map(|idx| (idx, cx, cy, cz, game_state.chunks[idx].render_handle))
+            })
+            .collect();
+
+        for (idx, cx, cy, cz, old_handle) in to_rebuild {
+            let mesh = {
+                let chunk = &game_state.chunks[idx].chunk;
+                let neighbors = build_neighbors_for_states(&game_state.chunks, cx, cy, cz);
+                vw_mesh::greedy_mesh_with_neighbors(chunk, neighbors)
+            };
+            let mesh_data = vw_render_api::mesh_to_data(&mesh);
+            let chunk_state = &mut game_state.chunks[idx];
+            chunk_state.mesh_data = mesh_data;
+            renderer.remove_chunk_mesh(old_handle);
+            let handle = renderer.upload_chunk_mesh(&chunk_state.mesh_data, &chunk_state.transform);
+            chunk_state.render_handle = handle;
+        }
+    }
+
     fn render_frame(&mut self) {
         let now = web_time::Instant::now();
         let dt = (now - self.last_update).as_secs_f32();
@@ -591,6 +637,9 @@ impl App {
                 }
             }
         }
+        // 重建 dirty chunk mesh（方块修改后触发）
+        self.rebuild_dirty_chunks();
+
         // 渲染世界 + egui
         let (Some(renderer), Some(game_state), Some(window)) =
             (&mut self.renderer, &mut self.game_state, &self.window)
@@ -1179,4 +1228,21 @@ fn draw_ui(
     }
 
     world_type_change
+}
+
+/// 从 ChunkState 列表中构建指定 chunk 的邻居数组（用于动态 mesh 重建）。
+fn build_neighbors_for_states(
+    chunks: &[vw_game::ChunkState],
+    cx: i32,
+    cy: i32,
+    cz: i32,
+) -> vw_mesh::Neighbors<'_> {
+    [
+        chunks.iter().find(|c| c.chunk.cx == cx && c.chunk.cy == cy && c.chunk.cz == cz + 1).map(|c| &c.chunk),
+        chunks.iter().find(|c| c.chunk.cx == cx && c.chunk.cy == cy && c.chunk.cz == cz - 1).map(|c| &c.chunk),
+        chunks.iter().find(|c| c.chunk.cx == cx + 1 && c.chunk.cy == cy && c.chunk.cz == cz).map(|c| &c.chunk),
+        chunks.iter().find(|c| c.chunk.cx == cx - 1 && c.chunk.cy == cy && c.chunk.cz == cz).map(|c| &c.chunk),
+        chunks.iter().find(|c| c.chunk.cx == cx && c.chunk.cy == cy + 1 && c.chunk.cz == cz).map(|c| &c.chunk),
+        chunks.iter().find(|c| c.chunk.cx == cx && c.chunk.cy == cy - 1 && c.chunk.cz == cz).map(|c| &c.chunk),
+    ]
 }

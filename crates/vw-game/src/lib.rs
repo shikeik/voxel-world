@@ -4,7 +4,7 @@
 //! 不依赖任何渲染引擎。
 
 use std::collections::HashSet;
-use vw_core::{noise::TerrainNoiseConfig, Chunk, WorldType};
+use vw_core::{noise::TerrainNoiseConfig, BlockId, Chunk, Face, WorldType, CHUNK_SIZE};
 use vw_render_api::{Camera, ChunkHandle, MeshData, Transform};
 
 pub mod camera;
@@ -278,6 +278,10 @@ pub struct GameState {
     pub cursor_locked: bool,
     /// DDA 射线命中方块（世界坐标），None 表示未命中。
     pub focus_block: Option<[i32; 3]>,
+    /// 命中的面（用于放置方块时确定相邻位置）。
+    pub focus_face: Option<Face>,
+    /// 需要重建 mesh 的 chunk 坐标列表。
+    pub dirty_chunks: Vec<(i32, i32, i32)>,
     pub day_night: DayNightCycle,
     pub world_type: WorldType,
 
@@ -304,6 +308,8 @@ impl GameState {
             fps_display: 0.0,
             cursor_locked: false,
             focus_block: None,
+            focus_face: None,
+            dirty_chunks: Vec::new(),
             day_night: DayNightCycle::new(8.0),
             world_type,
             fps_frames: 0,
@@ -330,6 +336,117 @@ impl GameState {
     /// 是否正在增量生成地形。
     pub fn is_regenerating(&self) -> bool {
         self.world_gen.is_regenerating()
+    }
+
+    // ------------------------------------------------------------------
+    // 方块动态
+    // ------------------------------------------------------------------
+
+    /// 破坏焦点方块（设为空气），并触发同列重力结算。
+    pub fn break_focus_block(&mut self) {
+        if let Some(pos) = self.focus_block {
+            self.set_block_world(pos[0], pos[1], pos[2], BlockId::AIR);
+            self.apply_gravity_to_column(pos[0], pos[2]);
+        }
+    }
+
+    /// 在焦点方块的相邻面放置新方块。
+    pub fn place_focus_block(&mut self, block: BlockId) {
+        if let (Some(pos), Some(face)) = (self.focus_block, self.focus_face) {
+            let normal = face.normal();
+            let new_pos = [
+                pos[0] + normal[0] as i32,
+                pos[1] + normal[1] as i32,
+                pos[2] + normal[2] as i32,
+            ];
+            self.set_block_world(new_pos[0], new_pos[1], new_pos[2], block);
+        }
+    }
+
+    /// 设置世界坐标处的方块，并标记相关 chunk 为 dirty。
+    fn set_block_world(&mut self, wx: i32, wy: i32, wz: i32, block: BlockId) {
+        let cx = wx.div_euclid(CHUNK_SIZE as i32);
+        let cy = wy.div_euclid(CHUNK_SIZE as i32);
+        let cz = wz.div_euclid(CHUNK_SIZE as i32);
+        if let Some(cs) = self.chunks.iter_mut().find(|c| {
+            c.chunk.cx == cx && c.chunk.cy == cy && c.chunk.cz == cz
+        }) {
+            let lx = wx.rem_euclid(CHUNK_SIZE as i32) as usize;
+            let ly = wy.rem_euclid(CHUNK_SIZE as i32) as usize;
+            let lz = wz.rem_euclid(CHUNK_SIZE as i32) as usize;
+            cs.chunk.set(lx, ly, lz, block);
+            self.mark_chunk_dirty(cx, cy, cz);
+            // 若修改的是 chunk 边界上的方块，邻居 chunk 的面剔除也会变化
+            let on_edge = lx == 0 || lx == CHUNK_SIZE - 1
+                || ly == 0 || ly == CHUNK_SIZE - 1
+                || lz == 0 || lz == CHUNK_SIZE - 1;
+            if on_edge {
+                let neighbors = [
+                    (cx + 1, cy, cz), (cx - 1, cy, cz),
+                    (cx, cy + 1, cz), (cx, cy - 1, cz),
+                    (cx, cy, cz + 1), (cx, cy, cz - 1),
+                ];
+                for &(nx, ny, nz) in &neighbors {
+                    self.mark_chunk_dirty(nx, ny, nz);
+                }
+            }
+        }
+    }
+
+    fn get_block_world(&self, wx: i32, wy: i32, wz: i32) -> Option<BlockId> {
+        let cx = wx.div_euclid(CHUNK_SIZE as i32);
+        let cy = wy.div_euclid(CHUNK_SIZE as i32);
+        let cz = wz.div_euclid(CHUNK_SIZE as i32);
+        let chunk = self.chunks.iter().find(|c| {
+            c.chunk.cx == cx && c.chunk.cy == cy && c.chunk.cz == cz
+        })?;
+        let lx = wx.rem_euclid(CHUNK_SIZE as i32) as usize;
+        let ly = wy.rem_euclid(CHUNK_SIZE as i32) as usize;
+        let lz = wz.rem_euclid(CHUNK_SIZE as i32) as usize;
+        Some(chunk.chunk.get(lx, ly, lz))
+    }
+
+    /// 对指定列应用重力：受重力影响的方块下落到最近的实体方块上方。
+    fn apply_gravity_to_column(&mut self, wx: i32, wz: i32) {
+        let world_height = self.config.world_height_blocks;
+        let column: Vec<BlockId> = (0..world_height)
+            .filter_map(|wy| self.get_block_world(wx, wy, wz))
+            .collect();
+
+        let mut new_column = vec![BlockId::AIR; world_height as usize];
+        let mut write_y = 0usize;
+
+        for wy in 0..world_height as usize {
+            let block = column[wy];
+            if block == BlockId::AIR {
+                continue;
+            }
+            if Self::is_gravity_affected(block) {
+                new_column[write_y] = block;
+                write_y += 1;
+            } else {
+                new_column[wy] = block;
+                write_y = wy + 1;
+            }
+        }
+
+        for wy in 0..world_height {
+            let old = column[wy as usize];
+            let new = new_column[wy as usize];
+            if old != new {
+                self.set_block_world(wx, wy, wz, new);
+            }
+        }
+    }
+
+    fn is_gravity_affected(block: BlockId) -> bool {
+        block == BlockId::SOIL
+    }
+
+    fn mark_chunk_dirty(&mut self, cx: i32, cy: i32, cz: i32) {
+        if !self.dirty_chunks.iter().any(|&(x, y, z)| x == cx && y == cy && z == cz) {
+            self.dirty_chunks.push((cx, cy, cz));
+        }
     }
 
     pub fn update(&mut self, dt: f32, input: &InputState) {
@@ -365,9 +482,11 @@ impl GameState {
         );
 
         // ---- DDA 射线检测焦点方块 ----
-        self.focus_block = self
+        let hit = self
             .camera_controller
             .raycast_focus(&self.chunks, self.config.raycast_max_dist);
+        self.focus_block = hit.map(|(pos, _)| pos);
+        self.focus_face = hit.map(|(_, face)| face);
 
         // ---- 性能统计惰性刷新（体素数 + 非空 chunk 数） ----
         self.perf_stats.refresh_voxel_stats(&self.chunks);

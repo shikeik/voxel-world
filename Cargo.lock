@@ -2353,6 +2353,7 @@ dependencies = [
  "rand",
  "vw-core",
  "vw-game",
+ "vw-mesh",
  "vw-render-api",
  "vw-render-wgpu",
  "wasm-bindgen",

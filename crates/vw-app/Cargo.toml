@@ -12,6 +12,7 @@ vw-core = { path = "../vw-core" }
 vw-game = { path = "../vw-game" }
 vw-render-wgpu = { path = "../vw-render-wgpu" }
 vw-render-api = { path = "../vw-render-api" }
+vw-mesh = { path = "../vw-mesh" }
 
 winit = "0.30"
 wgpu = "24"

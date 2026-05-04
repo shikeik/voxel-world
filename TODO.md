@@ -1,23 +1,26 @@
 # 开发待办
-- [ ] 方块动态: 挖掘, 放置, 重力方块坠落
-
 - [ ] 测试三端资源路径一致性问题.
 - [ ] android触控需要适配, 看vox-sandbox, 抄它的操作区布局.
 - [ ] web端需要deploy.sh部署到云端, 所以可能要升级为vite或者就是把dist给集中起来隔离, 但是deploy.sh直接上传dist
 - [ ] 信息全量中文化: 注释, 提示信息等
 
 
+## 进行中 / 待办 ⏳
+- [ ] 方块动态: 挖掘, 放置, 重力方块坠落
+
+
 ## 已完成(倒序) ✅
+- [x] 方块动态：挖掘、放置、重力方块坠落
+  - 鼠标左键破坏焦点方块，右键在相邻面放置石头
+  - DDA 射线返回命中面，精确计算放置位置
+  - 破坏后同列土壤受重力影响，下落到最近实体方块上方
+  - dirty chunk 机制：修改后自动重建 mesh 并更新 GPU
 - [x] 多层噪声地形（Simplex + fbm octave 叠加）
   - 自研 2D Simplex 噪声（零外部依赖）
   - frequency / lacunarity / persistence / octaves / seed / amplitude 参数化
   - Settings "世界"Tab 可实时调整并应用重生成
 - [x] settings内容需要滑动布局
-
-
-
-## 已完成(倒序) ✅
-- [ ] settings内容需要参考vox-sandbox做成分tab页
+- [x] settings内容需要参考vox-sandbox做成分tab页
 - [x] 日夜循环默认不自动步进时间，可配置变量开启步进，拖拽条拉动 0-24 小时
 - [x] settings内容需要滑动布局
 - [x] 方块渲染大小可配置

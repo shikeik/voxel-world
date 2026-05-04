@@ -107,7 +107,11 @@ impl CameraController {
         self.position
     }
 
-    pub fn raycast_focus(&self, chunks: &[ChunkState], max_dist: f32) -> Option<[i32; 3]> {
+    /// DDA 射线检测，返回命中的方块坐标和命中的面。
+    ///
+    /// 命中实体方块时，返回 `(方块坐标, 命中的面)`。
+    /// 未命中任何实体方块时，返回 `None`（不返回终点空气坐标）。
+    pub fn raycast_focus(&self, chunks: &[ChunkState], max_dist: f32) -> Option<([i32; 3], vw_core::Face)> {
         let origin = self.position;
         let dir = self.camera.forward;
         let dir_len = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]).sqrt();
@@ -164,24 +168,39 @@ impl CameraController {
             },
         ];
 
-        // 交互距离终点坐标（空气位置，用于无命中时放置方块）
-        let end_pos = [
-            origin[0] + rd[0] * max_dist,
-            origin[1] + rd[1] * max_dist,
-            origin[2] + rd[2] * max_dist,
-        ];
-        let end_block = [
-            end_pos[0].floor() as i32,
-            end_pos[1].floor() as i32,
-            end_pos[2].floor() as i32,
-        ];
-
         // max_steps 为安全上限，实际由 t_step 距离跟踪控制
         let max_steps = (max_dist.ceil() as i32 + 2).max(1);
+        // 记录最后一步的轴和方向，用于推断命中面
+        let mut last_axis = 0usize;
+        let mut last_step = 0i32;
         for _ in 0..max_steps {
             if let Some(block) = get_block_world(chunks, map_pos[0], map_pos[1], map_pos[2]) {
                 if block != BlockId::AIR {
-                    return Some(map_pos);
+                    let face = match (last_axis, last_step) {
+                        (0, 1) => vw_core::Face::West,   // 从 -X 进入
+                        (0, -1) => vw_core::Face::East,  // 从 +X 进入
+                        (1, 1) => vw_core::Face::Down,   // 从 -Y 进入
+                        (1, -1) => vw_core::Face::Up,    // 从 +Y 进入
+                        (2, 1) => vw_core::Face::South,  // 从 -Z 进入
+                        (2, -1) => vw_core::Face::North, // 从 +Z 进入
+                        _ => {
+                            // 初始位置即实体方块，根据相机位置推断最近面
+                            let cx = map_pos[0] as f32 + 0.5;
+                            let cy = map_pos[1] as f32 + 0.5;
+                            let cz = map_pos[2] as f32 + 0.5;
+                            let dx = (origin[0] - cx).abs();
+                            let dy = (origin[1] - cy).abs();
+                            let dz = (origin[2] - cz).abs();
+                            if dx >= dy && dx >= dz {
+                                if origin[0] < cx { vw_core::Face::West } else { vw_core::Face::East }
+                            } else if dy >= dx && dy >= dz {
+                                if origin[1] < cy { vw_core::Face::Down } else { vw_core::Face::Up }
+                            } else {
+                                if origin[2] < cz { vw_core::Face::South } else { vw_core::Face::North }
+                            }
+                        }
+                    };
+                    return Some((map_pos, face));
                 }
             }
 
@@ -195,22 +214,29 @@ impl CameraController {
                 if t_max[0] < t_max[2] {
                     map_pos[0] += step[0];
                     t_max[0] += t_delta[0];
+                    last_axis = 0;
+                    last_step = step[0];
                 } else {
                     map_pos[2] += step[2];
                     t_max[2] += t_delta[2];
+                    last_axis = 2;
+                    last_step = step[2];
                 }
             } else {
                 if t_max[1] < t_max[2] {
                     map_pos[1] += step[1];
                     t_max[1] += t_delta[1];
+                    last_axis = 1;
+                    last_step = step[1];
                 } else {
                     map_pos[2] += step[2];
                     t_max[2] += t_delta[2];
+                    last_axis = 2;
+                    last_step = step[2];
                 }
             }
         }
-        // 未命中任何方块，返回交互距离终点的空气方块坐标
-        Some(end_block)
+        None
     }
 }
 
