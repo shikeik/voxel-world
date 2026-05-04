@@ -69,6 +69,14 @@ fn block_color(block_id: u32, world_pos: vec3<f32>, world_normal: vec3<f32>) -> 
     let bz = i32(block_coord.z);
     let h = hash_seed(bx, by, bz);
     switch(block_id) {
+        case 1u: {
+            let colors = array<vec3<f32>, 3>(
+                vec3<f32>(0.901961, 0.760784, 0.533333), // #E6C288
+                vec3<f32>(0.850980, 0.705882, 0.450980), // #D9B473
+                vec3<f32>(0.952941, 0.819608, 0.600000)  // #F3D199
+            );
+            return colors[h % 3u];
+        }
         case 3u: {
             let colors = array<vec3<f32>, 3>(
                 vec3<f32>(0.545098, 0.270588, 0.074510), // #8B4513
