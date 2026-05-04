@@ -34,6 +34,6 @@ impl DayNightCycle {
         let angle = ((self.time_of_day - 6.0) / 24.0) * std::f32::consts::TAU;
         let dx = angle.cos();
         let dy = -angle.sin();
-        [dx, dy, 0.2]
+        [dx, dy, 0.0]
     }
 }
