@@ -74,6 +74,11 @@ impl BlockId {
         Self::PLANT,
         Self::BEDROCK,
     ];
+    
+    /// 是否受重力影响
+    pub fn is_gravity_affected(&self) -> bool {
+        matches!(*self, Self::SAND)
+    }
 }
 
 impl fmt::Display for BlockId {

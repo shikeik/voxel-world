@@ -361,9 +361,9 @@ impl GameState {
             let new_pos = if let Some(face) = self.focus_face {
                 let normal = face.normal();
                 [
-                    pos[0] + normal[0] as i32,
-                    pos[1] + normal[1] as i32,
-                    pos[2] + normal[2] as i32,
+                    pos[0] - normal[0] as i32,
+                    pos[1] - normal[1] as i32,
+                    pos[2] - normal[2] as i32,
                 ]
             } else {
                 // 未命中实体方块，直接在终点空气位置放置
@@ -448,7 +448,7 @@ impl GameState {
             if block == BlockId::AIR {
                 continue; // 空气不占空间
             }
-            if Self::is_gravity_affected(block) {
+            if block.is_gravity_affected() {
                 // 重力方块：下落到当前最低可堆积位置
                 new_column[write_y] = block;
                 write_y += 1;
@@ -467,10 +467,6 @@ impl GameState {
                 self.set_block_world(wx, wy, wz, new);
             }
         }
-    }
-
-    fn is_gravity_affected(block: BlockId) -> bool {
-        block == BlockId::SAND || block == BlockId::SOIL
     }
 
     fn mark_chunk_dirty(&mut self, cx: i32, cy: i32, cz: i32) {

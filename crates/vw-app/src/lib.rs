@@ -1263,7 +1263,7 @@ fn draw_ui(
                     let pos = game_state.camera().position;
                     ui.label(
                         egui::RichText::new(format!(
-                            "玩家: [{:.1},{:.1},{:.1}] {} | {:.0}°/{:.0}°",
+                            "玩家: [{:.1} {:.1} {:.1}] {} | {:.0}°/{:.0}°",
                             pos[0],
                             pos[1],
                             pos[2],
