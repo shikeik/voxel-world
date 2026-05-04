@@ -634,6 +634,7 @@ impl App {
                 80.0,
                 [1.0, 1.0, 1.0],
                 glam::Vec3::ONE,
+                glam::Vec3::ONE,
                 0.0,
             );
             // 红色单面平面
@@ -642,6 +643,7 @@ impl App {
                 Quat::IDENTITY,
                 80.0,
                 [1.0, 0.2, 0.2],
+                glam::Vec3::ONE,
                 glam::Vec3::ONE,
                 0.0,
             );
@@ -659,7 +661,7 @@ impl App {
                 };
                 let up = forward.cross(right);
                 let rot = glam::Quat::from_mat3(&glam::Mat3::from_cols(forward, up, -right));
-                g.draw_fixed_plane(billboard_pos, rot, 80.0, [0.2, 1.0, 0.2], glam::Vec3::ONE, 0.0);
+                g.draw_fixed_plane(billboard_pos, rot, 80.0, [0.2, 1.0, 0.2], glam::Vec3::ONE, glam::Vec3::ONE, 0.0);
             }
             // 蓝色细长柱子（无旋转）
             let thin = glam::Vec3::new(0.1, 2.0, 0.1);
@@ -669,6 +671,7 @@ impl App {
                 80.0,
                 [0.2, 0.2, 1.0],
                 thin,
+                glam::Vec3::ONE,
                 0.0,
             );
             // 黄色细长 Billboard 面片（始终面向相机）
@@ -684,7 +687,7 @@ impl App {
                 };
                 let up = forward.cross(right);
                 let rot = glam::Quat::from_mat3(&glam::Mat3::from_cols(forward, up, -right));
-                g.draw_fixed_plane(billboard_pos2, rot, 80.0, [1.0, 1.0, 0.2], thin, 0.0);
+                g.draw_fixed_plane(billboard_pos2, rot, 80.0, [1.0, 1.0, 0.2], thin, glam::Vec3::ONE, 0.0);
             }
             // 第6个：黄色细长 Billboard 面片副本，放在右侧，不受光照
             let billboard_pos3 = (GIZMO_DEMO_POS + glam::Vec3::new(2.5, 0.0, -10.0)) * s;
@@ -699,7 +702,7 @@ impl App {
                 };
                 let up = forward.cross(right);
                 let rot = glam::Quat::from_mat3(&glam::Mat3::from_cols(forward, up, -right));
-                g.draw_fixed_plane(billboard_pos3, rot, 80.0, [1.0, 1.0, 0.2], thin, 1.0);
+                g.draw_fixed_plane(billboard_pos3, rot, 80.0, [1.0, 1.0, 0.2], thin, glam::Vec3::ONE, 1.0);
             }
         }
 

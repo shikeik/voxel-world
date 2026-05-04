@@ -6,13 +6,11 @@
 - [ ] android触控需要适配, 看vox-sandbox, 抄它的操作区布局.
 - [ ] web端需要deploy.sh部署到云端, 所以可能要升级为vite或者就是把dist给集中起来隔离, 但是deploy.sh直接上传dist
 - [ ] 信息全量中文化: 注释, 提示信息等
+- settings内容需要参考vox-sandbox做成分tab页
 
 
 ## 进行中 / 待办 ⏳
-- [ ] 交互距离配置与动态调整拖拽条
 - [ ] settings内容需要滑动布局
-  - 参考vox-sandbox做成分tab页
-- [ ] 方块渲染大小可配置
 - [ ] 多层噪声地形（Perlin/Simplex + fbm octave 叠加）
   - 当前是 4 个固定三角函数波，地形有规律波浪感
   - 需要：frequency/lacunarity/persistence/octave 参数化
@@ -21,6 +19,8 @@
 
 
 ## 已完成(倒序) ✅
+- [x] 方块渲染大小可配置
+- [x] 交互距离配置与动态调整拖拽条
 - [x] android适配: 
   1. 窗口配置andorid不显示, 
   2. 摇杆滑动到监视信息上就被抢事件了导致滑不动

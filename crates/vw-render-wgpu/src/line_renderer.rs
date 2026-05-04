@@ -38,13 +38,14 @@ impl WgpuRenderer {
             let cx = (camera.position[0] / s).floor() as i32;
             let cy = (camera.position[1] / s).floor() as i32;
             let cz = (camera.position[2] / s).floor() as i32;
+            let ox = cx as f32 * s;
+            let oz = cz as f32 * s;
+            let world_height = self.world_height_blocks as f32 * scale;
+
             if self.last_boundary_chunk != Some((cx, cy, cz))
                 || self.chunk_lines_buffer.is_none()
                 || self.chunk_lines_index_buffer.is_none()
             {
-                let ox = cx as f32 * s;
-                let oz = cz as f32 * s;
-                let world_height = self.world_height_blocks as f32 * scale;
                 let grid_step = 2.0 * scale; // 每 2 格一条线
                 let (vertices, indices) = line_geometry::chunk_boundary_lines(
                     [ox, 0.0, oz],
@@ -82,6 +83,17 @@ impl WgpuRenderer {
                 self.frame_draw_calls += 1;
                 self.frame_triangles += self.chunk_lines_index_count as usize / 3;
             }
+
+            // 当前 chunk 正中间：蓝色细长立柱，贯通世界高度
+            self.gizmos.draw_fixed_cube(
+                glam::Vec3::new(ox + s * 0.5, world_height * 0.5, oz + s * 0.5),
+                glam::Quat::IDENTITY,
+                80.0,
+                [0.2, 0.2, 1.0],
+                glam::Vec3::new(0.1, world_height, 0.1),
+                glam::Vec3::new(1.0, 0.0, 1.0), // X/Z 屏幕固定，Y 世界固定
+                1.0,
+            );
         }
 
         // 焦点方块线框（白色）

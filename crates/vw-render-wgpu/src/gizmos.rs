@@ -379,6 +379,7 @@ impl Gizmos {
         pixel_size: f32,
         color: [f32; 3],
         base_scale: glam::Vec3,
+        scale_mask: glam::Vec3,
         unlit: f32,
     ) {
         self.box_instances.push(GizmoInstance::new(
@@ -387,7 +388,7 @@ impl Gizmos {
             pixel_size,
             rotation,
             base_scale,
-            glam::Vec3::ONE,
+            scale_mask,
             unlit,
         ));
     }
@@ -400,6 +401,7 @@ impl Gizmos {
         pixel_size: f32,
         color: [f32; 3],
         base_scale: glam::Vec3,
+        scale_mask: glam::Vec3,
         unlit: f32,
     ) {
         self.plane_instances.push(GizmoInstance::new(
@@ -408,7 +410,7 @@ impl Gizmos {
             pixel_size,
             rotation,
             base_scale,
-            glam::Vec3::ONE,
+            scale_mask,
             unlit,
         ));
     }
@@ -422,7 +424,24 @@ impl Gizmos {
         if !self.show {
             return;
         }
+        self.render_internal(render_pass, queue, camera_bind_group);
+    }
 
+    pub(crate) fn render_always(
+        &mut self,
+        render_pass: &mut wgpu::RenderPass<'_>,
+        queue: &wgpu::Queue,
+        camera_bind_group: &wgpu::BindGroup,
+    ) {
+        self.render_internal(render_pass, queue, camera_bind_group);
+    }
+
+    fn render_internal(
+        &mut self,
+        render_pass: &mut wgpu::RenderPass<'_>,
+        queue: &wgpu::Queue,
+        camera_bind_group: &wgpu::BindGroup,
+    ) {
         let pipeline = match self.depth_mode {
             GizmoDepthMode::TestAndWrite => &self.pipeline_depth,
             GizmoDepthMode::Overlay => &self.pipeline_overlay,

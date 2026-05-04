@@ -708,7 +708,9 @@ impl WgpuRenderer {
             self.line_pass(&mut render_pass, &scaled_camera);
             // line_pass 的 draw 调用也计入统计（在 line_pass 内部累加）
 
-            self.gizmos.render(&mut render_pass, &self.queue, &self.camera_bind_group);
+            if self.gizmos.show() || self.show_chunk_boundaries {
+                self.gizmos.render_always(&mut render_pass, &self.queue, &self.camera_bind_group);
+            }
             self.gizmos.clear();
         }
     }
