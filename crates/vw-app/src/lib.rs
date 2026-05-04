@@ -1249,7 +1249,7 @@ fn draw_ui(
     egui::Area::new("hud_area".into())
         .anchor(egui::Align2::LEFT_TOP, HUD_POS)
         .show(ctx, |ui| {
-            ui.set_min_width(300.0);
+            ui.set_min_width(240.0);
             egui::Frame::dark_canvas(ui.style())
                 .fill(egui::Color32::from_rgba_premultiplied(0, 0, 0, 200))
                 .corner_radius(4.0)

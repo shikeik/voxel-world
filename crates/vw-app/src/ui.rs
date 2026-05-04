@@ -263,11 +263,11 @@ fn display_tab(
     ui.label(egui::RichText::new("雾效:").color(egui::Color32::WHITE));
     ui.horizontal(|ui| {
         ui.label("近:");
-        ui.add(egui::Slider::new(&mut game_state.config.fog_near, 5.0..=200.0).text(""));
+        ui.add(egui::Slider::new(&mut game_state.config.fog_near, 5.0..=500.0).text(""));
     });
     ui.horizontal(|ui| {
         ui.label("远: ");
-        ui.add(egui::Slider::new(&mut game_state.config.fog_far, 20.0..=800.0).text(""));
+        ui.add(egui::Slider::new(&mut game_state.config.fog_far, 20.0..=1600.0).text(""));
     });
 
     // ---- 窗口模式（仅桌面端） ----
