@@ -427,7 +427,7 @@ impl ApplicationHandler for App {
                         }
                     }
                     return;
-                } else if response.consumed {
+                } else if response.consumed && !matches!(event, WindowEvent::KeyboardInput { .. }) {
                     return;
                 }
             }
@@ -620,17 +620,43 @@ impl App {
                     label: Some("render_encoder"),
                 });
 
-        // 0. Gizmos 演示场景：仅保留一个屏幕固定大小的实心立方体
+        // 0. Gizmos 演示场景：一个实心立方体 + 旁边一个双面平面（XY 轴）
+        // 演示基准位置：xz- 方向 (-5, 10, -5)
+        const GIZMO_DEMO_POS: glam::Vec3 = glam::Vec3::new(-5.0, 10.0, -5.0);
         if renderer.gizmos().show() {
             let g = renderer.gizmos_mut();
-            use glam::{Vec3, Quat};
+            use glam::Quat;
             let s = game_state.config.block_render_scale;
+            // 立方体
             g.draw_fixed_cube(
-                Vec3::new(0.0, 2.0, 0.0) * s,
+                GIZMO_DEMO_POS * s,
                 Quat::from_euler(glam::EulerRot::YXZ, 0.3, 0.4, 0.0),
-                40.0, // 屏幕上固定 40 像素大小
+                80.0, // 屏幕上固定 80 像素大小
                 [1.0, 1.0, 1.0],
             );
+            // 旁边的单面平面（ZY 轴，法线朝 -X，仅面向 x- 可见）
+            g.draw_fixed_plane(
+                (GIZMO_DEMO_POS + glam::Vec3::new(0.0, 0.0, -2.5)) * s,
+                Quat::IDENTITY,
+                80.0,
+                [1.0, 0.2, 0.2], // 红色
+            );
+            // 更远处 Billboard 平面（始终面向相机）
+            let billboard_pos = (GIZMO_DEMO_POS + glam::Vec3::new(0.0, 0.0, -5.0)) * s;
+            let camera_pos = glam::Vec3::from(game_state.camera().position) * s;
+            let to_camera = camera_pos - billboard_pos;
+            if let Some(forward) = to_camera.try_normalize() {
+                let world_up = glam::Vec3::Y;
+                let right = world_up.cross(forward);
+                let right = if right.length_squared() > 0.001 {
+                    right.normalize()
+                } else {
+                    glam::Vec3::X.cross(forward).normalize()
+                };
+                let up = forward.cross(right);
+                let rot = glam::Quat::from_mat3(&glam::Mat3::from_cols(forward, up, -right));
+                g.draw_fixed_plane(billboard_pos, rot, 80.0, [0.2, 1.0, 0.2]); // 绿色
+            }
         }
 
         // 1. 世界渲染（阴影 + 主渲染）

@@ -29,6 +29,16 @@ pub fn settings_contents(
         egui::RichText::new(format!("时间: {:.1}h", game_state.day_night.time_of_day))
             .color(egui::Color32::LIGHT_GRAY),
     );
+    ui.horizontal(|ui| {
+        ui.checkbox(&mut game_state.day_night.auto, "自动推进");
+    });
+    let slider = ui.add(
+        egui::Slider::new(&mut game_state.day_night.time_of_day, 0.0..=24.0)
+            .text("h"),
+    );
+    if slider.dragged() {
+        game_state.day_night.auto = false;
+    }
 
     ui.add_space(4.0);
     ui.label(egui::RichText::new("世界类型:").color(egui::Color32::WHITE));

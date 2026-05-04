@@ -1,6 +1,8 @@
 //! Gizmos 渲染系统 —— 屏幕固定大小的 3D 辅助几何体。
 //!
-//! 当前仅提供 draw_fixed_cube：一个无论远近都保持恒定屏幕像素尺寸的实心立方体。
+//! 当前提供：
+//! - draw_fixed_cube：屏幕固定大小的实心立方体
+//! - draw_fixed_plane：屏幕固定大小的双面平面（XY 轴）
 
 use wgpu::util::DeviceExt;
 
@@ -59,6 +61,9 @@ pub struct Gizmos {
     box_mesh: GizmoMesh,
     box_instances: Vec<GizmoInstance>,
     box_instance_buffer: wgpu::Buffer,
+    plane_mesh: GizmoMesh,
+    plane_instances: Vec<GizmoInstance>,
+    plane_instance_buffer: wgpu::Buffer,
     pipeline_depth: wgpu::RenderPipeline,
     pipeline_overlay: wgpu::RenderPipeline,
 }
@@ -68,6 +73,34 @@ pub struct Gizmos {
 struct GizmoVertex {
     position: [f32; 3],
     normal: [f32; 3],
+}
+
+fn create_plane_mesh(device: &wgpu::Device) -> GizmoMesh {
+    // ZY 平面上的单位正方形，法线朝 +X（仅面向 x+ 方向可见，单面）
+    // 顶点从 x+ 方向看为 CCW（配合 FrontFace::Ccw + CullMode::Back）
+    let vertices = vec![
+        GizmoVertex { position: [0.0, -0.5, -0.5], normal: [1.0, 0.0, 0.0] },
+        GizmoVertex { position: [0.0, -0.5,  0.5], normal: [1.0, 0.0, 0.0] },
+        GizmoVertex { position: [0.0,  0.5,  0.5], normal: [1.0, 0.0, 0.0] },
+        GizmoVertex { position: [0.0,  0.5, -0.5], normal: [1.0, 0.0, 0.0] },
+    ];
+    // indices 反转，使正面从 x+ 方向看为 CCW
+    let indices: Vec<u32> = vec![2, 1, 0, 3, 2, 0];
+    let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("gizmo_plane_vertex"),
+        contents: bytemuck::cast_slice(&vertices),
+        usage: wgpu::BufferUsages::VERTEX,
+    });
+    let index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("gizmo_plane_index"),
+        contents: bytemuck::cast_slice(&indices),
+        usage: wgpu::BufferUsages::INDEX,
+    });
+    GizmoMesh {
+        vertex_buffer,
+        index_buffer,
+        index_count: indices.len() as u32,
+    }
 }
 
 fn create_box_mesh(device: &wgpu::Device) -> GizmoMesh {
@@ -169,7 +202,7 @@ fn create_gizmo_pipeline(
                 format: wgpu::VertexFormat::Float32x3,
             },
             wgpu::VertexAttribute {
-                offset: 16,
+                offset: 12,
                 shader_location: 3,
                 format: wgpu::VertexFormat::Float32x3,
             },
@@ -230,7 +263,7 @@ fn create_gizmo_pipeline(
             topology: wgpu::PrimitiveTopology::TriangleList,
             strip_index_format: None,
             front_face: wgpu::FrontFace::Ccw,
-            cull_mode: None,
+            cull_mode: Some(wgpu::Face::Back),
             polygon_mode: wgpu::PolygonMode::Fill,
             unclipped_depth: false,
             conservative: false,
@@ -255,11 +288,18 @@ impl Gizmos {
         surface_format: wgpu::TextureFormat,
     ) -> Self {
         let box_mesh = create_box_mesh(device);
+        let plane_mesh = create_plane_mesh(device);
         let initial_capacity = 1024usize;
         let instance_buffer_size = (initial_capacity * std::mem::size_of::<GizmoInstance>()) as u64;
 
         let box_instance_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("gizmo_box_instance"),
+            size: instance_buffer_size,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let plane_instance_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("gizmo_plane_instance"),
             size: instance_buffer_size,
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
@@ -286,6 +326,9 @@ impl Gizmos {
             box_mesh,
             box_instances: Vec::new(),
             box_instance_buffer,
+            plane_mesh,
+            plane_instances: Vec::new(),
+            plane_instance_buffer,
             pipeline_depth,
             pipeline_overlay,
         }
@@ -316,6 +359,7 @@ impl Gizmos {
 
     pub fn clear(&mut self) {
         self.box_instances.clear();
+        self.plane_instances.clear();
     }
 
     /// 屏幕固定大小的实心立方体（无论远近，屏幕像素尺寸恒定）。
@@ -327,6 +371,24 @@ impl Gizmos {
         color: [f32; 3],
     ) {
         self.box_instances.push(GizmoInstance::new(
+            center,
+            color,
+            pixel_size,
+            rotation,
+            glam::Vec3::ONE,
+            glam::Vec3::ONE,
+        ));
+    }
+
+    /// 屏幕固定大小的双面平面（XY 轴），无论远近屏幕像素尺寸恒定。
+    pub fn draw_fixed_plane(
+        &mut self,
+        center: glam::Vec3,
+        rotation: glam::Quat,
+        pixel_size: f32,
+        color: [f32; 3],
+    ) {
+        self.plane_instances.push(GizmoInstance::new(
             center,
             color,
             pixel_size,
@@ -356,13 +418,26 @@ impl Gizmos {
         if !self.box_instances.is_empty() {
             let data = bytemuck::cast_slice(&self.box_instances);
             if data.len() as u64 > self.box_instance_buffer.size() {
-                log::warn!("Gizmos instance buffer 不足，部分实例被丢弃");
+                log::warn!("Gizmos box instance buffer 不足，部分实例被丢弃");
             } else {
                 queue.write_buffer(&self.box_instance_buffer, 0, data);
                 render_pass.set_vertex_buffer(0, self.box_mesh.vertex_buffer.slice(..));
                 render_pass.set_vertex_buffer(1, self.box_instance_buffer.slice(..data.len() as u64));
                 render_pass.set_index_buffer(self.box_mesh.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
                 render_pass.draw_indexed(0..self.box_mesh.index_count, 0, 0..self.box_instances.len() as u32);
+            }
+        }
+
+        if !self.plane_instances.is_empty() {
+            let data = bytemuck::cast_slice(&self.plane_instances);
+            if data.len() as u64 > self.plane_instance_buffer.size() {
+                log::warn!("Gizmos plane instance buffer 不足，部分实例被丢弃");
+            } else {
+                queue.write_buffer(&self.plane_instance_buffer, 0, data);
+                render_pass.set_vertex_buffer(0, self.plane_mesh.vertex_buffer.slice(..));
+                render_pass.set_vertex_buffer(1, self.plane_instance_buffer.slice(..data.len() as u64));
+                render_pass.set_index_buffer(self.plane_mesh.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+                render_pass.draw_indexed(0..self.plane_mesh.index_count, 0, 0..self.plane_instances.len() as u32);
             }
         }
     }
