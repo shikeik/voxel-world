@@ -31,6 +31,7 @@ struct VertexInput {
     @location(5) world_rotation: vec4<f32>,
     @location(6) base_scale: vec3<f32>,
     @location(7) scale_mask: vec3<f32>,
+    @location(8) unlit: f32,
 };
 
 struct VertexOutput {
@@ -38,6 +39,7 @@ struct VertexOutput {
     @location(0) world_normal: vec3<f32>,
     @location(1) world_pos: vec3<f32>,
     @location(2) color: vec3<f32>,
+    @location(3) unlit: f32,
 };
 
 fn quat_rotate(v: vec3<f32>, q: vec4<f32>) -> vec3<f32> {
@@ -72,11 +74,15 @@ fn vs_main(in: VertexInput) -> VertexOutput {
     out.world_normal = rot_normal;
     out.world_pos = in.world_center + world_offset;
     out.color = in.color;
+    out.unlit = in.unlit;
     return out;
 }
 
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
+    if (in.unlit > 0.5) {
+        return vec4<f32>(in.color, 1.0);
+    }
     let n = normalize(in.world_normal);
     let ambient = 0.3;
     let diffuse = max(dot(n, -light.direction.xyz), 0.0);

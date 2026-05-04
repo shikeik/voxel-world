@@ -26,6 +26,8 @@ pub struct GizmoInstance {
     pub world_rotation: [f32; 4],
     pub base_scale: [f32; 3],
     pub scale_mask: [f32; 3],
+    /// 1.0 = 不受光照与雾影响，直接输出纯色。
+    pub unlit: f32,
 }
 
 impl GizmoInstance {
@@ -36,6 +38,7 @@ impl GizmoInstance {
         world_rotation: glam::Quat,
         base_scale: glam::Vec3,
         scale_mask: glam::Vec3,
+        unlit: f32,
     ) -> Self {
         Self {
             world_center: world_center.to_array(),
@@ -44,6 +47,7 @@ impl GizmoInstance {
             world_rotation: world_rotation.to_array(),
             base_scale: base_scale.to_array(),
             scale_mask: scale_mask.to_array(),
+            unlit,
         }
     }
 }
@@ -226,6 +230,11 @@ fn create_gizmo_pipeline(
                 shader_location: 7,
                 format: wgpu::VertexFormat::Float32x3,
             },
+            wgpu::VertexAttribute {
+                offset: 68,
+                shader_location: 8,
+                format: wgpu::VertexFormat::Float32,
+            },
         ],
     };
 
@@ -370,6 +379,7 @@ impl Gizmos {
         pixel_size: f32,
         color: [f32; 3],
         base_scale: glam::Vec3,
+        unlit: f32,
     ) {
         self.box_instances.push(GizmoInstance::new(
             center,
@@ -378,6 +388,7 @@ impl Gizmos {
             rotation,
             base_scale,
             glam::Vec3::ONE,
+            unlit,
         ));
     }
 
@@ -389,6 +400,7 @@ impl Gizmos {
         pixel_size: f32,
         color: [f32; 3],
         base_scale: glam::Vec3,
+        unlit: f32,
     ) {
         self.plane_instances.push(GizmoInstance::new(
             center,
@@ -397,6 +409,7 @@ impl Gizmos {
             rotation,
             base_scale,
             glam::Vec3::ONE,
+            unlit,
         ));
     }
 

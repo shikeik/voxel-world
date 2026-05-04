@@ -634,6 +634,7 @@ impl App {
                 80.0,
                 [1.0, 1.0, 1.0],
                 glam::Vec3::ONE,
+                0.0,
             );
             // 红色单面平面
             g.draw_fixed_plane(
@@ -642,6 +643,7 @@ impl App {
                 80.0,
                 [1.0, 0.2, 0.2],
                 glam::Vec3::ONE,
+                0.0,
             );
             // 绿色 Billboard 面片
             let billboard_pos = (GIZMO_DEMO_POS + glam::Vec3::new(0.0, 0.0, -5.0)) * s;
@@ -657,7 +659,7 @@ impl App {
                 };
                 let up = forward.cross(right);
                 let rot = glam::Quat::from_mat3(&glam::Mat3::from_cols(forward, up, -right));
-                g.draw_fixed_plane(billboard_pos, rot, 80.0, [0.2, 1.0, 0.2], glam::Vec3::ONE);
+                g.draw_fixed_plane(billboard_pos, rot, 80.0, [0.2, 1.0, 0.2], glam::Vec3::ONE, 0.0);
             }
             // 蓝色细长柱子（无旋转）
             let thin = glam::Vec3::new(0.1, 2.0, 0.1);
@@ -667,6 +669,7 @@ impl App {
                 80.0,
                 [0.2, 0.2, 1.0],
                 thin,
+                0.0,
             );
             // 黄色细长 Billboard 面片（始终面向相机）
             let billboard_pos2 = (GIZMO_DEMO_POS + glam::Vec3::new(0.0, 0.0, -10.0)) * s;
@@ -681,7 +684,22 @@ impl App {
                 };
                 let up = forward.cross(right);
                 let rot = glam::Quat::from_mat3(&glam::Mat3::from_cols(forward, up, -right));
-                g.draw_fixed_plane(billboard_pos2, rot, 80.0, [1.0, 1.0, 0.2], thin);
+                g.draw_fixed_plane(billboard_pos2, rot, 80.0, [1.0, 1.0, 0.2], thin, 0.0);
+            }
+            // 第6个：黄色细长 Billboard 面片副本，放在右侧，不受光照
+            let billboard_pos3 = (GIZMO_DEMO_POS + glam::Vec3::new(2.5, 0.0, -10.0)) * s;
+            let to_camera3 = camera_pos - billboard_pos3;
+            if let Some(forward) = to_camera3.try_normalize() {
+                let world_up = glam::Vec3::Y;
+                let right = world_up.cross(forward);
+                let right = if right.length_squared() > 0.001 {
+                    right.normalize()
+                } else {
+                    glam::Vec3::X.cross(forward).normalize()
+                };
+                let up = forward.cross(right);
+                let rot = glam::Quat::from_mat3(&glam::Mat3::from_cols(forward, up, -right));
+                g.draw_fixed_plane(billboard_pos3, rot, 80.0, [1.0, 1.0, 0.2], thin, 1.0);
             }
         }
 
