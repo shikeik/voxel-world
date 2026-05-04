@@ -369,31 +369,33 @@ impl Gizmos {
         rotation: glam::Quat,
         pixel_size: f32,
         color: [f32; 3],
+        base_scale: glam::Vec3,
     ) {
         self.box_instances.push(GizmoInstance::new(
             center,
             color,
             pixel_size,
             rotation,
-            glam::Vec3::ONE,
+            base_scale,
             glam::Vec3::ONE,
         ));
     }
 
-    /// 屏幕固定大小的双面平面（XY 轴），无论远近屏幕像素尺寸恒定。
+    /// 屏幕固定大小的单面平面（ZY 轴，法线朝 +X），无论远近屏幕像素尺寸恒定。
     pub fn draw_fixed_plane(
         &mut self,
         center: glam::Vec3,
         rotation: glam::Quat,
         pixel_size: f32,
         color: [f32; 3],
+        base_scale: glam::Vec3,
     ) {
         self.plane_instances.push(GizmoInstance::new(
             center,
             color,
             pixel_size,
             rotation,
-            glam::Vec3::ONE,
+            base_scale,
             glam::Vec3::ONE,
         ));
     }
