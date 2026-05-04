@@ -358,10 +358,12 @@ impl GameState {
         if let Some(pos) = self.focus_block {
             let new_pos = if let Some(face) = self.focus_face {
                 let normal = face.normal();
+                // DDA 返回的 face 是射线来源方向的面（normal 指向玩家），
+                // 放置需在面的对侧（远离玩家），故用 pos - normal。
                 [
-                    pos[0] + normal[0] as i32,
-                    pos[1] + normal[1] as i32,
-                    pos[2] + normal[2] as i32,
+                    pos[0] - normal[0] as i32,
+                    pos[1] - normal[1] as i32,
+                    pos[2] - normal[2] as i32,
                 ]
             } else {
                 // 未命中实体方块，直接在终点空气位置放置
