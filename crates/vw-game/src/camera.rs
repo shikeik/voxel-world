@@ -109,9 +109,10 @@ impl CameraController {
 
     /// DDA 射线检测，返回命中的方块坐标和命中的面。
     ///
-    /// 命中实体方块时，返回 `(方块坐标, 命中的面)`。
-    /// 未命中任何实体方块时，返回 `None`（不返回终点空气坐标）。
-    pub fn raycast_focus(&self, chunks: &[ChunkState], max_dist: f32) -> Option<([i32; 3], vw_core::Face)> {
+    /// - 命中实体方块时：返回 `(方块坐标, Some(命中的面))`
+    /// - 未命中任何实体方块时：返回 `(终点空气坐标, None)`
+    /// - 射线长度为零时：返回 `None`
+    pub fn raycast_focus(&self, chunks: &[ChunkState], max_dist: f32) -> Option<([i32; 3], Option<vw_core::Face>)> {
         let origin = self.position;
         let dir = self.camera.forward;
         let dir_len = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]).sqrt();
@@ -168,6 +169,18 @@ impl CameraController {
             },
         ];
 
+        // 交互距离终点坐标（空气位置，用于无命中时显示焦点框）
+        let end_pos = [
+            origin[0] + rd[0] * max_dist,
+            origin[1] + rd[1] * max_dist,
+            origin[2] + rd[2] * max_dist,
+        ];
+        let end_block = [
+            end_pos[0].floor() as i32,
+            end_pos[1].floor() as i32,
+            end_pos[2].floor() as i32,
+        ];
+
         // max_steps 为安全上限，实际由 t_step 距离跟踪控制
         let max_steps = (max_dist.ceil() as i32 + 2).max(1);
         // 记录最后一步的轴和方向，用于推断命中面
@@ -200,7 +213,7 @@ impl CameraController {
                             }
                         }
                     };
-                    return Some((map_pos, face));
+                    return Some((map_pos, Some(face)));
                 }
             }
 
@@ -236,7 +249,8 @@ impl CameraController {
                 }
             }
         }
-        None
+        // 未命中任何实体方块，返回终点空气坐标（焦点框继续显示）
+        Some((end_block, None))
     }
 }
 

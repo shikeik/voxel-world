@@ -350,15 +350,20 @@ impl GameState {
         }
     }
 
-    /// 在焦点方块的相邻面放置新方块。
+    /// 在焦点方块的相邻面（或空气终点）放置新方块。
     pub fn place_focus_block(&mut self, block: BlockId) {
-        if let (Some(pos), Some(face)) = (self.focus_block, self.focus_face) {
-            let normal = face.normal();
-            let new_pos = [
-                pos[0] + normal[0] as i32,
-                pos[1] + normal[1] as i32,
-                pos[2] + normal[2] as i32,
-            ];
+        if let Some(pos) = self.focus_block {
+            let new_pos = if let Some(face) = self.focus_face {
+                let normal = face.normal();
+                [
+                    pos[0] + normal[0] as i32,
+                    pos[1] + normal[1] as i32,
+                    pos[2] + normal[2] as i32,
+                ]
+            } else {
+                // 未命中实体方块，直接在终点空气位置放置
+                pos
+            };
             self.set_block_world(new_pos[0], new_pos[1], new_pos[2], block);
         }
     }
@@ -486,7 +491,7 @@ impl GameState {
             .camera_controller
             .raycast_focus(&self.chunks, self.config.raycast_max_dist);
         self.focus_block = hit.map(|(pos, _)| pos);
-        self.focus_face = hit.map(|(_, face)| face);
+        self.focus_face = hit.and_then(|(_, face)| face);
 
         // ---- 性能统计惰性刷新（体素数 + 非空 chunk 数） ----
         self.perf_stats.refresh_voxel_stats(&self.chunks);
