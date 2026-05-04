@@ -101,7 +101,7 @@ pub fn settings_contents(
             SettingsTab::Help => help_tab(ui),
         }
         // 底部安全边距，避免最下方控件被裁切
-        ui.add_space(8.0);
+        ui.add_space(16.0);
     });
 }
 
@@ -260,14 +260,25 @@ fn display_tab(
     }
 
     ui.add_space(8.0);
-    ui.label(egui::RichText::new("雾效:").color(egui::Color32::WHITE));
+    ui.label(egui::RichText::new("相机:").color(egui::Color32::WHITE));
     ui.horizontal(|ui| {
         ui.label("近:");
-        ui.add(egui::Slider::new(&mut game_state.config.fog_near, 5.0..=500.0).text(""));
+        ui.add(egui::Slider::new(&mut game_state.camera_controller.camera.near, 0.1..=100.0).text(""));
     });
     ui.horizontal(|ui| {
         ui.label("远: ");
-        ui.add(egui::Slider::new(&mut game_state.config.fog_far, 20.0..=1600.0).text(""));
+        ui.add(egui::Slider::new(&mut game_state.camera_controller.camera.far, 500.0..=10000.0).text(""));
+    });
+
+    ui.add_space(8.0);
+    ui.label(egui::RichText::new("雾效:").color(egui::Color32::WHITE));
+    ui.horizontal(|ui| {
+        ui.label("近:");
+        ui.add(egui::Slider::new(&mut game_state.config.fog_near, 5.0..=5000.0).text(""));
+    });
+    ui.horizontal(|ui| {
+        ui.label("远: ");
+        ui.add(egui::Slider::new(&mut game_state.config.fog_far, 20.0..=10000.0).text(""));
     });
 
     // ---- 窗口模式（仅桌面端） ----

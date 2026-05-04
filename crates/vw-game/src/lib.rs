@@ -117,10 +117,13 @@ pub struct GameConfig {
     pub mouse_sensitivity: f32,
     /// Android 端触摸滑动视角灵敏度（乘数）
     pub touch_look_sensitivity: f32,
+
+    // TODO 这里雾效当前可能是像素单位而不是blocks单位需要确认并修复
     /// 雾效起始距离（单位：blocks）
     pub fog_near: f32,
     /// 雾效完全覆盖距离（单位：blocks）
     pub fog_far: f32,
+
     /// 世界 X 方向区块数
     pub world_cx: i32,
     /// 世界 Z 方向区块数
@@ -148,17 +151,17 @@ impl Default for GameConfig {
         Self {
             mode: FrameRateMode::Unlimited,
             vsync: false,
-            unlimited_rate: 2000.0,
+            unlimited_rate: 20000.0,
             mouse_sensitivity: 0.005,
             touch_look_sensitivity: 1.6,
-            fog_near: 30.0,
-            fog_far: 150.0,
+            fog_near: 50.0,
+            fog_far: 300.0,
             world_cx: 4,
             world_cz: 4,
             world_height_blocks: 128,
             max_terrain_height: 96,
             move_speed: 8.0,
-            raycast_max_dist: 6.0,
+            raycast_max_dist: 25.0,
             block_render_scale: 5.0,
             window_mode: WindowMode::Windowed,
             exclusive_video_mode: None,

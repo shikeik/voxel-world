@@ -53,6 +53,12 @@ impl CameraController {
         self.camera.position = position;
     }
 
+    /// 强制设置相机远近裁剪面。
+    pub fn set_near_far(&mut self, near: f32, far: f32) {
+        self.camera.near = near;
+        self.camera.far = far;
+    }
+
     /// 强制设置观察方向（通过 yaw/pitch）。
     pub fn look_dir(&mut self, dir: [f32; 3]) {
         let (yaw, pitch) = look_at(
