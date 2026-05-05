@@ -290,6 +290,38 @@ fn display_tab(
                 .text("blocks"),
         );
     });
+    ui.horizontal(|ui| {
+        ui.label("偏移:");
+        ui.add(
+            egui::Slider::new(&mut game_state.config.shadow_bias, 0.001..=0.02)
+                .text(""),
+        );
+    });
+    ui.horizontal(|ui| {
+        ui.label("分辨率:");
+        let sizes = [(512, "512"), (1024, "1024"), (2048, "2048"), (4096, "4096")];
+        let current = game_state.config.shadow_map_size;
+        egui::ComboBox::from_id_salt("shadow_map_size")
+            .width(ui.available_width())
+            .selected_text(
+                egui::RichText::new(current.to_string()).color(egui::Color32::WHITE),
+            )
+            .show_ui(ui, |ui| {
+                for (size, label) in sizes {
+                    let selected = current == size;
+                    if ui
+                        .selectable_label(
+                            selected,
+                            egui::RichText::new(label).color(egui::Color32::WHITE),
+                        )
+                        .clicked()
+                        && !selected
+                    {
+                        game_state.config.shadow_map_size = size;
+                    }
+                }
+            });
+    });
 
     // ---- 窗口模式（仅桌面端） ----
     #[cfg(not(target_os = "android"))]

@@ -146,6 +146,10 @@ pub struct GameConfig {
     pub terrain_noise: TerrainNoiseConfig,
     /// 阴影覆盖半尺寸（正交投影范围，单位：blocks）
     pub shadow_half_size: f32,
+    /// 阴影贴图分辨率（如 512/1024/2048/4096）
+    pub shadow_map_size: u32,
+    /// 阴影偏移（防止 shadow acne）
+    pub shadow_bias: f32,
 }
 
 impl Default for GameConfig {
@@ -166,6 +170,8 @@ impl Default for GameConfig {
             raycast_max_dist: 25.0,
             block_render_scale: 5.0,
             shadow_half_size: 80.0,
+            shadow_map_size: 2048,
+            shadow_bias: 0.005,
             window_mode: WindowMode::Windowed,
             exclusive_video_mode: None,
             terrain_noise: TerrainNoiseConfig::default(),

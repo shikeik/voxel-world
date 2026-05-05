@@ -13,7 +13,10 @@ struct LightUniform {
     _pad0: f32,
     fog_near: f32,
     fog_far: f32,
-    _pad1: vec2<f32>,
+    shadow_bias: f32,
+    _pad1: f32,
+    _pad2: vec2<f32>,
+    _pad3: vec2<f32>,
 };
 @group(0) @binding(1)
 var<uniform> light: LightUniform;
@@ -126,7 +129,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let depth = coord.z;
     var shadow = 1.0;
     let sampled = textureSample(shadow_map, shadow_sampler, uv);
-    let bias = 0.005;
+    let bias = light.shadow_bias;
     if (uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0 && depth <= 1.0) {
         if (sampled < depth - bias) {
             shadow = 0.0;

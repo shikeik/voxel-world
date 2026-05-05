@@ -82,6 +82,12 @@ pub struct WgpuRenderer {
     block_render_scale: f32,
     // 阴影正交投影半尺寸（单位：blocks）
     shadow_half_size: f32,
+    // 阴影偏移（防止 shadow acne）
+    shadow_bias: f32,
+    // 阴影贴图分辨率
+    shadow_map_size: u32,
+    // shadow_map_bind_group_layout（分辨率变化时需重建 bind group）
+    shadow_map_bind_group_layout: wgpu::BindGroupLayout,
     // 世界高度（用于 chunk 边界线贯通高度）
     world_height_blocks: i32,
 
@@ -138,13 +144,16 @@ struct LightUniform {
     _pad0: f32,
     fog_near: f32,
     fog_far: f32,
-    _pad1: [f32; 2],
+    shadow_bias: f32,
+    _pad1: f32,
+    _pad2: glam::Vec2,
+    _pad3: glam::Vec2,
 }
 
 impl LightUniform {
     const FOG_COLOR: [f32; 3] = SKY_COLOR;
 
-    fn new(direction: [f32; 3], color: [f32; 3], fog_near: f32, fog_far: f32) -> Self {
+    fn new(direction: [f32; 3], color: [f32; 3], fog_near: f32, fog_far: f32, shadow_bias: f32) -> Self {
         Self {
             direction: [direction[0], direction[1], direction[2], 0.0],
             color: [color[0], color[1], color[2], 1.0],
@@ -152,7 +161,10 @@ impl LightUniform {
             _pad0: 0.0,
             fog_near,
             fog_far,
-            _pad1: [0.0, 0.0],
+            shadow_bias,
+            _pad1: 0.0,
+            _pad2: glam::Vec2::ZERO,
+            _pad3: glam::Vec2::ZERO,
         }
     }
 }
@@ -277,7 +289,7 @@ impl WgpuRenderer {
         });
 
         let (shadow_texture, shadow_view, shadow_sampler) =
-            shadow_renderer::create_shadow_resources(&device);
+            shadow_renderer::create_shadow_resources(&device, 2048);
 
         let light_mvp_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("light_mvp_uniform"),
@@ -498,7 +510,7 @@ impl WgpuRenderer {
             cache: None,
         });
 
-        let light = LightUniform::new(DEFAULT_SUN_DIRECTION, [1.0, 1.0, 1.0], fog_near, fog_far);
+        let light = LightUniform::new(DEFAULT_SUN_DIRECTION, [1.0, 1.0, 1.0], fog_near, fog_far, 0.005);
         queue.write_buffer(&light_buffer, 0, bytemuck::cast_slice(&[light]));
 
         let (depth_texture, depth_view) = Self::create_depth_texture(&device, &config);
@@ -547,6 +559,9 @@ impl WgpuRenderer {
             fog_far,
             block_render_scale: 1.0,
             shadow_half_size: 80.0,
+            shadow_bias: 0.005,
+            shadow_map_size: 2048,
+            shadow_map_bind_group_layout,
             world_height_blocks: 128,
 
             gizmos,
@@ -659,6 +674,7 @@ impl WgpuRenderer {
             [intensity, intensity * 0.92, intensity * 0.75],
             self.fog_near,
             self.fog_far,
+            self.shadow_bias,
         );
         self.queue
             .write_buffer(&self.light_buffer, 0, bytemuck::cast_slice(&[light]));
@@ -819,6 +835,42 @@ impl WgpuRenderer {
 
     pub fn set_shadow_half_size(&mut self, size: f32) {
         self.shadow_half_size = size;
+    }
+
+    pub fn set_shadow_bias(&mut self, bias: f32) {
+        self.shadow_bias = bias;
+    }
+
+    /// 修改 shadow map 分辨率（如 512/1024/2048/4096）。
+    /// 变化时会重建 shadow texture、view、sampler 和 bind group。
+    pub fn set_shadow_map_size(&mut self, size: u32) {
+        if self.shadow_map_size == size {
+            return;
+        }
+        self.shadow_map_size = size;
+        let (shadow_texture, shadow_view, shadow_sampler) =
+            shadow_renderer::create_shadow_resources(&self.device, size);
+        self.shadow_texture = shadow_texture;
+        self.shadow_view = shadow_view;
+        self.shadow_sampler = shadow_sampler;
+        self.shadow_map_bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("shadow_map_bind_group"),
+            layout: &self.shadow_map_bind_group_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: self.light_mvp_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&self.shadow_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(&self.shadow_sampler),
+                },
+            ],
+        });
     }
 
     /// 设置世界高度（用于 chunk 边界线贯通高度）。

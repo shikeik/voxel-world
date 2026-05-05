@@ -2,7 +2,7 @@
 
 use crate::WgpuRenderer;
 
-const SHADOW_MAP_SIZE: u32 = 2048;
+
 const SHADOW_NEAR: f32 = 10.0;
 const SHADOW_FAR: f32 = 400.0;
 const SHADOW_EYE_DISTANCE: f32 = 200.0;
@@ -66,10 +66,11 @@ impl WgpuRenderer {
 /// Shadow map 纹理和采样器创建辅助函数。
 pub(crate) fn create_shadow_resources(
     device: &wgpu::Device,
+    shadow_map_size: u32,
 ) -> (wgpu::Texture, wgpu::TextureView, wgpu::Sampler) {
     let size = wgpu::Extent3d {
-        width: SHADOW_MAP_SIZE,
-        height: SHADOW_MAP_SIZE,
+        width: shadow_map_size,
+        height: shadow_map_size,
         depth_or_array_layers: 1,
     };
     let desc = wgpu::TextureDescriptor {
