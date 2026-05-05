@@ -210,6 +210,14 @@ impl GameConfig {
             ..Default::default()
         }
     }
+
+    pub fn fixed_300() -> Self {
+        Self {
+            mode: FrameRateMode::Fixed(300),
+            vsync: false,
+            ..Default::default()
+        }
+    }
 }
 
 // ------------------------------------------------------------------

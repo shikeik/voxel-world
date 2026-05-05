@@ -146,6 +146,8 @@ pub struct App {
     safe_insets_inited: bool,
     // 显示器视频模式缓存（开局枚举一次，避免每帧查询系统）
     video_modes: Vec<(u32, u32, u32)>,
+    // FPS 显示历史（每 0.5s 一条，与 HUD 同步）
+    fps_display_history: Vec<usize>,
 }
 
 impl Default for App {
@@ -190,6 +192,7 @@ impl App {
             #[cfg(target_os = "android")]
             safe_insets_inited: false,
             video_modes: Vec::new(),
+            fps_display_history: Vec::with_capacity(120),
         }
     }
 
@@ -491,6 +494,7 @@ impl ApplicationHandler for App {
 
         match &event {
             WindowEvent::CloseRequested => {
+                self.print_fps_stats();
                 event_loop.exit();
             }
             WindowEvent::Resized(new_size) => {
@@ -517,6 +521,7 @@ impl ApplicationHandler for App {
                         }
                     }
                     if code == WinitKeyCode::Escape && key_event.state == ElementState::Pressed {
+                        self.print_fps_stats();
                         event_loop.exit();
                         return;
                     }
@@ -620,6 +625,19 @@ impl App {
         }
     }
 
+    /// 打印 FPS 历史记录（程序退出前调用，每 0.5s 一条，与 HUD 同步）。
+    fn print_fps_stats(&self) {
+        if self.fps_display_history.is_empty() {
+            return;
+        }
+        log::info!("========== FPS 历史 (每 0.5s 一条，共 {} 条) ==========", self.fps_display_history.len());
+        for (i, &fps) in self.fps_display_history.iter().enumerate() {
+            let sec = i as f32 * 0.5;
+            log::info!("  [{:>6.1}s] {} FPS", sec, fps);
+        }
+        log::info!("=====================================================");
+    }
+
     /// 计算 Billboard 朝向：让面片始终面向 `camera_pos`。
     ///
     /// 返回 `Some(Quat)`，若 `billboard_pos` 与 `camera_pos` 重合则返回 `None`。
@@ -686,6 +704,8 @@ impl App {
     }
 
     fn render_frame(&mut self) {
+        let frame_start = web_time::Instant::now();
+
         // 1. 更新帧状态（时间、输入、动画、游戏逻辑、FPS）
         let (_dt, _input) = self.update_frame_state();
 
@@ -751,6 +771,25 @@ impl App {
 
         // 8. 应用待处理的状态变更（世界类型、增量生成、光标、窗口模式）
         self.apply_pending_changes(world_type_change);
+
+        // 9. 帧率限制（固定帧率时高精度等待，消除帧率跳动）
+        if let Some(game_state) = &self.game_state {
+            if let vw_game::FrameRateMode::Fixed(target_fps) = game_state.config.mode {
+                let target_duration =
+                    std::time::Duration::from_secs_f32(1.0 / target_fps as f32);
+                let elapsed = frame_start.elapsed();
+                if elapsed < target_duration {
+                    let remaining = target_duration - elapsed;
+                    // 先 sleep 大部分，留 1ms 给 spin_loop 做精确微调
+                    if remaining > std::time::Duration::from_millis(2) {
+                        std::thread::sleep(remaining - std::time::Duration::from_millis(1));
+                    }
+                    while frame_start.elapsed() < target_duration {
+                        std::hint::spin_loop();
+                    }
+                }
+            }
+        }
     }
 
     /// 更新一帧的时间、输入、动画、游戏逻辑与 FPS 计数。
@@ -799,7 +838,7 @@ impl App {
         }
     }
 
-    /// FPS 计数器更新（每 0.5s 刷新一次显示值）。
+    /// FPS 计数器更新（每 0.5s 刷新一次显示值，同时记录到历史）。
     fn update_fps_counter(&mut self, dt: f32) {
         self.real_fps_frames += 1;
         self.real_fps_timer += dt;
@@ -808,6 +847,7 @@ impl App {
             self.real_fps_display = (self.real_fps_frames as f32 / self.real_fps_timer) as usize;
             self.real_fps_frames = 0;
             self.real_fps_timer = 0.0;
+            self.fps_display_history.push(self.real_fps_display);
         }
     }
 
