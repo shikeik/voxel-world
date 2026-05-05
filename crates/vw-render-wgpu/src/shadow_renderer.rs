@@ -9,17 +9,34 @@ const SHADOW_EYE_DISTANCE: f32 = 200.0;
 
 impl WgpuRenderer {
     /// 构建光空间 view-projection 矩阵（正交投影）。
-    /// scene_center 使用相机位置，使阴影始终跟随玩家。
+    /// scene_center 使用相机位置并对齐到 shadow map texel 网格，消除移动时的阴影抖动。
     pub(crate) fn build_light_view_proj(&self, camera_position: [f32; 3]) -> [[f32; 4]; 4] {
         use glam::{Mat4, Vec3};
 
         let light_dir = Vec3::from_array(self.sun_direction).normalize();
         let scene_center = Vec3::from_array(camera_position);
-        let eye = scene_center - light_dir * SHADOW_EYE_DISTANCE;
-        let target = scene_center;
         let up = Vec3::Y;
 
         let half_size = self.shadow_half_size;
+        let texel_size = (2.0 * half_size) / self.shadow_map_size as f32;
+
+        // 计算 light view 空间的基向量
+        let right = up.cross(light_dir).normalize();
+        let up_dir = light_dir.cross(right).normalize();
+
+        // 将 scene_center 在 right 和 up_dir 方向上对齐到 texel 网格
+        // 这样 shadow map 的像素在世界空间中保持固定，消除抖动
+        let center_right = scene_center.dot(right);
+        let center_up = scene_center.dot(up_dir);
+        let snapped_center_right = (center_right / texel_size).round() * texel_size;
+        let snapped_center_up = (center_up / texel_size).round() * texel_size;
+        let snapped_center = right * snapped_center_right
+            + up_dir * snapped_center_up
+            + light_dir * scene_center.dot(light_dir);
+
+        let eye = snapped_center - light_dir * SHADOW_EYE_DISTANCE;
+        let target = snapped_center;
+
         let view = Mat4::look_at_rh(eye, target, up);
         let proj = Mat4::orthographic_rh(
             -half_size,
