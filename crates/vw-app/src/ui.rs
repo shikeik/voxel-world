@@ -350,36 +350,6 @@ fn display_tab(
             }
         });
 
-        // 帧率限制
-        ui.add_space(8.0);
-        ui.label(egui::RichText::new("帧率限制:").color(egui::Color32::WHITE));
-        ui.horizontal(|ui| {
-            use vw_game::FrameRateMode;
-            let current = game_state.config.mode;
-            let modes = [
-                (FrameRateMode::Unlimited, "无限制"),
-                (FrameRateMode::Fixed(60), "60 FPS"),
-                (FrameRateMode::Fixed(120), "120 FPS"),
-                (FrameRateMode::Fixed(144), "144 FPS"),
-                (FrameRateMode::Fixed(240), "240 FPS"),
-                (FrameRateMode::Fixed(300), "300 FPS"),
-                (FrameRateMode::Fixed(330), "330 FPS"),
-            ];
-            for (mode, label) in modes {
-                let active = current == mode;
-                if ui
-                    .selectable_label(
-                        active,
-                        egui::RichText::new(label).color(egui::Color32::WHITE),
-                    )
-                    .clicked()
-                    && !active
-                {
-                    game_state.config.mode = mode;
-                }
-            }
-        });
-
         // 独占全屏分辨率选择
         if game_state.config.window_mode == vw_game::WindowMode::Exclusive
             && !video_modes.is_empty()
@@ -414,6 +384,45 @@ fn display_tab(
                             && !selected
                         {
                             game_state.config.exclusive_video_mode = Some((*w, *h, *hz));
+                        }
+                    }
+                });
+        }
+
+        // 帧率限制
+        ui.add_space(8.0);
+        ui.label(egui::RichText::new("帧率限制:").color(egui::Color32::WHITE));
+        {
+            use vw_game::FrameRateMode;
+            let current = game_state.config.mode;
+            let current_label = match current {
+                FrameRateMode::Unlimited => "无限制".to_string(),
+                FrameRateMode::Fixed(fps) => format!("{} FPS", fps),
+            };
+            let modes = [
+                (FrameRateMode::Unlimited, "无限制"),
+                (FrameRateMode::Fixed(60), "60 FPS"),
+                (FrameRateMode::Fixed(120), "120 FPS"),
+                (FrameRateMode::Fixed(144), "144 FPS"),
+                (FrameRateMode::Fixed(240), "240 FPS"),
+                (FrameRateMode::Fixed(300), "300 FPS"),
+                (FrameRateMode::Fixed(330), "330 FPS"),
+            ];
+            egui::ComboBox::from_id_salt("frame_rate_limit")
+                .width(ui.available_width())
+                .selected_text(egui::RichText::new(&current_label).color(egui::Color32::WHITE))
+                .show_ui(ui, |ui| {
+                    for (mode, label) in modes {
+                        let selected = current == mode;
+                        if ui
+                            .selectable_label(
+                                selected,
+                                egui::RichText::new(label).color(egui::Color32::WHITE),
+                            )
+                            .clicked()
+                            && !selected
+                        {
+                            game_state.config.mode = mode;
                         }
                     }
                 });
