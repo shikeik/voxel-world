@@ -218,10 +218,10 @@ impl App {
             .expect("渲染器初始化失败");
         let surface_format = renderer.surface_format();
         let game_state = GameState::new(config);
-        renderer.set_block_render_scale(game_state.config.block_render_scale);
+        renderer.set_block_world_size(game_state.config.block_size);
 
         // 将区块网格上传到 GPU（跳过空网格）
-        let scale = game_state.config.block_render_scale;
+        let block_size = game_state.config.block_size;
         for chunk_state in &game_state.chunks {
             let chunk = &chunk_state.chunk;
             let Some(mesh) = &chunk_state.mesh else {
@@ -231,7 +231,7 @@ impl App {
                 continue;
             }
             let mesh_data = vw_render_api::mesh_to_data(mesh);
-            let transform = Self::chunk_transform(chunk.cx, chunk.cy, chunk.cz, scale);
+            let transform = Self::chunk_transform(chunk.cx, chunk.cy, chunk.cz, block_size);
             let handle = renderer.upload_chunk_mesh(&mesh_data, &transform);
             self.chunk_handles
                 .insert((chunk.cx, chunk.cy, chunk.cz), handle);
@@ -602,17 +602,17 @@ impl ApplicationHandler for App {
 
 impl App {
     /// 由 chunk 坐标计算世界空间 Transform。
-    fn chunk_transform(cx: i32, cy: i32, cz: i32, scale: f32) -> vw_render_api::Transform {
+    fn chunk_transform(cx: i32, cy: i32, cz: i32, block_size: f32) -> vw_render_api::Transform {
         use glam::Vec3;
         let offset = Vec3::new(
-            cx as f32 * vw_core::CHUNK_SIZE as f32 * scale,
-            cy as f32 * vw_core::CHUNK_SIZE as f32 * scale,
-            cz as f32 * vw_core::CHUNK_SIZE as f32 * scale,
+            cx as f32 * vw_core::CHUNK_SIZE as f32 * block_size,
+            cy as f32 * vw_core::CHUNK_SIZE as f32 * block_size,
+            cz as f32 * vw_core::CHUNK_SIZE as f32 * block_size,
         );
         vw_render_api::Transform {
             position: offset.to_array(),
             rotation: [0.0, 0.0, 0.0, 1.0],
-            scale: [scale, scale, scale],
+            scale: [block_size, block_size, block_size],
         }
     }
 
@@ -640,7 +640,7 @@ impl App {
         let (Some(game_state), Some(renderer)) = (&mut self.game_state, &mut self.renderer) else {
             return;
         };
-        let scale = game_state.config.block_render_scale;
+        let block_size = game_state.config.block_size;
         let to_rebuild: Vec<(usize, i32, i32, i32)> = game_state
             .dirty_chunks
             .drain(..)
@@ -660,7 +660,7 @@ impl App {
                 vw_mesh::greedy_mesh_with_neighbors(chunk, neighbors)
             };
             let mesh_data = vw_render_api::mesh_to_data(&mesh);
-            let transform = Self::chunk_transform(cx, cy, cz, scale);
+            let transform = Self::chunk_transform(cx, cy, cz, block_size);
             // 更新渲染 handle
             let key = (cx, cy, cz);
             let old_handle = self.chunk_handles.get(&key).copied();
@@ -1117,7 +1117,7 @@ impl App {
 
         const BATCH_SIZE: usize = 16;
         let (done, total) = game_state.regenerate_step(BATCH_SIZE);
-        let scale = game_state.config.block_render_scale;
+        let block_size = game_state.config.block_size;
         let start_idx = done.saturating_sub(BATCH_SIZE);
         for i in start_idx..done {
             let chunk_state = &game_state.chunks[i];
@@ -1129,7 +1129,7 @@ impl App {
                 continue;
             }
             let mesh_data = vw_render_api::mesh_to_data(mesh);
-            let transform = Self::chunk_transform(chunk.cx, chunk.cy, chunk.cz, scale);
+            let transform = Self::chunk_transform(chunk.cx, chunk.cy, chunk.cz, block_size);
             let handle = renderer.upload_chunk_mesh(&mesh_data, &transform);
             self.chunk_handles
                 .insert((chunk.cx, chunk.cy, chunk.cz), handle);

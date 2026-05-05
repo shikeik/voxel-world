@@ -136,8 +136,8 @@ pub struct GameConfig {
     pub move_speed: f32,
     /// 交互距离（DDA 射线最大检测距离，单位：blocks）
     pub raycast_max_dist: f32,
-    /// 方块渲染缩放比例（1.0 = 原始大小）
-    pub block_render_scale: f32,
+    /// 每个方块在世界坐标中占多少单位（默认 5.0 = 每个方块 5×5×5 世界单位）
+    pub block_size: f32,
     /// 窗口显示模式
     pub window_mode: WindowMode,
     /// 独占全屏时使用的分辨率 (width, height, refresh_rate_millihertz)
@@ -168,7 +168,7 @@ impl Default for GameConfig {
             max_terrain_height: 96,
             move_speed: 8.0,
             raycast_max_dist: 25.0,
-            block_render_scale: 5.0,
+            block_size: 5.0,
             shadow_half_size: 200.0,
             shadow_map_size: 2048,
             shadow_bias: 0.001,
@@ -310,7 +310,17 @@ impl GameState {
         let mut perf_stats = PerfStats::new();
         let chunks = WorldGenerator::generate(world_type, &config, &mut perf_stats);
 
-        let camera_controller = CameraController::new([-2.0, 12.0, -2.0], [2.0, 12.0, 2.0]);
+        let start_pos = [
+            -2.0 * config.block_size,
+            12.0 * config.block_size,
+            -2.0 * config.block_size,
+        ];
+        let target_pos = [
+            2.0 * config.block_size,
+            12.0 * config.block_size,
+            2.0 * config.block_size,
+        ];
+        let camera_controller = CameraController::new(start_pos, target_pos);
 
         Self {
             chunks,
@@ -449,7 +459,7 @@ impl GameState {
     fn apply_gravity_to_column(&mut self, wx: i32, wz: i32) {
         let world_height = self.config.world_height_blocks;
         let column: Vec<BlockId> = (0..world_height)
-            .filter_map(|wy| self.get_block_world(wx, wy, wz))
+            .map(|wy| self.get_block_world(wx, wy, wz).unwrap_or(BlockId::AIR))
             .collect();
 
         let mut new_column = vec![BlockId::AIR; world_height as usize];
@@ -526,7 +536,7 @@ impl GameState {
         // ---- DDA 射线检测焦点方块 ----
         let hit = self
             .camera_controller
-            .raycast_focus(&self.chunks, self.config.raycast_max_dist);
+            .raycast_focus(&self.chunks, self.config.raycast_max_dist, self.config.block_size);
         self.focus_block = hit.map(|(pos, _)| pos);
         self.focus_face = hit.and_then(|(_, face)| face);
 

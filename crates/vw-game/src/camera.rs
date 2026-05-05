@@ -149,11 +149,12 @@ impl CameraController {
         &self,
         chunks: &[ChunkState],
         max_dist: f32,
+        block_size: f32,
     ) -> Option<([i32; 3], Option<vw_core::Face>)> {
         let origin = self.position;
         let dir = self.camera.forward;
         let dir_len = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]).sqrt();
-        if dir_len < DIR_EPSILON {
+        if dir_len < DIR_EPSILON || block_size <= 0.0 {
             return None;
         }
         let rd_raw = [dir[0] / dir_len, dir[1] / dir_len, dir[2] / dir_len];
@@ -176,10 +177,18 @@ impl CameraController {
             },
         ];
 
+        // 将世界坐标转换为 block 坐标进行 DDA 步进
+        let origin_b = [
+            origin[0] / block_size,
+            origin[1] / block_size,
+            origin[2] / block_size,
+        ];
+        let max_dist_b = max_dist / block_size;
+
         let mut map_pos = [
-            origin[0].floor() as i32,
-            origin[1].floor() as i32,
-            origin[2].floor() as i32,
+            origin_b[0].floor() as i32,
+            origin_b[1].floor() as i32,
+            origin_b[2].floor() as i32,
         ];
 
         let step = [
@@ -206,18 +215,17 @@ impl CameraController {
             },
         ];
 
-        let mut t_max = init_t_max(origin, map_pos, rd, t_delta);
+        let mut t_max = init_t_max(origin_b, map_pos, rd, t_delta);
 
-        // 交互距离终点坐标（空气位置，用于无命中时显示焦点框）
+        // 交互距离终点坐标（block 坐标）
         let end_block = [
-            (origin[0] + rd[0] * max_dist).floor() as i32,
-            (origin[1] + rd[1] * max_dist).floor() as i32,
-            (origin[2] + rd[2] * max_dist).floor() as i32,
+            (origin_b[0] + rd[0] * max_dist_b).floor() as i32,
+            (origin_b[1] + rd[1] * max_dist_b).floor() as i32,
+            (origin_b[2] + rd[2] * max_dist_b).floor() as i32,
         ];
 
-        // 保守估计最大步数：斜向射线在最坏情况下需要跨越三个轴的曼哈顿距离之和。
-        // 欧几里得距离为 max_dist 时，各轴步数之和最大约为 max_dist * 3。
-        let max_steps = ((max_dist * 3.0).ceil() as i32 + 2).max(1);
+        // 保守估计最大步数
+        let max_steps = ((max_dist_b * 3.0).ceil() as i32 + 2).max(1);
         let mut last_axis = 0usize;
         let mut last_step = 0i32;
 
@@ -225,14 +233,14 @@ impl CameraController {
             // 检查当前 voxel 是否实体
             if let Some(block) = get_block_world(chunks, map_pos[0], map_pos[1], map_pos[2]) {
                 if block != BlockId::AIR {
-                    let face = infer_hit_face(origin, map_pos, last_axis, last_step);
+                    let face = infer_hit_face(origin_b, map_pos, last_axis, last_step);
                     return Some((map_pos, Some(face)));
                 }
             }
 
             // 走到下一个最近的 voxel 边界
             let (axis, t_step) = smallest_t_max_axis(t_max);
-            if t_step > max_dist {
+            if t_step > max_dist_b {
                 break;
             }
             map_pos[axis] += step[axis];

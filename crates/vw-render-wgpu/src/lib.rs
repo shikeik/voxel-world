@@ -78,8 +78,8 @@ pub struct WgpuRenderer {
     sun_direction: [f32; 3],
     fog_near: f32,
     fog_far: f32,
-    // 方块渲染缩放
-    block_render_scale: f32,
+    // 每个方块在世界坐标中占多少单位（由 vw-app 设置）
+    block_world_size: f32,
     // 阴影正交投影半尺寸（单位：blocks）
     shadow_half_size: f32,
     // 阴影偏移（防止 shadow acne）
@@ -560,7 +560,7 @@ impl WgpuRenderer {
             sun_direction: DEFAULT_SUN_DIRECTION,
             fog_near,
             fog_far,
-            block_render_scale: 1.0,
+            block_world_size: 1.0,
             shadow_half_size,
             shadow_bias,
             shadow_map_size,
@@ -633,7 +633,7 @@ impl WgpuRenderer {
         self.frame_triangles = 0;
 
         // 更新 light MVP（shadow map 也会使用）
-        // 使用相机位置作为阴影中心，使阴影始终跟随玩家
+        // camera.position 已由 vw-app 转换为世界坐标
         let light_mvp = self.build_light_view_proj(camera.position);
         self.queue.write_buffer(
             &self.light_mvp_buffer,
@@ -647,7 +647,7 @@ impl WgpuRenderer {
         let camera_uniform = CameraUniform {
             view_proj: vp,
             position: camera.position,
-            block_scale: self.block_render_scale,
+            block_scale: self.block_world_size,
             screen_size: [self.config.width as f32, self.config.height as f32],
             _pad: [0.0; 2],
             view: view.to_cols_array_2d(),
@@ -815,9 +815,9 @@ impl WgpuRenderer {
         self.fog_far = far;
     }
 
-    pub fn set_block_render_scale(&mut self, scale: f32) {
-        if (self.block_render_scale - scale).abs() > f32::EPSILON {
-            self.block_render_scale = scale;
+    pub fn set_block_world_size(&mut self, size: f32) {
+        if (self.block_world_size - size).abs() > f32::EPSILON {
+            self.block_world_size = size;
             // scale 变化后，线框缓冲需要重建
             self.chunk_lines_buffer = None;
             self.chunk_lines_index_buffer = None;

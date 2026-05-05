@@ -31,24 +31,24 @@ impl WgpuRenderer {
         render_pass: &mut wgpu::RenderPass<'_>,
         camera: &vw_render_api::Camera,
     ) {
-        let scale = self.block_render_scale;
+        let block_size = self.block_world_size;
         // Chunk 边界：四角红柱 + 侧面黄蓝交替竖线 + 水平黄线
         if self.show_chunk_boundaries {
-            let s = CHUNK_SIZE as f32 * scale;
-            let cx = (camera.position[0] / CHUNK_SIZE as f32).floor() as i32;
-            let cy = (camera.position[1] / CHUNK_SIZE as f32).floor() as i32;
-            let cz = (camera.position[2] / CHUNK_SIZE as f32).floor() as i32;
-            let ox = cx as f32 * s;
-            let oz = cz as f32 * s;
-            let world_height = self.world_height_blocks as f32 * scale;
+            let chunk_size_world = CHUNK_SIZE as f32 * block_size;
+            let cx = (camera.position[0] / chunk_size_world).floor() as i32;
+            let cy = (camera.position[1] / chunk_size_world).floor() as i32;
+            let cz = (camera.position[2] / chunk_size_world).floor() as i32;
+            let ox = cx as f32 * chunk_size_world;
+            let oz = cz as f32 * chunk_size_world;
+            let world_height = self.world_height_blocks as f32 * block_size;
 
             if self.last_boundary_chunk != Some((cx, cy, cz))
                 || self.chunk_lines_buffer.is_none()
                 || self.chunk_lines_index_buffer.is_none()
             {
-                let grid_step = 2.0 * scale; // 每 2 格一条线
+                let grid_step = 2.0 * block_size; // 每 2 格一条线
                 let (vertices, indices) =
-                    line_geometry::chunk_boundary_lines([ox, 0.0, oz], s, world_height, grid_step);
+                    line_geometry::chunk_boundary_lines([ox, 0.0, oz], chunk_size_world, world_height, grid_step);
                 let vertex_buffer =
                     self.device
                         .create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -82,7 +82,7 @@ impl WgpuRenderer {
 
             // 当前 chunk 正中间：蓝色细长立柱，贯通世界高度
             self.gizmos.draw_fixed_cube(
-                glam::Vec3::new(ox + s * 0.5, world_height * 0.5, oz + s * 0.5),
+                glam::Vec3::new(ox + chunk_size_world * 0.5, world_height * 0.5, oz + chunk_size_world * 0.5),
                 glam::Quat::IDENTITY,
                 80.0,
                 [0.2, 0.2, 1.0],
@@ -95,10 +95,10 @@ impl WgpuRenderer {
         // 焦点方块线框（白色）
         if let Some(fb) = self.last_focus_block {
             if self.focus_block_buffer.is_none() || self.focus_block_index_buffer.is_none() {
-                let ox = fb[0] as f32 * scale;
-                let oy = fb[1] as f32 * scale;
-                let oz = fb[2] as f32 * scale;
-                let (vertices, indices) = line_geometry::focus_block_wireframe([ox, oy, oz], scale);
+                let ox = fb[0] as f32 * block_size;
+                let oy = fb[1] as f32 * block_size;
+                let oz = fb[2] as f32 * block_size;
+                let (vertices, indices) = line_geometry::focus_block_wireframe([ox, oy, oz], block_size);
                 let vertex_buffer =
                     self.device
                         .create_buffer_init(&wgpu::util::BufferInitDescriptor {
