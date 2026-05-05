@@ -215,7 +215,9 @@ impl CameraController {
             (origin[2] + rd[2] * max_dist).floor() as i32,
         ];
 
-        let max_steps = (max_dist.ceil() as i32 + 2).max(1);
+        // 保守估计最大步数：斜向射线在最坏情况下需要跨越三个轴的曼哈顿距离之和。
+        // 欧几里得距离为 max_dist 时，各轴步数之和最大约为 max_dist * 3。
+        let max_steps = ((max_dist * 3.0).ceil() as i32 + 2).max(1);
         let mut last_axis = 0usize;
         let mut last_step = 0i32;
 
@@ -474,5 +476,77 @@ mod tests {
         input.sprint = true;
         cc.update(1.0, &input, true, 8.0, 0.005);
         assert!((cc.position[2] - (pos_before[2] + 24.0)).abs() < 0.001);
+    }
+
+    /// 验证 DDA 在 max_dist=25 时能否正确命中 (19,11,4)。
+    #[test]
+    fn test_dda_hit_target_block() {
+        let mut chunk = vw_core::Chunk::new(1, 0, 0);
+        // (19,11,4) 在 chunk(1,0,0) 中的局部坐标是 (3,11,4)
+        chunk.set(3, 11, 4, vw_core::BlockId::STONE);
+        let chunks = vec![crate::ChunkState {
+            chunk,
+            mesh: None,
+        }];
+
+        let mut cc = CameraController::new([0.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+        cc.set_position([16.6, 13.3, 0.9]);
+
+        let yaw = 39.0_f32.to_radians();
+        let pitch = 19.0_f32.to_radians();
+        let cos_pitch = pitch.cos();
+        let dir = [
+            yaw.sin() * cos_pitch,
+            -pitch.sin(),
+            yaw.cos() * cos_pitch,
+        ];
+        cc.look_dir(dir);
+
+        let result = cc.raycast_focus(&chunks, 25.0);
+        // 实际模拟中射线是从 +Z 方向进入 (19,11,4) 的（先到达 (19,11,3) 再步进 Z）
+        assert_eq!(
+            result,
+            Some(([19, 11, 4], Some(vw_core::Face::North))),
+            "DDA 应命中 (19,11,4)，实际结果为 {:?}",
+            result
+        );
+    }
+
+    /// 复现 TODO 中记录的 DDA 穿透 Bug：
+    /// 当 max_dist 较小时（默认交互距离 6.0），max_steps = max_dist.ceil() + 2 = 8，
+    /// 但对于斜向射线到达 (19,11,4) 需要约 10 步，导致循环提前退出，
+    /// 从而"穿透"了本应命中的实体方块。
+    #[test]
+    fn test_dda_penetration_with_small_max_dist() {
+        let mut chunk = vw_core::Chunk::new(1, 0, 0);
+        chunk.set(3, 11, 4, vw_core::BlockId::STONE);
+        let chunks = vec![crate::ChunkState {
+            chunk,
+            mesh: None,
+        }];
+
+        let mut cc = CameraController::new([0.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+        cc.set_position([16.6, 13.3, 0.9]);
+
+        let yaw = 39.0_f32.to_radians();
+        let pitch = 19.0_f32.to_radians();
+        let cos_pitch = pitch.cos();
+        let dir = [
+            yaw.sin() * cos_pitch,
+            -pitch.sin(),
+            yaw.cos() * cos_pitch,
+        ];
+        cc.look_dir(dir);
+
+        // 使用默认交互距离 6.0
+        let result = cc.raycast_focus(&chunks, 6.0);
+
+        // 在修复前，这会因为 max_steps=8 不够而返回 end_block（未命中）
+        // 修复后，应能正确命中 (19,11,4)
+        assert!(
+            result == Some(([19, 11, 4], Some(vw_core::Face::North))),
+            "DDA 在 max_dist=6 时不应穿透 (19,11,4)，实际结果为 {:?}",
+            result
+        );
     }
 }
