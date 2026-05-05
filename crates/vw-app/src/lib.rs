@@ -144,6 +144,8 @@ pub struct App {
     safe_insets: [f32; 4],
     #[cfg(target_os = "android")]
     safe_insets_inited: bool,
+    // 显示器视频模式缓存（开局枚举一次，避免每帧查询系统）
+    video_modes: Vec<(u32, u32, u32)>,
 }
 
 impl Default for App {
@@ -187,6 +189,7 @@ impl App {
             safe_insets: [0.0; 4],
             #[cfg(target_os = "android")]
             safe_insets_inited: false,
+            video_modes: Vec::new(),
         }
     }
 
@@ -258,6 +261,7 @@ impl App {
         self.last_update = web_time::Instant::now();
         self.windowed_size = Some(window.inner_size());
         self.windowed_position = window.outer_position().ok();
+        self.video_modes = self.enumerate_video_modes();
         self.apply_window_mode();
         if let Some(gs) = &self.game_state {
             self.last_window_mode = gs.config.window_mode;
@@ -978,8 +982,15 @@ impl App {
         encoder: &mut wgpu::CommandEncoder,
         view: &wgpu::TextureView,
     ) -> Option<WorldType> {
-        // 先收集视频模式（只需要 &self，避免与后续 &mut self.renderer 冲突）
-        let video_modes = self.enumerate_video_modes();
+        // 先取诊断配置（避免与后续 &mut self.renderer 冲突）
+        let ui_diag = self
+            .renderer
+            .as_ref()
+            .map(|r| r.diagnostics.ui)
+            .unwrap_or_default();
+
+        // 1. 视频模式（已缓存，不再每帧枚举）
+        let video_modes = &self.video_modes;
 
         let (Some(renderer), Some(game_state), Some(window)) =
             (&mut self.renderer, &mut self.game_state, &self.window)
@@ -994,7 +1005,13 @@ impl App {
 
         let mut world_type_change: Option<WorldType> = None;
 
-        let raw_input = egui_winit.take_egui_input(window);
+        // 2. 输入采集
+        let raw_input = if ui_diag.enable_egui_input {
+            egui_winit.take_egui_input(window)
+        } else {
+            egui::RawInput::default()
+        };
+
         let scale_factor = window.scale_factor() as f32;
         // 桌面端：pixels_per_point 取整，让 pixel 字体对齐整数像素避免模糊
         let ppp = if cfg!(not(any(target_arch = "wasm32", target_os = "android"))) {
@@ -1003,63 +1020,87 @@ impl App {
             scale_factor
         };
         self.egui_ctx.set_pixels_per_point(ppp);
-        let full_output = self.egui_ctx.run(raw_input, |ctx| {
-            world_type_change = draw_ui(
-                ctx,
-                game_state,
-                renderer,
-                self.real_fps_display,
-                &mut self.settings_open,
-                &mut self.settings_anim,
-                &self.input_manager,
-                scale_factor,
-                self.safe_insets,
-                &video_modes,
-                renderer.diagnostics.ui,
-            );
-        });
-        egui_winit.handle_platform_output(window, full_output.platform_output);
 
-        let tris = self
-            .egui_ctx
-            .tessellate(full_output.shapes, full_output.pixels_per_point);
+        // 3. egui run（核心布局+逻辑，即使空闭包也有固定开销）
+        if !ui_diag.enable_egui_run {
+            return None;
+        }
+        let full_output = self.egui_ctx.run(raw_input, |ctx| {
+            if ui_diag.enable_egui_layout {
+                world_type_change = draw_ui(
+                    ctx,
+                    game_state,
+                    renderer,
+                    self.real_fps_display,
+                    &mut self.settings_open,
+                    &mut self.settings_anim,
+                    &self.input_manager,
+                    scale_factor,
+                    self.safe_insets,
+                    &video_modes,
+                    ui_diag,
+                );
+            }
+        });
+
+        // 4. platform output 处理
+        if ui_diag.enable_egui_output {
+            egui_winit.handle_platform_output(window, full_output.platform_output);
+        }
+
+        // 5. tessellation
+        let tris = if ui_diag.enable_egui_tessellation {
+            self.egui_ctx
+                .tessellate(full_output.shapes, full_output.pixels_per_point)
+        } else {
+            vec![]
+        };
         let screen_descriptor = egui_wgpu::ScreenDescriptor {
             size_in_pixels: [renderer.config().width, renderer.config().height],
             pixels_per_point: ppp,
         };
 
-        for (id, image_delta) in &full_output.textures_delta.set {
-            egui_renderer.update_texture(renderer.device(), renderer.queue(), *id, image_delta);
+        // 6. GPU 数据上传
+        if ui_diag.enable_egui_gpu_upload {
+            for (id, image_delta) in &full_output.textures_delta.set {
+                egui_renderer.update_texture(renderer.device(), renderer.queue(), *id, image_delta);
+            }
+
+            egui_renderer.update_buffers(
+                renderer.device(),
+                renderer.queue(),
+                encoder,
+                &tris,
+                &screen_descriptor,
+            );
         }
 
-        egui_renderer.update_buffers(
-            renderer.device(),
-            renderer.queue(),
-            encoder,
-            &tris,
-            &screen_descriptor,
-        );
+        // 7. GPU render pass
+        if ui_diag.enable_egui_render_pass {
+            let mut egui_pass = encoder
+                .begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("egui_pass"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Load,
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    occlusion_query_set: None,
+                    timestamp_writes: None,
+                })
+                .forget_lifetime();
+            egui_renderer.render(&mut egui_pass, &tris, &screen_descriptor);
+        }
 
-        let mut egui_pass = encoder
-            .begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("egui_pass"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Load,
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                occlusion_query_set: None,
-                timestamp_writes: None,
-            })
-            .forget_lifetime();
-        egui_renderer.render(&mut egui_pass, &tris, &screen_descriptor);
-
-        for id in &full_output.textures_delta.free {
-            egui_renderer.free_texture(id);
+        // 8. texture 清理
+        if ui_diag.enable_egui_cleanup {
+            for id in &full_output.textures_delta.free {
+                egui_renderer.free_texture(id);
+            }
         }
 
         world_type_change

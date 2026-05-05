@@ -178,16 +178,44 @@ pub struct UiDiagnostics {
     pub enable_crosshair: bool,
     /// Android 摇杆。
     pub enable_joystick: bool,
+    /// 是否枚举显示器视频模式（render_egui_ui 开头）。
+    pub enable_egui_video_modes: bool,
+    /// 是否采集 winit 输入（take_egui_input）。
+    pub enable_egui_input: bool,
+    /// 是否执行 egui_ctx.run（即使空闭包也有固定开销）。
+    pub enable_egui_run: bool,
+    /// 是否执行 draw_ui 闭包内容（run 的子集）。
+    pub enable_egui_layout: bool,
+    /// 是否处理 platform_output（handle_platform_output）。
+    pub enable_egui_output: bool,
+    /// 是否执行 tessellation（CPU 顶点生成）。
+    pub enable_egui_tessellation: bool,
+    /// 是否上传 GPU texture/buffer。
+    pub enable_egui_gpu_upload: bool,
+    /// 是否执行 GPU render pass。
+    pub enable_egui_render_pass: bool,
+    /// 是否释放过期 texture（free_texture）。
+    pub enable_egui_cleanup: bool,
 }
 
 impl Default for UiDiagnostics {
     fn default() -> Self {
         Self {
-            enable_settings_panel: false,
-            enable_hud: false,
-            enable_hud_text: false,
-            enable_crosshair: false,
-            enable_joystick: false,
+            enable_settings_panel: true,
+            enable_hud: true,
+            enable_hud_text: true,
+            enable_crosshair: true,
+            enable_joystick: true,
+            enable_egui_video_modes: true,
+            enable_egui_input: true,
+
+            enable_egui_run: true,
+            enable_egui_layout: true,
+            enable_egui_output: true,
+            enable_egui_tessellation: true,
+            enable_egui_gpu_upload: true,
+            enable_egui_render_pass: true,
+            enable_egui_cleanup: true,
         }
     }
 }
