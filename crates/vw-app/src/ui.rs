@@ -363,6 +363,7 @@ fn display_tab(
                 (FrameRateMode::Fixed(144), "144 FPS"),
                 (FrameRateMode::Fixed(240), "240 FPS"),
                 (FrameRateMode::Fixed(300), "300 FPS"),
+                (FrameRateMode::Fixed(330), "330 FPS"),
             ];
             for (mode, label) in modes {
                 let active = current == mode;

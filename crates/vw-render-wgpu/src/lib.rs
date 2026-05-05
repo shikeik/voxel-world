@@ -163,12 +163,12 @@ pub struct RenderDiagnostics {
 impl Default for RenderDiagnostics {
     fn default() -> Self {
         Self {
-            enable_shadow_pass: false,
-            max_draw_chunks: Some(1usize),
-            simple_fragment: true,
+            enable_shadow_pass: true,
+            max_draw_chunks: Some(16000usize),
+            simple_fragment: false,
             enable_egui: true,
-            enable_world_render: false,
-            enable_gizmos: false,
+            enable_world_render: true,
+            enable_gizmos: true,
             ui: UiDiagnostics::default(),
         }
     }

@@ -13,7 +13,7 @@ use winit::window::Fullscreen;
 use winit::{
     application::ApplicationHandler,
     dpi::PhysicalSize,
-    event::{DeviceEvent, ElementState, TouchPhase, WindowEvent},
+    event::{DeviceEvent, ElementState, StartCause, TouchPhase, WindowEvent},
     event_loop::{ActiveEventLoop, EventLoop},
     keyboard::{KeyCode as WinitKeyCode, PhysicalKey},
     window::{Window, WindowId},
@@ -88,16 +88,34 @@ async fn web_run() {
     event_loop.spawn_app(app);
 }
 
+#[cfg(windows)]
+extern "system" {
+    fn timeBeginPeriod(uPeriod: u32) -> u32;
+    fn timeEndPeriod(uPeriod: u32) -> u32;
+}
+
 /// Desktop 入口：同步阻塞运行。
 pub fn desktop_main() {
     #[cfg(not(target_arch = "wasm32"))]
     {
+        #[cfg(windows)]
+        unsafe {
+            timeBeginPeriod(1);
+        }
+
         let event_loop = EventLoop::new().unwrap();
         event_loop.set_control_flow(winit::event_loop::ControlFlow::Poll);
         #[allow(deprecated)]
         let window = event_loop.create_window(default_window_attrs()).unwrap();
         let mut app = pollster::block_on(App::new_async(window));
-        event_loop.run_app(&mut app).unwrap();
+        let result = event_loop.run_app(&mut app);
+
+        #[cfg(windows)]
+        unsafe {
+            timeEndPeriod(1);
+        }
+
+        result.unwrap();
     }
     #[cfg(target_arch = "wasm32")]
     {
@@ -119,6 +137,8 @@ pub struct App {
     real_fps_frames: u32,
     real_fps_timer: f32,
     real_fps_display: usize,
+    // 下一帧目标渲染时间（固定帧率时用 WaitUntil 控制 event loop）
+    render_target: Option<web_time::Instant>,
 
     // egui
     egui_ctx: egui::Context,
@@ -173,6 +193,7 @@ impl App {
             real_fps_frames: 0,
             real_fps_timer: 0.0,
             real_fps_display: 0,
+            render_target: None,
             egui_ctx,
             egui_winit: None,
             egui_renderer: None,
@@ -588,6 +609,15 @@ impl ApplicationHandler for App {
             }
             WindowEvent::RedrawRequested => {
                 self.render_frame();
+                // 固定帧率：推进下一帧目标时间
+                if let Some(game_state) = &self.game_state {
+                    if let vw_game::FrameRateMode::Fixed(target_fps) = game_state.config.mode {
+                        let frame_duration = std::time::Duration::from_secs_f32(1.0 / target_fps as f32);
+                        if let Some(target) = &mut self.render_target {
+                            *target += frame_duration;
+                        }
+                    }
+                }
             }
             _ => {}
         }
@@ -602,7 +632,30 @@ impl ApplicationHandler for App {
         self.input_manager.on_device_event(&event);
     }
 
-    fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
+    fn new_events(&mut self, _event_loop: &ActiveEventLoop, cause: StartCause) {
+        if let StartCause::ResumeTimeReached { .. } = cause {
+            if let Some(window) = &self.window {
+                window.request_redraw();
+            }
+        }
+    }
+
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if let Some(game_state) = &self.game_state {
+            if let vw_game::FrameRateMode::Fixed(target_fps) = game_state.config.mode {
+                let frame_duration = std::time::Duration::from_secs_f32(1.0 / target_fps as f32);
+                let now = web_time::Instant::now();
+                let target = self.render_target.get_or_insert(now + frame_duration);
+                if *target <= now {
+                    // 已经落后，不追帧，从当前时间重新开始
+                    *target = now + frame_duration;
+                }
+                event_loop.set_control_flow(winit::event_loop::ControlFlow::WaitUntil(*target));
+                return;
+            }
+        }
+        // 无限制模式：Poll
+        event_loop.set_control_flow(winit::event_loop::ControlFlow::Poll);
         if let Some(window) = &self.window {
             window.request_redraw();
         }
@@ -630,9 +683,9 @@ impl App {
         if self.fps_display_history.is_empty() {
             return;
         }
-        log::info!("========== FPS 历史 (每 0.5s 一条，共 {} 条) ==========", self.fps_display_history.len());
+        log::info!("========== FPS 历史 (每 1s 一条，共 {} 条) ==========", self.fps_display_history.len());
         for (i, &fps) in self.fps_display_history.iter().enumerate() {
-            let sec = i as f32 * 0.5;
+            let sec = i as f32 * 1.0;
             log::info!("  [{:>6.1}s] {} FPS", sec, fps);
         }
         log::info!("=====================================================");
@@ -704,7 +757,7 @@ impl App {
     }
 
     fn render_frame(&mut self) {
-        let frame_start = web_time::Instant::now();
+        let _frame_start = web_time::Instant::now();
 
         // 1. 更新帧状态（时间、输入、动画、游戏逻辑、FPS）
         let (_dt, _input) = self.update_frame_state();
@@ -772,24 +825,7 @@ impl App {
         // 8. 应用待处理的状态变更（世界类型、增量生成、光标、窗口模式）
         self.apply_pending_changes(world_type_change);
 
-        // 9. 帧率限制（固定帧率时高精度等待，消除帧率跳动）
-        if let Some(game_state) = &self.game_state {
-            if let vw_game::FrameRateMode::Fixed(target_fps) = game_state.config.mode {
-                let target_duration =
-                    std::time::Duration::from_secs_f32(1.0 / target_fps as f32);
-                let elapsed = frame_start.elapsed();
-                if elapsed < target_duration {
-                    let remaining = target_duration - elapsed;
-                    // 先 sleep 大部分，留 1ms 给 spin_loop 做精确微调
-                    if remaining > std::time::Duration::from_millis(2) {
-                        std::thread::sleep(remaining - std::time::Duration::from_millis(1));
-                    }
-                    while frame_start.elapsed() < target_duration {
-                        std::hint::spin_loop();
-                    }
-                }
-            }
-        }
+        // 帧率限制已移至 event loop（WaitUntil），此处不再做 spin_loop/sleep
     }
 
     /// 更新一帧的时间、输入、动画、游戏逻辑与 FPS 计数。
@@ -838,11 +874,11 @@ impl App {
         }
     }
 
-    /// FPS 计数器更新（每 0.5s 刷新一次显示值，同时记录到历史）。
+    /// FPS 计数器更新（每 1s 刷新一次显示值，同时记录到历史）。
     fn update_fps_counter(&mut self, dt: f32) {
         self.real_fps_frames += 1;
         self.real_fps_timer += dt;
-        const FPS_UPDATE_INTERVAL: f32 = 0.5;
+        const FPS_UPDATE_INTERVAL: f32 = 1.0;
         if self.real_fps_timer >= FPS_UPDATE_INTERVAL {
             self.real_fps_display = (self.real_fps_frames as f32 / self.real_fps_timer) as usize;
             self.real_fps_frames = 0;
@@ -851,13 +887,13 @@ impl App {
         }
     }
 
-    /// 每 0.5 秒用当前 FPS 更新窗口标题。
+    /// 每 1 秒用当前 FPS 更新窗口标题。
     fn update_window_title(&mut self) {
         let Some(game_state) = &self.game_state else {
             return;
         };
         self.title_timer += 0.016; // 近似，实际由调用方控制间隔
-        const TITLE_UPDATE_INTERVAL: f32 = 0.5;
+        const TITLE_UPDATE_INTERVAL: f32 = 1.0;
         if self.title_timer >= TITLE_UPDATE_INTERVAL {
             self.title_timer = 0.0;
             if let Some(window) = &self.window {
