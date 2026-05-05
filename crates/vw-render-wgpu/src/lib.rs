@@ -9,7 +9,7 @@
 //! - 按 block_id 着色
 
 use std::collections::HashMap;
-use vw_render_api::{Camera, ChunkHandle};
+use vw_render_api::Camera;
 use winit::window::Window;
 
 mod error;
@@ -45,8 +45,7 @@ pub struct WgpuRenderer {
     #[allow(dead_code)]
     light_buffer: wgpu::Buffer,
     camera_bind_group: wgpu::BindGroup,
-    chunk_meshes: HashMap<ChunkHandle, GpuChunkMesh>,
-    next_handle: u64,
+    region_meshes: HashMap<(i32, i32), GpuRegionMesh>,
     depth_texture: wgpu::Texture,
     depth_view: wgpu::TextureView,
 
@@ -105,7 +104,7 @@ pub struct WgpuRenderer {
     backend: wgpu::Backend,
 }
 
-struct GpuChunkMesh {
+struct GpuRegionMesh {
     vertex_buffer: wgpu::Buffer,
     index_buffer: wgpu::Buffer,
     index_count: u32,
@@ -641,8 +640,7 @@ impl WgpuRenderer {
             camera_buffer,
             light_buffer,
             camera_bind_group,
-            chunk_meshes: HashMap::new(),
-            next_handle: 1,
+            region_meshes: HashMap::new(),
             depth_texture,
             depth_view,
             shadow_texture,
@@ -825,8 +823,8 @@ impl WgpuRenderer {
             render_pass.set_bind_group(0, &self.camera_bind_group, &[]);
             render_pass.set_bind_group(1, &self.shadow_map_bind_group, &[]);
 
-            let max_chunks = self.diagnostics.max_draw_chunks.unwrap_or(usize::MAX);
-            for mesh in self.chunk_meshes.values().take(max_chunks) {
+            let max_regions = self.diagnostics.max_draw_chunks.unwrap_or(usize::MAX);
+            for mesh in self.region_meshes.values().take(max_regions) {
                 render_pass.set_vertex_buffer(0, mesh.vertex_buffer.slice(..));
                 render_pass
                     .set_index_buffer(mesh.index_buffer.slice(..), wgpu::IndexFormat::Uint32);

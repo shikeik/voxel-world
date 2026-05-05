@@ -206,6 +206,8 @@ pub struct GameConfig {
     pub camera_far: f32,
     /// 世界生成配置
     pub world_gen: WorldGenConfig,
+    /// 区域合批大小（每 region_size × region_size 根柱合并为一个 draw call）
+    pub region_size: u32,
 }
 
 impl Default for GameConfig {
@@ -229,6 +231,7 @@ impl Default for GameConfig {
             shadow_map_size: 2048,
             shadow_bias: 0.001,
             camera_far: 1000.0,
+            region_size: 4,
             window_mode: WindowMode::Windowed,
             exclusive_video_mode: None,
             terrain_noise: TerrainNoiseConfig::default(),
@@ -253,6 +256,7 @@ impl GameConfig {
             fog_far: 10000.0,
             shadow_half_size: 500.0,
             window_mode: WindowMode::Exclusive,
+            region_size: 4,
             world_cx: 64,
             world_cz: 64,
             world_height_blocks: 128,

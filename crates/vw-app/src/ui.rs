@@ -15,6 +15,7 @@ pub const SETTINGS_PANEL_WIDTH: f32 = 350.0;
 enum SettingsTab {
     Game,
     Display,
+    Performance,
     World,
     Help,
 }
@@ -23,6 +24,7 @@ impl SettingsTab {
     const ALL: &[(Self, &'static str)] = &[
         (Self::Game, "游戏"),
         (Self::Display, "显示"),
+        (Self::Performance, "性能"),
         (Self::World, "世界"),
         (Self::Help, "帮助"),
     ];
@@ -59,8 +61,9 @@ pub fn settings_contents(
             .and_then(|i| match i {
                 0 => Some(SettingsTab::Game),
                 1 => Some(SettingsTab::Display),
-                2 => Some(SettingsTab::World),
-                3 => Some(SettingsTab::Help),
+                2 => Some(SettingsTab::Performance),
+                3 => Some(SettingsTab::World),
+                4 => Some(SettingsTab::Help),
                 _ => None,
             })
             .unwrap_or(SettingsTab::Game)
@@ -85,8 +88,9 @@ pub fn settings_contents(
         let idx = match tab {
             SettingsTab::Game => 0u8,
             SettingsTab::Display => 1,
-            SettingsTab::World => 2,
-            SettingsTab::Help => 3,
+            SettingsTab::Performance => 2,
+            SettingsTab::World => 3,
+            SettingsTab::Help => 4,
         };
         d.insert_persisted(tab_id, idx);
     });
@@ -97,6 +101,7 @@ pub fn settings_contents(
         match tab {
             SettingsTab::Game => game_tab(ui, game_state, world_type_change),
             SettingsTab::Display => display_tab(ui, game_state, renderer, video_modes),
+            SettingsTab::Performance => performance_tab(ui, game_state, renderer),
             SettingsTab::World => world_tab(ui, game_state, renderer),
             SettingsTab::Help => help_tab(ui),
         }
@@ -309,32 +314,6 @@ fn display_tab(
                 .text(""),
         );
     });
-    ui.horizontal(|ui| {
-        ui.label("分辨率:");
-        let sizes = [(512, "512"), (1024, "1024"), (2048, "2048"), (4096, "4096")];
-        let current = game_state.config.shadow_map_size;
-        egui::ComboBox::from_id_salt("shadow_map_size")
-            .width(ui.available_width())
-            .selected_text(
-                egui::RichText::new(current.to_string()).color(egui::Color32::WHITE),
-            )
-            .show_ui(ui, |ui| {
-                for (size, label) in sizes {
-                    let selected = current == size;
-                    if ui
-                        .selectable_label(
-                            selected,
-                            egui::RichText::new(label).color(egui::Color32::WHITE),
-                        )
-                        .clicked()
-                        && !selected
-                    {
-                        game_state.config.shadow_map_size = size;
-                    }
-                }
-            });
-    });
-
     // ---- 窗口模式（仅桌面端） ----
     #[cfg(not(target_os = "android"))]
     {
@@ -402,44 +381,88 @@ fn display_tab(
                 });
         }
 
-        // 帧率限制
-        ui.add_space(8.0);
-        ui.label(egui::RichText::new("帧率限制:").color(egui::Color32::WHITE));
-        {
-            use vw_game::FrameRateMode;
-            let current = game_state.config.mode;
-            let current_label = match current {
-                FrameRateMode::Unlimited => "无限制".to_string(),
-                FrameRateMode::Fixed(fps) => format!("{} FPS", fps),
-            };
-            let modes = [
-                (FrameRateMode::Unlimited, "无限制"),
-                (FrameRateMode::Fixed(60), "60 FPS"),
-                (FrameRateMode::Fixed(120), "120 FPS"),
-                (FrameRateMode::Fixed(144), "144 FPS"),
-                (FrameRateMode::Fixed(240), "240 FPS"),
-                (FrameRateMode::Fixed(300), "300 FPS"),
-                (FrameRateMode::Fixed(330), "330 FPS"),
-            ];
-            egui::ComboBox::from_id_salt("frame_rate_limit")
-                .width(ui.available_width())
-                .selected_text(egui::RichText::new(&current_label).color(egui::Color32::WHITE))
-                .show_ui(ui, |ui| {
-                    for (mode, label) in modes {
-                        let selected = current == mode;
-                        if ui
-                            .selectable_label(
-                                selected,
-                                egui::RichText::new(label).color(egui::Color32::WHITE),
-                            )
-                            .clicked()
-                            && !selected
-                        {
-                            game_state.config.mode = mode;
-                        }
-                    }
-                });
+    }
+}
+
+fn performance_tab(ui: &mut egui::Ui, game_state: &mut GameState, _renderer: &mut WgpuRenderer) {
+    ui.label(egui::RichText::new("渲染合批:").color(egui::Color32::WHITE));
+    ui.horizontal(|ui| {
+        ui.label("区域大小:");
+        let current = game_state.config.region_size;
+        for size in [1u32, 2, 4, 8] {
+            let label = format!("{}×{}", size, size);
+            if ui.selectable_label(current == size, label).clicked() && current != size {
+                game_state.config.region_size = size;
+            }
         }
+    });
+
+    ui.add_space(8.0);
+    ui.separator();
+    ui.label(egui::RichText::new("阴影:").color(egui::Color32::WHITE));
+    ui.horizontal(|ui| {
+        ui.label("分辨率:");
+        let sizes = [(512, "512"), (1024, "1024"), (2048, "2048"), (4096, "4096")];
+        let current = game_state.config.shadow_map_size;
+        egui::ComboBox::from_id_salt("shadow_map_size")
+            .width(ui.available_width())
+            .selected_text(
+                egui::RichText::new(current.to_string()).color(egui::Color32::WHITE),
+            )
+            .show_ui(ui, |ui| {
+                for (size, label) in sizes {
+                    let selected = current == size;
+                    if ui
+                        .selectable_label(
+                            selected,
+                            egui::RichText::new(label).color(egui::Color32::WHITE),
+                        )
+                        .clicked()
+                        && !selected
+                    {
+                        game_state.config.shadow_map_size = size;
+                    }
+                }
+            });
+    });
+
+    ui.add_space(8.0);
+    ui.separator();
+    ui.label(egui::RichText::new("帧率:").color(egui::Color32::WHITE));
+    {
+        use vw_game::FrameRateMode;
+        let current = game_state.config.mode;
+        let current_label = match current {
+            FrameRateMode::Unlimited => "无限制".to_string(),
+            FrameRateMode::Fixed(fps) => format!("{} FPS", fps),
+        };
+        let modes = [
+            (FrameRateMode::Unlimited, "无限制"),
+            (FrameRateMode::Fixed(60), "60 FPS"),
+            (FrameRateMode::Fixed(120), "120 FPS"),
+            (FrameRateMode::Fixed(144), "144 FPS"),
+            (FrameRateMode::Fixed(240), "240 FPS"),
+            (FrameRateMode::Fixed(300), "300 FPS"),
+            (FrameRateMode::Fixed(330), "330 FPS"),
+        ];
+        egui::ComboBox::from_id_salt("frame_rate_limit")
+            .width(ui.available_width())
+            .selected_text(egui::RichText::new(&current_label).color(egui::Color32::WHITE))
+            .show_ui(ui, |ui| {
+                for (mode, label) in modes {
+                    let selected = current == mode;
+                    if ui
+                        .selectable_label(
+                            selected,
+                            egui::RichText::new(label).color(egui::Color32::WHITE),
+                        )
+                        .clicked()
+                        && !selected
+                    {
+                        game_state.config.mode = mode;
+                    }
+                }
+            });
     }
 }
 
@@ -516,7 +539,7 @@ fn world_tab(ui: &mut egui::Ui, game_state: &mut GameState, renderer: &mut WgpuR
     ui.add_space(8.0);
     if ui.button("应用并重生成").clicked() {
         game_state.start_regenerate(game_state.world_type);
-        renderer.clear_chunk_meshes();
+        renderer.clear_region_meshes();
     }
 }
 

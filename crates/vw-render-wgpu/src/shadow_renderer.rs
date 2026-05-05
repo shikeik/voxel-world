@@ -78,7 +78,7 @@ impl WgpuRenderer {
         let shadow_range = self.shadow_half_size * self.block_world_size;
         let cam_pos = camera.position;
 
-        for mesh in self.chunk_meshes.values() {
+        for mesh in self.region_meshes.values() {
             let center = mesh.aabb.center();
             let dx = center[0] - cam_pos[0];
             let dz = center[2] - cam_pos[2];

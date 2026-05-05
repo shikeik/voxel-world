@@ -163,8 +163,10 @@ pub struct App {
     #[cfg(target_os = "android")]
     android_app: Option<android_activity::AndroidApp>,
 
-    // chunk 渲染句柄缓存（坐标 → GPU handle），由 vw-app 独立管理。
-    chunk_handles: HashMap<(i32, i32, i32), vw_render_api::ChunkHandle>,
+    // 需要重建区域合批 mesh 的区域坐标集合（region_x, region_z）。
+    dirty_regions: std::collections::HashSet<(i32, i32)>,
+    // 已加载到 game_state.chunks 中的 chunk 坐标集合，用于 O(1) 存在性判断。
+    loaded_chunk_keys: std::collections::HashSet<(i32, i32, i32)>,
     // UI 安全边距（物理像素，[left, top, right, bottom]）
     safe_insets: [f32; 4],
     #[cfg(target_os = "android")]
@@ -213,7 +215,8 @@ impl App {
             android_surface_needs_reconfig: false,
             #[cfg(target_os = "android")]
             android_app: None,
-            chunk_handles: HashMap::new(),
+            dirty_regions: std::collections::HashSet::new(),
+            loaded_chunk_keys: std::collections::HashSet::new(),
             safe_insets: [0.0; 4],
             #[cfg(target_os = "android")]
             safe_insets_inited: false,
@@ -259,8 +262,10 @@ impl App {
         let game_state = GameState::new_with_world_type(config, world_type);
         renderer.set_block_world_size(game_state.config.block_size);
 
-        // 将区块网格上传到 GPU（跳过空网格）
+        // 将初始区块按区域合批上传到 GPU
         let block_size = game_state.config.block_size;
+        let region_size = game_state.config.region_size as i32;
+        let mut region_groups: HashMap<(i32, i32), Vec<(vw_render_api::MeshData, vw_render_api::Transform)>> = HashMap::new();
         for chunk_state in &game_state.chunks {
             let chunk = &chunk_state.chunk;
             let Some(mesh) = &chunk_state.mesh else {
@@ -271,9 +276,16 @@ impl App {
             }
             let mesh_data = vw_render_api::mesh_to_data(mesh);
             let transform = Self::chunk_transform(chunk.cx, chunk.cy, chunk.cz, block_size);
-            let handle = renderer.upload_chunk_mesh(&mesh_data, &transform);
-            self.chunk_handles
-                .insert((chunk.cx, chunk.cy, chunk.cz), handle);
+            let rx = chunk.cx.div_euclid(region_size);
+            let rz = chunk.cz.div_euclid(region_size);
+            region_groups.entry((rx, rz)).or_default().push((mesh_data, transform));
+        }
+        for ((rx, rz), meshes) in region_groups {
+            renderer.upload_region_mesh(rx, rz, &meshes);
+        }
+        for chunk_state in &game_state.chunks {
+            let c = &chunk_state.chunk;
+            self.loaded_chunk_keys.insert((c.cx, c.cy, c.cz));
         }
 
         let viewport_id = self.egui_ctx.viewport_id();
@@ -722,12 +734,12 @@ impl App {
         )))
     }
 
-    /// 重建所有 dirty chunk 的 mesh 并上传到 GPU。
-    fn rebuild_dirty_chunks(&mut self) {
-        let (Some(game_state), Some(renderer)) = (&mut self.game_state, &mut self.renderer) else {
+    /// 重建所有 dirty chunk 的 mesh（不直接上传 GPU，只标记 region dirty）。
+    fn rebuild_dirty_chunk_meshes(&mut self) {
+        let (Some(game_state), Some(_renderer)) = (&mut self.game_state, &mut self.renderer) else {
             return;
         };
-        let block_size = game_state.config.block_size;
+        let _block_size = game_state.config.block_size;
         let to_rebuild: Vec<(usize, i32, i32, i32)> = game_state
             .dirty_chunks
             .drain(..)
@@ -740,6 +752,7 @@ impl App {
             })
             .collect();
 
+        let region_size = game_state.config.region_size as i32;
         for (idx, cx, cy, cz) in to_rebuild {
             let chunk = &game_state.chunks[idx].chunk;
             let mesh = if chunk.is_empty() {
@@ -751,21 +764,51 @@ impl App {
                 let neighbors = build_neighbors_for_states(&game_state.chunks, cx, cy, cz);
                 vw_mesh::greedy_mesh_with_neighbors(chunk, neighbors)
             };
-            let mesh_data = vw_render_api::mesh_to_data(&mesh);
-            let transform = Self::chunk_transform(cx, cy, cz, block_size);
-            // 更新渲染 handle
-            let key = (cx, cy, cz);
-            let old_handle = self.chunk_handles.get(&key).copied();
-            if let Some(h) = old_handle {
-                renderer.remove_chunk_mesh(h);
-            }
-            if !mesh_data.indices.is_empty() {
-                let handle = renderer.upload_chunk_mesh(&mesh_data, &transform);
-                self.chunk_handles.insert(key, handle);
-            } else {
-                self.chunk_handles.remove(&key);
-            }
+            // 更新内存中的 mesh，并标记所在区域为 dirty（由 upload_dirty_regions 统一上传）
+            game_state.chunks[idx].mesh = Some(mesh);
+            let rx = cx.div_euclid(region_size);
+            let rz = cz.div_euclid(region_size);
+            self.dirty_regions.insert((rx, rz));
         }
+    }
+
+    /// 将 dirty region 内所有 chunk mesh 合并上传为单个 GPU buffer。
+    /// 每帧处理所有标记为 dirty 的区域。
+    fn upload_dirty_regions(&mut self) {
+        let (Some(game_state), Some(renderer)) = (&mut self.game_state, &mut self.renderer) else {
+            return;
+        };
+        if self.dirty_regions.is_empty() {
+            return;
+        }
+
+        let region_size = game_state.config.region_size as i32;
+        let block_size = game_state.config.block_size;
+
+        // 取出所有 dirty region，避免迭代时修改集合
+        let dirty: Vec<(i32, i32)> = self.dirty_regions.drain().collect();
+        let mut total_meshes = 0usize;
+
+        for (rx, rz) in &dirty {
+            let mut meshes = Vec::new();
+            for cs in &game_state.chunks {
+                let cx = cs.chunk.cx;
+                let cz = cs.chunk.cz;
+                if cx.div_euclid(region_size) != *rx || cz.div_euclid(region_size) != *rz {
+                    continue;
+                }
+                if let Some(mesh) = &cs.mesh {
+                    if !mesh.indices.is_empty() {
+                        let mesh_data = vw_render_api::mesh_to_data(mesh);
+                        let transform = Self::chunk_transform(cx, cs.chunk.cy, cz, block_size);
+                        meshes.push((mesh_data, transform));
+                    }
+                }
+            }
+            total_meshes += meshes.len();
+            renderer.upload_region_mesh(*rx, *rz, &meshes);
+        }
+        log::debug!("[RegionBatch] 本帧重建 {} 个 region，共 {} 个 chunk mesh", dirty.len(), total_meshes);
     }
 
     fn render_frame(&mut self) {
@@ -775,9 +818,12 @@ impl App {
         let (_dt, _input) = self.update_frame_state();
 
         // 2. 重建 dirty chunk mesh（方块修改后触发）
-        self.rebuild_dirty_chunks();
+        self.rebuild_dirty_chunk_meshes();
 
-        // 3. 准备渲染目标（Surface → TextureView → CommandEncoder）
+        // 3. 区域合批上传（将 dirty region 的 chunk mesh 合并到 GPU）
+        self.upload_dirty_regions();
+
+        // 4. 准备渲染目标（Surface → TextureView → CommandEncoder）
         let Some((mut encoder, view, output)) = self.begin_render_frame() else {
             return;
         };
@@ -1119,6 +1165,7 @@ impl App {
         if !ui_diag.enable_egui_run {
             return None;
         }
+        let old_region_size = game_state.config.region_size;
         let full_output = self.egui_ctx.run(raw_input, |ctx| {
             if ui_diag.enable_egui_layout {
                 world_type_change = draw_ui(
@@ -1136,6 +1183,18 @@ impl App {
                 );
             }
         });
+
+        // region_size 动态切换：清除旧 region mesh，按新尺寸标记所有 chunk 为 dirty
+        if game_state.config.region_size != old_region_size {
+            renderer.clear_region_meshes();
+            let region_size = game_state.config.region_size as i32;
+            for cs in &game_state.chunks {
+                let rx = cs.chunk.cx.div_euclid(region_size);
+                let rz = cs.chunk.cz.div_euclid(region_size);
+                self.dirty_regions.insert((rx, rz));
+            }
+            log::info!("[RegionBatch] region_size {} → {}，标记 {} 个 chunk 为 dirty", old_region_size, region_size, game_state.chunks.len());
+        }
 
         // 4. platform output 处理
         if ui_diag.enable_egui_output {
@@ -1237,13 +1296,15 @@ impl App {
             if let Some(game_state) = &mut self.game_state {
                 if let Some(renderer) = &mut self.renderer {
                     game_state.start_regenerate(new_world_type);
-                    renderer.clear_chunk_meshes();
+                    renderer.clear_region_meshes();
+                    self.dirty_regions.clear();
+                    self.loaded_chunk_keys.clear();
                 }
             }
         }
 
         // 增量式区块网格生成 —— 每帧处理一小批
-        self.upload_regenerated_chunks();
+        self.consume_pending_chunks();
 
         // 光标锁定状态同步
         self.sync_cursor_lock();
@@ -1252,9 +1313,10 @@ impl App {
         self.sync_window_mode();
     }
 
-    /// 双轨重建上传：限流阀控制快轨（新增）与慢轨（替换）速率。
-    fn upload_regenerated_chunks(&mut self) {
-        let (Some(game_state), Some(renderer)) = (&mut self.game_state, &mut self.renderer) else {
+    /// 双轨重建：限流阀控制快轨（新增）与慢轨（替换）速率。
+    /// chunk 只写入内存，GPU 上传由 upload_dirty_regions 按区域合批处理。
+    fn consume_pending_chunks(&mut self) {
+        let Some(game_state) = &mut self.game_state else {
             return;
         };
 
@@ -1270,10 +1332,10 @@ impl App {
         let slow_limit = game_state.config.world_gen.slow_track_max_per_frame;
         let mut fast_done = 0usize;
         let mut slow_done = 0usize;
-        let block_size = game_state.config.block_size;
+        let region_size = game_state.config.region_size as i32;
         while let Some(cs) = game_state.pending_chunks.front() {
             let key = (cs.chunk.cx, cs.chunk.cy, cs.chunk.cz);
-            let is_update = self.chunk_handles.contains_key(&key);
+            let is_update = self.loaded_chunk_keys.contains(&key);
 
             if is_update && slow_done >= slow_limit {
                 break;
@@ -1299,20 +1361,13 @@ impl App {
                 *existing = cs.clone();
             } else {
                 game_state.chunks.push(cs.clone());
+                self.loaded_chunk_keys.insert(key);
             }
 
-            // GPU 上传/替换
-            if let Some(old_handle) = self.chunk_handles.get(&key).copied() {
-                renderer.remove_chunk_mesh(old_handle);
-            }
-            if let Some(mesh) = &cs.mesh {
-                if !mesh.indices.is_empty() {
-                    let mesh_data = vw_render_api::mesh_to_data(mesh);
-                    let transform = Self::chunk_transform(key.0, key.1, key.2, block_size);
-                    let handle = renderer.upload_chunk_mesh(&mesh_data, &transform);
-                    self.chunk_handles.insert(key, handle);
-                }
-            }
+            // 标记所在区域需要重建
+            let rx = key.0.div_euclid(region_size);
+            let rz = key.2.div_euclid(region_size);
+            self.dirty_regions.insert((rx, rz));
         }
 
         // 3. 安全出生点（MC 方式：放在最高非空气方块上方）

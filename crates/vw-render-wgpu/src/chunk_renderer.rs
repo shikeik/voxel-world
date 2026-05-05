@@ -1,81 +1,116 @@
-//! Chunk mesh GPU 资源管理 — 上传、删除、清空。
+//! Chunk mesh GPU 资源管理 — 区域合批上传、删除、清空。
+//!
+//! 将 region_size × region_size 根柱内的所有 chunk mesh 合并为单个 GPU buffer，
+//! 每区域只需 1 次 draw call。
 
 use wgpu::util::DeviceExt;
 
-use vw_render_api::{ChunkHandle, MeshData, Transform};
+use vw_render_api::{MeshData, Transform};
 
-use crate::{GpuChunkMesh, GpuVertex, WgpuRenderer};
+use crate::{GpuRegionMesh, WgpuRenderer};
 
 impl WgpuRenderer {
-    /// 上传 chunk mesh 到 GPU，返回句柄。
-    /// 顶点会根据 `transform.position` 偏移到世界空间。
-    pub fn upload_chunk_mesh(&mut self, mesh: &MeshData, transform: &Transform) -> ChunkHandle {
-        // 空 mesh 不上传，避免创建大小为 0 的 buffer 导致 wgpu slice panic
-        if mesh.indices.is_empty() {
-            return ChunkHandle(0);
+    /// 上传一个区域（region）的合并 mesh 到 GPU。
+    ///
+    /// `region_x`, `region_z` 为区域坐标（由 chunk 坐标除以 region_size 得到）。
+    /// `meshes` 为区域内所有非空 chunk 的 (MeshData, Transform) 列表。
+    /// 空 mesh 会被自动跳过。
+    pub fn upload_region_mesh(
+        &mut self,
+        region_x: i32,
+        region_z: i32,
+        meshes: &[(MeshData, Transform)],
+    ) {
+        if meshes.is_empty() {
+            self.remove_region_mesh(region_x, region_z);
+            return;
         }
 
-        let handle = ChunkHandle(self.next_handle);
-        self.next_handle += 1;
+        // 合并所有 chunk 的顶点和索引
+        let mut all_vertices = Vec::new();
+        let mut all_indices = Vec::new();
+        let mut global_aabb_min = [f32::MAX, f32::MAX, f32::MAX];
+        let mut global_aabb_max = [f32::MIN, f32::MIN, f32::MIN];
 
-        let sx = transform.scale[0];
-        let sy = transform.scale[1];
-        let sz = transform.scale[2];
-        let gpu_vertices: Vec<GpuVertex> = mesh
-            .vertices
-            .iter()
-            .map(|v| {
-                let mut gv: GpuVertex = (*v).into();
-                gv.position[0] = gv.position[0] * sx + transform.position[0];
-                gv.position[1] = gv.position[1] * sy + transform.position[1];
-                gv.position[2] = gv.position[2] * sz + transform.position[2];
-                gv
-            })
-            .collect();
+        for (mesh, transform) in meshes {
+            if mesh.indices.is_empty() {
+                continue;
+            }
+
+            let base_index = all_vertices.len() as u32;
+            let sx = transform.scale[0];
+            let sy = transform.scale[1];
+            let sz = transform.scale[2];
+            let tx = transform.position[0];
+            let ty = transform.position[1];
+            let tz = transform.position[2];
+
+            // bake transform 到顶点并追加
+            for v in &mesh.vertices {
+                let mut gv: crate::GpuVertex = (*v).into();
+                gv.position[0] = gv.position[0] * sx + tx;
+                gv.position[1] = gv.position[1] * sy + ty;
+                gv.position[2] = gv.position[2] * sz + tz;
+                all_vertices.push(gv);
+
+                // 扩展 AABB
+                for i in 0..3 {
+                    if gv.position[i] < global_aabb_min[i] {
+                        global_aabb_min[i] = gv.position[i];
+                    }
+                    if gv.position[i] > global_aabb_max[i] {
+                        global_aabb_max[i] = gv.position[i];
+                    }
+                }
+            }
+
+            // 索引偏移后追加
+            for &idx in &mesh.indices {
+                all_indices.push(base_index + idx);
+            }
+        }
+
+        if all_indices.is_empty() {
+            self.remove_region_mesh(region_x, region_z);
+            return;
+        }
 
         let vertex_buffer = self
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("chunk_vertex_buffer"),
-                contents: bytemuck::cast_slice(&gpu_vertices),
+                label: Some("region_vertex_buffer"),
+                contents: bytemuck::cast_slice(&all_vertices),
                 usage: wgpu::BufferUsages::VERTEX,
             });
 
         let index_buffer = self
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("chunk_index_buffer"),
-                contents: bytemuck::cast_slice(&mesh.indices),
+                label: Some("region_index_buffer"),
+                contents: bytemuck::cast_slice(&all_indices),
                 usage: wgpu::BufferUsages::INDEX,
             });
 
-        let aabb_min = transform.position;
-        let aabb_max = [
-            transform.position[0] + transform.scale[0] * vw_core::CHUNK_SIZE as f32,
-            transform.position[1] + transform.scale[1] * vw_core::CHUNK_SIZE as f32,
-            transform.position[2] + transform.scale[2] * vw_core::CHUNK_SIZE as f32,
-        ];
-        let aabb = vw_render_api::AABB::new(aabb_min, aabb_max);
+        let aabb = vw_render_api::AABB::new(global_aabb_min, global_aabb_max);
 
-        self.chunk_meshes.insert(
-            handle,
-            GpuChunkMesh {
+        self.region_meshes.insert(
+            (region_x, region_z),
+            GpuRegionMesh {
                 vertex_buffer,
                 index_buffer,
-                index_count: mesh.indices.len() as u32,
+                index_count: all_indices.len() as u32,
                 aabb,
             },
         );
-        handle
     }
 
-    /// 移除指定 chunk mesh。
-    pub fn remove_chunk_mesh(&mut self, handle: ChunkHandle) {
-        self.chunk_meshes.remove(&handle);
+    /// 移除指定区域的 mesh。
+    pub fn remove_region_mesh(&mut self, region_x: i32, region_z: i32) {
+        self.region_meshes.remove(&(region_x, region_z));
     }
 
-    /// 清空所有 chunk mesh。
-    pub fn clear_chunk_meshes(&mut self) {
-        self.chunk_meshes.clear();
+    /// 清空所有区域 mesh。
+    pub fn clear_region_meshes(&mut self) {
+        self.region_meshes.clear();
     }
 }
