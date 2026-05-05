@@ -174,71 +174,84 @@ fn game_tab(
     ui.label(egui::RichText::new("手持方块:").color(egui::Color32::WHITE));
     let placeable = vw_core::BlockId::PLACEABLE;
     let selected = game_state.selected_block;
-    let slot_size = 56.0;
     let slot_gap = 6.0;
 
-    ui.horizontal(|ui| {
-        ui.add_space(4.0);
-        for block in placeable.iter() {
-            let is_selected = *block == selected;
-            let color = block.ui_color();
-            let (rect, resp) =
-                ui.allocate_exact_size(egui::vec2(slot_size, slot_size), egui::Sense::click());
+    // 标准网格布局：Frame 横向铺满，内部4列均分宽度，间隙均匀
+    egui::Frame::new()
+        .fill(egui::Color32::from_rgba_premultiplied(45, 45, 45, 200))
+        .corner_radius(8.0)
+        .inner_margin(egui::Margin::same(10))
+        .show(ui, |ui| {
+            let inner_width = ui.available_width();
+            let cell_size = (inner_width - 3.0 * slot_gap) / 4.0;
+            for chunk in placeable.chunks(4) {
+                ui.horizontal(|ui| {
+                    ui.style_mut().spacing.item_spacing.x = 0.0;
+                    for (i, block) in chunk.iter().enumerate() {
+                        let is_selected = *block == selected;
+                        let color = block.ui_color();
+                        let (rect, resp) = ui
+                            .allocate_exact_size(egui::vec2(cell_size, cell_size), egui::Sense::click());
 
-            // 背景槽
-            let bg_color = if is_selected {
-                egui::Color32::from_rgba_premultiplied(60, 60, 60, 220)
-            } else {
-                egui::Color32::from_rgba_premultiplied(30, 30, 30, 200)
-            };
-            ui.painter().rect_filled(rect, 6.0, bg_color);
+                        // 背景槽
+                        let bg_color = if is_selected {
+                            egui::Color32::from_rgba_premultiplied(80, 80, 80, 240)
+                        } else {
+                            egui::Color32::from_rgba_premultiplied(55, 55, 55, 230)
+                        };
+                        ui.painter().rect_filled(rect, 6.0, bg_color);
 
-            if is_selected {
-                ui.painter().rect_stroke(
-                    rect,
-                    6.0,
-                    egui::Stroke::new(2.5, egui::Color32::WHITE),
-                    egui::StrokeKind::Inside,
-                );
-            } else {
-                ui.painter().rect_stroke(
-                    rect,
-                    6.0,
-                    egui::Stroke::new(
-                        1.0,
-                        egui::Color32::from_rgba_premultiplied(255, 255, 255, 60),
-                    ),
-                    egui::StrokeKind::Inside,
-                );
+                        if is_selected {
+                            ui.painter().rect_stroke(
+                                rect,
+                                6.0,
+                                egui::Stroke::new(2.5, egui::Color32::WHITE),
+                                egui::StrokeKind::Inside,
+                            );
+                        } else {
+                            ui.painter().rect_stroke(
+                                rect,
+                                6.0,
+                                egui::Stroke::new(
+                                    1.0,
+                                    egui::Color32::from_rgba_premultiplied(255, 255, 255, 80),
+                                ),
+                                egui::StrokeKind::Inside,
+                            );
+                        }
+
+                        // 颜色方块（居中偏上，大小随格子自适应）
+                        let dot_size = cell_size * 0.45;
+                        let dot_rect = egui::Rect::from_center_size(
+                            rect.center() - egui::vec2(0.0, cell_size * 0.1),
+                            egui::vec2(dot_size, dot_size),
+                        );
+                        ui.painter().rect_filled(
+                            dot_rect,
+                            4.0,
+                            egui::Color32::from_rgb(color[0], color[1], color[2]),
+                        );
+
+                        // 方块名称（底部居中）
+                        ui.painter().text(
+                            rect.center_bottom() - egui::vec2(0.0, cell_size * 0.12),
+                            egui::Align2::CENTER_BOTTOM,
+                            block.name(),
+                            egui::FontId::proportional(cell_size * 0.22),
+                            egui::Color32::WHITE,
+                        );
+
+                        if resp.clicked() {
+                            game_state.selected_block = *block;
+                        }
+
+                        if i < chunk.len() - 1 {
+                            ui.add_space(slot_gap);
+                        }
+                    }
+                });
             }
-
-            // 颜色方块（居中偏上）
-            let dot_rect = egui::Rect::from_center_size(
-                rect.center() - egui::vec2(0.0, 6.0),
-                egui::vec2(24.0, 24.0),
-            );
-            ui.painter().rect_filled(
-                dot_rect,
-                4.0,
-                egui::Color32::from_rgb(color[0], color[1], color[2]),
-            );
-
-            // 方块名称（底部居中）
-            ui.painter().text(
-                rect.center_bottom() - egui::vec2(0.0, 6.0),
-                egui::Align2::CENTER_BOTTOM,
-                block.name(),
-                egui::FontId::proportional(11.0),
-                egui::Color32::WHITE,
-            );
-
-            if resp.clicked() {
-                game_state.selected_block = *block;
-            }
-
-            ui.add_space(slot_gap);
-        }
-    });
+        });
 }
 
 #[allow(unused_variables)]
