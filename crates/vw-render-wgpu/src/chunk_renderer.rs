@@ -49,12 +49,21 @@ impl WgpuRenderer {
                 usage: wgpu::BufferUsages::INDEX,
             });
 
+        let aabb_min = transform.position;
+        let aabb_max = [
+            transform.position[0] + transform.scale[0] * vw_core::CHUNK_SIZE as f32,
+            transform.position[1] + transform.scale[1] * vw_core::CHUNK_SIZE as f32,
+            transform.position[2] + transform.scale[2] * vw_core::CHUNK_SIZE as f32,
+        ];
+        let aabb = vw_render_api::AABB::new(aabb_min, aabb_max);
+
         self.chunk_meshes.insert(
             handle,
             GpuChunkMesh {
                 vertex_buffer,
                 index_buffer,
                 index_count: mesh.indices.len() as u32,
+                aabb,
             },
         );
         handle

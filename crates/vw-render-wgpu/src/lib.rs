@@ -109,6 +109,8 @@ struct GpuChunkMesh {
     vertex_buffer: wgpu::Buffer,
     index_buffer: wgpu::Buffer,
     index_count: u32,
+    /// 世界空间轴对齐包围盒，用于视锥/距离剔除。
+    aabb: vw_render_api::AABB,
 }
 
 #[repr(C)]
@@ -785,9 +787,9 @@ impl WgpuRenderer {
         self.queue
             .write_buffer(&self.light_buffer, 0, bytemuck::cast_slice(&[light]));
 
-        // 1. Shadow pass（统计在 shadow_pass 内部累加）
+        // 1. Shadow pass（只渲染阴影范围内的 chunk，统计在 shadow_pass 内部累加）
         if self.diagnostics.enable_shadow_pass {
-            self.shadow_pass(encoder);
+            self.shadow_pass(encoder, camera);
         }
 
         // 2. Main pass

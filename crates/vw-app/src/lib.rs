@@ -232,7 +232,11 @@ impl App {
     }
 
     async fn init_async(&mut self, window: Arc<Window>) {
-        let config = GameConfig::default();
+        let (config, world_type) = if vw_game::EXTREME_PERF_TEST {
+            (vw_game::GameConfig::extreme_perf_test(), WorldType::Nature)
+        } else {
+            (vw_game::GameConfig::default(), WorldType::Flat)
+        };
         let mut renderer = WgpuRenderer::new(
                 window.clone(),
                 config.fog_near,
@@ -244,7 +248,7 @@ impl App {
             .await
             .expect("渲染器初始化失败");
         let surface_format = renderer.surface_format();
-        let game_state = GameState::new(config);
+        let game_state = GameState::new_with_world_type(config, world_type);
         renderer.set_block_world_size(game_state.config.block_size);
 
         // 将区块网格上传到 GPU（跳过空网格）

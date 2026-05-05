@@ -150,6 +150,8 @@ pub struct GameConfig {
     pub shadow_map_size: u32,
     /// 阴影偏移（防止 shadow acne）
     pub shadow_bias: f32,
+    /// 相机远裁剪面（单位：world units）
+    pub camera_far: f32,
 }
 
 impl Default for GameConfig {
@@ -172,6 +174,7 @@ impl Default for GameConfig {
             shadow_half_size: 200.0,
             shadow_map_size: 2048,
             shadow_bias: 0.001,
+            camera_far: 1000.0,
             window_mode: WindowMode::Windowed,
             exclusive_video_mode: None,
             terrain_noise: TerrainNoiseConfig::default(),
@@ -179,7 +182,31 @@ impl Default for GameConfig {
     }
 }
 
+/// 启动时启用极限性能测试配置。
+/// 改为 `true` 后重新编译即可生效。
+pub const EXTREME_PERF_TEST: bool = true;
+
 impl GameConfig {
+    /// 极限性能测试配置（大世界、远距离、高速度）。
+    pub fn extreme_perf_test() -> Self {
+        Self {
+            mode: FrameRateMode::Unlimited,
+            vsync: false,
+            move_speed: 30.0,
+            raycast_max_dist: 200.0,
+            camera_far: 10000.0,
+            fog_near: 2500.0,
+            fog_far: 10000.0,
+            shadow_half_size: 500.0,
+            window_mode: WindowMode::Exclusive,
+            world_cx: 64,
+            world_cz: 64,
+            world_height_blocks: 128,
+            max_terrain_height: 128,
+            ..Default::default()
+        }
+    }
+
     pub fn logic_rate(&self) -> f32 {
         match self.mode {
             FrameRateMode::Unlimited => self.unlimited_rate,
@@ -328,7 +355,8 @@ impl GameState {
             12.0 * config.block_size,
             2.0 * config.block_size,
         ];
-        let camera_controller = CameraController::new(start_pos, target_pos);
+        let mut camera_controller = CameraController::new(start_pos, target_pos);
+        camera_controller.set_near_far(camera_controller.camera.near, config.camera_far);
 
         Self {
             chunks,

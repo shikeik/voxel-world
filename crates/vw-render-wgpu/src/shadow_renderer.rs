@@ -50,8 +50,12 @@ impl WgpuRenderer {
         (proj * view).to_cols_array_2d()
     }
 
-    /// 执行 shadow depth pass，将所有 chunk mesh 渲染到 shadow map。
-    pub(crate) fn shadow_pass(&mut self, encoder: &mut wgpu::CommandEncoder) {
+    /// 执行 shadow depth pass，只渲染相机附近落在阴影范围内的 chunk mesh。
+    pub(crate) fn shadow_pass(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        camera: &vw_render_api::Camera,
+    ) {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("shadow_pass"),
             color_attachments: &[],
@@ -70,7 +74,22 @@ impl WgpuRenderer {
         pass.set_pipeline(&self.shadow_pipeline);
         pass.set_bind_group(0, &self.shadow_mvp_bind_group, &[]);
 
+        // 阴影正交投影覆盖范围（世界空间）
+        let shadow_range = self.shadow_half_size * self.block_world_size;
+        let cam_pos = camera.position;
+
         for mesh in self.chunk_meshes.values() {
+            let center = mesh.aabb.center();
+            let dx = center[0] - cam_pos[0];
+            let dz = center[2] - cam_pos[2];
+            let dist_sq = dx * dx + dz * dz;
+            // 用 chunk 半对角线作余量，避免边缘被错误剔除
+            let half_diag = mesh.aabb.size()[0] * 0.86;
+            let max_dist = shadow_range + half_diag;
+            if dist_sq > max_dist * max_dist {
+                continue;
+            }
+
             pass.set_vertex_buffer(0, mesh.vertex_buffer.slice(..));
             pass.set_index_buffer(mesh.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
             pass.draw_indexed(0..mesh.index_count, 0, 0..1);
