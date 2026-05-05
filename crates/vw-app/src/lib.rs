@@ -266,7 +266,7 @@ impl App {
         let block_size = game_state.config.block_size;
         let region_size = game_state.config.region_size as i32;
         let mut region_groups: HashMap<(i32, i32), Vec<(vw_render_api::MeshData, vw_render_api::Transform)>> = HashMap::new();
-        for chunk_state in &game_state.chunks {
+        for chunk_state in game_state.chunks.values() {
             let chunk = &chunk_state.chunk;
             let Some(mesh) = &chunk_state.mesh else {
                 continue;
@@ -283,7 +283,7 @@ impl App {
         for ((rx, rz), meshes) in region_groups {
             renderer.upload_region_mesh(rx, rz, &meshes);
         }
-        for chunk_state in &game_state.chunks {
+        for chunk_state in game_state.chunks.values() {
             let c = &chunk_state.chunk;
             self.loaded_chunk_keys.insert((c.cx, c.cy, c.cz));
         }
@@ -739,33 +739,22 @@ impl App {
         let (Some(game_state), Some(_renderer)) = (&mut self.game_state, &mut self.renderer) else {
             return;
         };
-        let _block_size = game_state.config.block_size;
-        let to_rebuild: Vec<(usize, i32, i32, i32)> = game_state
-            .dirty_chunks
-            .drain(..)
-            .filter_map(|(cx, cy, cz)| {
-                game_state
-                    .chunks
-                    .iter()
-                    .position(|c| c.chunk.cx == cx && c.chunk.cy == cy && c.chunk.cz == cz)
-                    .map(|idx| (idx, cx, cy, cz))
-            })
-            .collect();
-
         let region_size = game_state.config.region_size as i32;
-        for (idx, cx, cy, cz) in to_rebuild {
-            let chunk = &game_state.chunks[idx].chunk;
-            let mesh = if chunk.is_empty() {
-                vw_mesh::Mesh {
-                    vertices: vec![],
-                    indices: vec![],
-                }
+
+        // HashSet drain
+        let to_rebuild: Vec<(i32, i32, i32)> = game_state.dirty_chunks.drain().collect();
+
+        for (cx, cy, cz) in to_rebuild {
+            let Some(cs) = game_state.chunks.get(&(cx, cy, cz)) else { continue; };
+            let mesh = if cs.chunk.is_empty() {
+                vw_mesh::Mesh { vertices: vec![], indices: vec![] }
             } else {
                 let neighbors = build_neighbors_for_states(&game_state.chunks, cx, cy, cz);
-                vw_mesh::greedy_mesh_with_neighbors(chunk, neighbors)
+                vw_mesh::greedy_mesh_with_neighbors(&cs.chunk, neighbors)
             };
-            // 更新内存中的 mesh，并标记所在区域为 dirty（由 upload_dirty_regions 统一上传）
-            game_state.chunks[idx].mesh = Some(mesh);
+            // mesh 计算完后先释放不可变借用，再获取可变借用来赋值
+            let cs = game_state.chunks.get_mut(&(cx, cy, cz)).unwrap();
+            cs.mesh = Some(mesh);
             let rx = cx.div_euclid(region_size);
             let rz = cz.div_euclid(region_size);
             self.dirty_regions.insert((rx, rz));
@@ -782,7 +771,6 @@ impl App {
             return;
         }
 
-        let region_size = game_state.config.region_size as i32;
         let block_size = game_state.config.block_size;
 
         // 取出所有 dirty region，避免迭代时修改集合
@@ -791,17 +779,17 @@ impl App {
 
         for (rx, rz) in &dirty {
             let mut meshes = Vec::new();
-            for cs in &game_state.chunks {
-                let cx = cs.chunk.cx;
-                let cz = cs.chunk.cz;
-                if cx.div_euclid(region_size) != *rx || cz.div_euclid(region_size) != *rz {
-                    continue;
-                }
-                if let Some(mesh) = &cs.mesh {
-                    if !mesh.indices.is_empty() {
-                        let mesh_data = vw_render_api::mesh_to_data(mesh);
-                        let transform = Self::chunk_transform(cx, cs.chunk.cy, cz, block_size);
-                        meshes.push((mesh_data, transform));
+            // 通过 region_index 直接获取该 region 的 chunk 坐标列表
+            if let Some(chunk_keys) = game_state.region_index.get(&(*rx, *rz)) {
+                for &key in chunk_keys {
+                    if let Some(cs) = game_state.chunks.get(&key) {
+                        if let Some(mesh) = &cs.mesh {
+                            if !mesh.indices.is_empty() {
+                                let mesh_data = vw_render_api::mesh_to_data(mesh);
+                                let transform = Self::chunk_transform(key.0, key.1, key.2, block_size);
+                                meshes.push((mesh_data, transform));
+                            }
+                        }
                     }
                 }
             }
@@ -1191,11 +1179,12 @@ impl App {
         if game_state.config.region_size != old_region_size {
             renderer.clear_region_meshes();
             let region_size = game_state.config.region_size as i32;
-            for cs in &game_state.chunks {
+            for cs in game_state.chunks.values() {
                 let rx = cs.chunk.cx.div_euclid(region_size);
                 let rz = cs.chunk.cz.div_euclid(region_size);
                 self.dirty_regions.insert((rx, rz));
             }
+            game_state.rebuild_region_index(region_size);
             log::info!("[RegionBatch] region_size {} → {}，标记 {} 个 chunk 为 dirty", old_region_size, region_size, game_state.chunks.len());
         }
 
@@ -1336,6 +1325,7 @@ impl App {
         let mut fast_done = 0usize;
         let mut slow_done = 0usize;
         let region_size = game_state.config.region_size as i32;
+
         while let Some(cs) = game_state.pending_chunks.front() {
             let key = (cs.chunk.cx, cs.chunk.cy, cs.chunk.cz);
             let is_update = self.loaded_chunk_keys.contains(&key);
@@ -1356,15 +1346,13 @@ impl App {
             let cs = game_state.pending_chunks.pop_front().unwrap();
 
             // 更新 game_state.chunks（替换或新增）
-            if let Some(existing) = game_state.chunks.iter_mut().find(|c| {
-                c.chunk.cx == cs.chunk.cx
-                    && c.chunk.cy == cs.chunk.cy
-                    && c.chunk.cz == cs.chunk.cz
-            }) {
-                *existing = cs.clone();
-            } else {
-                game_state.chunks.push(cs.clone());
+            let is_new = !game_state.chunks.contains_key(&key);
+            game_state.chunks.insert(key, cs);
+
+            if is_new {
                 self.loaded_chunk_keys.insert(key);
+                // 更新 region_index
+                game_state.insert_region_index(key.0, key.1, key.2, region_size);
             }
 
             // 标记所在区域需要重建
@@ -1373,7 +1361,7 @@ impl App {
             self.dirty_regions.insert((rx, rz));
         }
 
-        // 3. 安全出生点（MC 方式：放在最高非空气方块上方）
+        // 3. 安全出生点
         if !game_state.spawn_point_set {
             game_state.try_set_spawn_point();
         }
@@ -1593,7 +1581,7 @@ fn draw_ui(
                                 let s = vw_core::CHUNK_SIZE as i32;
                                 let block = game_state
                                     .chunks
-                                    .iter()
+                                    .values()
                                     .find(|c| {
                                         let bx = fb[0] - c.chunk.cx * s;
                                         let by = fb[1] - c.chunk.cy * s;
@@ -1802,37 +1790,19 @@ fn draw_ui(
     world_type_change
 }
 
-/// 从 ChunkState 列表中构建指定 chunk 的邻居数组（用于动态 mesh 重建）。
+/// 从 ChunkState HashMap 中构建指定 chunk 的邻居数组（用于动态 mesh 重建）。
 fn build_neighbors_for_states(
-    chunks: &[vw_game::ChunkState],
+    chunks: &std::collections::HashMap<(i32, i32, i32), vw_game::ChunkState>,
     cx: i32,
     cy: i32,
     cz: i32,
 ) -> vw_mesh::Neighbors<'_> {
     [
-        chunks
-            .iter()
-            .find(|c| c.chunk.cx == cx && c.chunk.cy == cy && c.chunk.cz == cz + 1)
-            .map(|c| &c.chunk),
-        chunks
-            .iter()
-            .find(|c| c.chunk.cx == cx && c.chunk.cy == cy && c.chunk.cz == cz - 1)
-            .map(|c| &c.chunk),
-        chunks
-            .iter()
-            .find(|c| c.chunk.cx == cx + 1 && c.chunk.cy == cy && c.chunk.cz == cz)
-            .map(|c| &c.chunk),
-        chunks
-            .iter()
-            .find(|c| c.chunk.cx == cx - 1 && c.chunk.cy == cy && c.chunk.cz == cz)
-            .map(|c| &c.chunk),
-        chunks
-            .iter()
-            .find(|c| c.chunk.cx == cx && c.chunk.cy == cy + 1 && c.chunk.cz == cz)
-            .map(|c| &c.chunk),
-        chunks
-            .iter()
-            .find(|c| c.chunk.cx == cx && c.chunk.cy == cy - 1 && c.chunk.cz == cz)
-            .map(|c| &c.chunk),
+        chunks.get(&(cx, cy, cz + 1)).map(|c| &c.chunk),
+        chunks.get(&(cx, cy, cz - 1)).map(|c| &c.chunk),
+        chunks.get(&(cx + 1, cy, cz)).map(|c| &c.chunk),
+        chunks.get(&(cx - 1, cy, cz)).map(|c| &c.chunk),
+        chunks.get(&(cx, cy + 1, cz)).map(|c| &c.chunk),
+        chunks.get(&(cx, cy - 1, cz)).map(|c| &c.chunk),
     ]
 }

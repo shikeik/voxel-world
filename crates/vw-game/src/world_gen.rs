@@ -262,6 +262,8 @@ fn dual_track_generate(
     let mut grid: HashMap<(i32, i32, i32), Chunk> = HashMap::new();
     let mut pending_send: Vec<ChunkState> = Vec::new();
     let mut columns_since_send = 0usize;
+    // 已慢轨 meshing 的坐标集合（避免同一 chunk 被多个邻居重复触发慢轨）
+    let mut slow_tracked: std::collections::HashSet<(i32, i32, i32)> = std::collections::HashSet::new();
 
     for (cx, cz) in columns {
         // 3a. 生成该柱的所有 chunk 地形数据
@@ -282,6 +284,8 @@ fn dual_track_generate(
             let neighbors =
                 build_neighbors_from_map(&grid, cx, cy, cz, world_cx, world_cy, world_cz);
             pending_send.push(mesh_chunk_state_no_perf(chunk, neighbors));
+            // 新柱自身的快轨也算作已 meshing，后续邻居不再对其慢轨
+            slow_tracked.insert((cx, cy, cz));
         }
 
         // 3c. 慢轨 meshing（已存在的 x/z 邻居柱，因为新柱填补了它们缺失的面）
@@ -295,10 +299,16 @@ fn dual_track_generate(
                 continue;
             }
             for &cy in &cy_range {
-                let chunk = grid.get(&(nx, cy, nz)).unwrap();
+                let key = (nx, cy, nz);
+                // 已慢轨过则跳过，避免重复
+                if slow_tracked.contains(&key) {
+                    continue;
+                }
+                let chunk = grid.get(&key).unwrap();
                 let neighbors =
                     build_neighbors_from_map(&grid, nx, cy, nz, world_cx, world_cy, world_cz);
                 pending_send.push(mesh_chunk_state_no_perf(chunk, neighbors));
+                slow_tracked.insert(key);
             }
         }
 
@@ -436,6 +446,7 @@ fn mesh_chunk_state(
         return ChunkState {
             chunk: chunk.clone(),
             mesh: None,
+            non_air_count: 0,
         };
     }
     let t0 = web_time::Instant::now();
@@ -444,6 +455,7 @@ fn mesh_chunk_state(
     ChunkState {
         chunk: chunk.clone(),
         mesh: Some(mesh),
+        non_air_count: chunk.non_air_count,
     }
 }
 
@@ -452,12 +464,14 @@ fn mesh_chunk_state_no_perf(chunk: &Chunk, neighbors: Neighbors<'_>) -> ChunkSta
         return ChunkState {
             chunk: chunk.clone(),
             mesh: None,
+            non_air_count: 0,
         };
     }
     let mesh = greedy_mesh_with_neighbors(chunk, neighbors);
     ChunkState {
         chunk: chunk.clone(),
         mesh: Some(mesh),
+        non_air_count: chunk.non_air_count,
     }
 }
 

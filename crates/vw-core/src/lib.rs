@@ -145,6 +145,8 @@ pub struct Chunk {
     pub cz: i32,
     /// TODO: 此 Chunk 的 LOD 等级（0 = 完整细节，越高 = 越简化）
     pub lod: u8,
+    /// 非空气体素数量（缓存，set/fill/generate_terrain 时自动维护）。
+    pub non_air_count: usize,
 }
 
 impl Chunk {
@@ -156,6 +158,7 @@ impl Chunk {
             cy,
             cz,
             lod: 0,
+            non_air_count: 0,
         }
     }
 
@@ -178,22 +181,32 @@ impl Chunk {
     /// 若坐标越界则 panic。
     #[inline]
     pub fn set(&mut self, x: usize, y: usize, z: usize, block: BlockId) {
-        self.data[Self::index(x, y, z)] = block;
+        let idx = Self::index(x, y, z);
+        let old = self.data[idx];
+        self.data[idx] = block;
+        if old == BlockId::AIR && block != BlockId::AIR {
+            self.non_air_count += 1;
+        } else if old != BlockId::AIR && block == BlockId::AIR {
+            self.non_air_count -= 1;
+        }
     }
 
     /// 用单个方块类型填充整个 Chunk。
     pub fn fill(&mut self, block: BlockId) {
         self.data = [block; CHUNK_VOLUME];
+        self.non_air_count = if block == BlockId::AIR { 0 } else { CHUNK_VOLUME };
     }
 
-    /// 统计非空气体素数量。
+    /// 统计非空气体素数量（返回缓存值，O(1)）。
+    #[inline]
     pub fn count_non_air(&self) -> usize {
-        self.data.iter().filter(|&&b| b != BlockId::AIR).count()
+        self.non_air_count
     }
 
     /// 检查 chunk 是否全为空（所有方块均为 AIR）。
+    #[inline]
     pub fn is_empty(&self) -> bool {
-        self.data.iter().all(|&b| b == BlockId::AIR)
+        self.non_air_count == 0
     }
 
     /// 使用 Simplex + fbm 噪声 + MC 风格分层生成地形。

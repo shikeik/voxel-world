@@ -1,6 +1,6 @@
-use crate::{ChunkState, InputState};
+use crate::InputState;
 use vw_core::Camera;
-use vw_core::{BlockId, CHUNK_SIZE};
+use vw_core::BlockId;
 
 // ------------------------------------------------------------------
 // 相机常量
@@ -148,7 +148,7 @@ impl CameraController {
     /// - 射线长度为零 → `None`
     pub fn raycast_focus(
         &self,
-        chunks: &[ChunkState],
+        get_block: impl Fn(i32, i32, i32) -> Option<vw_core::BlockId>,
         max_dist: f32,
         block_size: f32,
     ) -> Option<([i32; 3], Option<vw_core::Face>)> {
@@ -232,7 +232,7 @@ impl CameraController {
 
         for _ in 0..max_steps {
             // 检查当前 voxel 是否实体
-            if let Some(block) = get_block_world(chunks, map_pos[0], map_pos[1], map_pos[2]) {
+            if let Some(block) = get_block(map_pos[0], map_pos[1], map_pos[2]) {
                 if block != BlockId::AIR {
                     let face = infer_hit_face(origin_b, map_pos, last_axis, last_step);
                     return Some((map_pos, Some(face)));
@@ -335,19 +335,6 @@ fn smallest_t_max_axis(t_max: [f32; 3]) -> (usize, f32) {
             (2, t_max[2])
         }
     }
-}
-
-fn get_block_world(chunks: &[ChunkState], wx: i32, wy: i32, wz: i32) -> Option<BlockId> {
-    let cx = wx.div_euclid(CHUNK_SIZE as i32);
-    let cy = wy.div_euclid(CHUNK_SIZE as i32);
-    let cz = wz.div_euclid(CHUNK_SIZE as i32);
-    let chunk = chunks
-        .iter()
-        .find(|c| c.chunk.cx == cx && c.chunk.cy == cy && c.chunk.cz == cz)?;
-    let lx = wx.rem_euclid(CHUNK_SIZE as i32) as usize;
-    let ly = wy.rem_euclid(CHUNK_SIZE as i32) as usize;
-    let lz = wz.rem_euclid(CHUNK_SIZE as i32) as usize;
-    Some(chunk.chunk.get(lx, ly, lz))
 }
 
 fn look_at(pos: [f32; 3], target: [f32; 3]) -> (f32, f32) {
@@ -495,10 +482,13 @@ mod tests {
         let mut chunk = vw_core::Chunk::new(1, 0, 0);
         // (19,11,4) 在 chunk(1,0,0) 中的局部坐标是 (3,11,4)
         chunk.set(3, 11, 4, vw_core::BlockId::STONE);
-        let chunks = vec![crate::ChunkState {
+        let non_air_count = chunk.non_air_count;
+        let mut chunks = std::collections::HashMap::new();
+        chunks.insert((1, 0, 0), crate::ChunkState {
             chunk,
             mesh: None,
-        }];
+            non_air_count,
+        });
 
         let mut cc = CameraController::new([0.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
         cc.set_position([16.6, 13.3, 0.9]);
@@ -513,7 +503,19 @@ mod tests {
         ];
         cc.look_dir(dir);
 
-        let result = cc.raycast_focus(&chunks, 25.0, 5.0);
+        let result = cc.raycast_focus(
+            |x, y, z| {
+                chunks.get(&(x.div_euclid(16), y.div_euclid(16), z.div_euclid(16)))
+                    .and_then(|cs| {
+                        let lx = x.rem_euclid(16) as usize;
+                        let ly = y.rem_euclid(16) as usize;
+                        let lz = z.rem_euclid(16) as usize;
+                        Some(cs.chunk.get(lx, ly, lz))
+                    })
+            },
+            25.0,
+            5.0,
+        );
         // 实际模拟中射线是从 +Z 方向进入 (19,11,4) 的（先到达 (19,11,3) 再步进 Z）
         assert_eq!(
             result,
@@ -531,10 +533,13 @@ mod tests {
     fn test_dda_penetration_with_small_max_dist() {
         let mut chunk = vw_core::Chunk::new(1, 0, 0);
         chunk.set(3, 11, 4, vw_core::BlockId::STONE);
-        let chunks = vec![crate::ChunkState {
+        let non_air_count = chunk.non_air_count;
+        let mut chunks = std::collections::HashMap::new();
+        chunks.insert((1, 0, 0), crate::ChunkState {
             chunk,
             mesh: None,
-        }];
+            non_air_count,
+        });
 
         let mut cc = CameraController::new([0.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
         cc.set_position([16.6, 13.3, 0.9]);
@@ -550,7 +555,19 @@ mod tests {
         cc.look_dir(dir);
 
         // 使用默认交互距离 6.0
-        let result = cc.raycast_focus(&chunks, 6.0, 5.0);
+        let result = cc.raycast_focus(
+            |x, y, z| {
+                chunks.get(&(x.div_euclid(16), y.div_euclid(16), z.div_euclid(16)))
+                    .and_then(|cs| {
+                        let lx = x.rem_euclid(16) as usize;
+                        let ly = y.rem_euclid(16) as usize;
+                        let lz = z.rem_euclid(16) as usize;
+                        Some(cs.chunk.get(lx, ly, lz))
+                    })
+            },
+            6.0,
+            5.0,
+        );
 
         // 在修复前，这会因为 max_steps=8 不够而返回 end_block（未命中）
         // 修复后，应能正确命中 (19,11,4)

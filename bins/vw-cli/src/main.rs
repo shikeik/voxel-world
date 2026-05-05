@@ -633,7 +633,7 @@ fn print_world_stats(game_state: &GameState) {
     let total_chunks = game_state.chunks.len();
     let mut non_empty = 0usize;
     let mut total_blocks = 0usize;
-    for cs in &game_state.chunks {
+    for cs in game_state.chunks.values() {
         let count = cs.chunk.count_non_air();
         if count > 0 {
             non_empty += 1;
@@ -654,7 +654,7 @@ fn print_world_stats(game_state: &GameState) {
 
 fn count_gravity_affected(game_state: &GameState) -> usize {
     let mut count = 0;
-    for cs in &game_state.chunks {
+    for cs in game_state.chunks.values() {
         for x in 0..vw_core::CHUNK_SIZE {
             for y in 0..vw_core::CHUNK_SIZE {
                 for z in 0..vw_core::CHUNK_SIZE {

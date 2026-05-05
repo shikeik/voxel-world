@@ -3,7 +3,7 @@
 //! 负责：世界生成、相机控制、输入响应、帧率限制。
 //! 不依赖任何渲染引擎。
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use vw_core::{noise::TerrainNoiseConfig, BlockId, Camera, Chunk, Face, WorldType, CHUNK_SIZE};
 
 pub mod camera;
@@ -59,7 +59,7 @@ impl PerfStats {
     }
 
     /// 惰性刷新体素统计（每 500ms 最多一次）。
-    pub fn refresh_voxel_stats(&mut self, chunks: &[crate::ChunkState]) {
+    pub fn refresh_voxel_stats(&mut self, chunks: &HashMap<(i32, i32, i32), crate::ChunkState>) {
         let now = web_time::Instant::now();
         if (now - self.last_cache_time).as_secs_f32() < 0.5 {
             return;
@@ -68,8 +68,8 @@ impl PerfStats {
 
         let mut voxel_count = 0usize;
         let mut non_empty_chunks = 0usize;
-        for cs in chunks {
-            let count = cs.chunk.count_non_air();
+        for cs in chunks.values() {
+            let count = cs.non_air_count;
             if count > 0 {
                 voxel_count += count;
                 non_empty_chunks += 1;
@@ -148,7 +148,7 @@ impl Default for WorldGenConfig {
             origin_z: 0,
             column_order: ColumnOrder::Radial,
             top_to_bottom: true,
-            worker_batch_columns: 4,
+            worker_batch_columns: 32,
             fast_track_max_per_frame: 16,
             slow_track_max_per_frame: 8,
             enable_dual_track: true,
@@ -368,11 +368,13 @@ pub struct ChunkState {
     pub chunk: Chunk,
     /// 引擎无关 mesh 数据（由前端转成 MeshData 后上传 GPU）。
     pub mesh: Option<vw_mesh::Mesh>,
+    /// 缓存的非空气方块数（O(1) 读取，避免每次遍历 chunk）。
+    pub non_air_count: usize,
 }
 
 /// 游戏主状态。
 pub struct GameState {
-    pub chunks: Vec<ChunkState>,
+    pub chunks: HashMap<(i32, i32, i32), ChunkState>,
     pub camera_controller: CameraController,
     pub config: GameConfig,
     pub frame_sleep_accumulator: f32,
@@ -382,8 +384,8 @@ pub struct GameState {
     pub focus_block: Option<[i32; 3]>,
     /// 命中的面（用于放置方块时确定相邻位置）。
     pub focus_face: Option<Face>,
-    /// 需要重建 mesh 的 chunk 坐标列表。
-    pub dirty_chunks: Vec<(i32, i32, i32)>,
+    /// 需要重建 mesh 的 chunk 坐标集合。
+    pub dirty_chunks: HashSet<(i32, i32, i32)>,
     /// 当前手持/选中的方块（右键放置时使用）。
     pub selected_block: BlockId,
     pub day_night: DayNightCycle,
@@ -399,6 +401,9 @@ pub struct GameState {
     pub pending_chunks: VecDeque<ChunkState>,
     /// 是否已设置安全出生点。
     pub spawn_point_set: bool,
+
+    /// region 反向索引（region_x, region_z）→ chunk 坐标列表，供渲染器快速查找。
+    pub region_index: HashMap<(i32, i32), Vec<(i32, i32, i32)>>,
 }
 
 impl GameState {
@@ -420,7 +425,7 @@ impl GameState {
         camera_controller.set_near_far(camera_controller.camera.near, config.camera_far);
 
         Self {
-            chunks: Vec::new(),
+            chunks: HashMap::new(),
             camera_controller,
             config,
             frame_sleep_accumulator: 0.0,
@@ -428,7 +433,7 @@ impl GameState {
             cursor_locked: false,
             focus_block: None,
             focus_face: None,
-            dirty_chunks: Vec::new(),
+            dirty_chunks: HashSet::new(),
             selected_block: BlockId::SOIL,
             day_night: DayNightCycle::new(8.0),
             world_type,
@@ -438,6 +443,7 @@ impl GameState {
             perf_stats: PerfStats::new(),
             pending_chunks: VecDeque::new(),
             spawn_point_set: false,
+            region_index: HashMap::new(),
         }
     }
 
@@ -445,6 +451,8 @@ impl GameState {
     pub fn start_regenerate(&mut self, world_type: WorldType) {
         self.world_type = world_type;
         self.chunks.clear();
+        self.dirty_chunks.clear();
+        self.region_index.clear();
         self.pending_chunks.clear();
         self.spawn_point_set = false;
         self.world_gen.start_generate(world_type, &self.config);
@@ -479,9 +487,7 @@ impl GameState {
 
         // 检查原点柱是否已全部加载
         for cy in 0..world_cy {
-            if !self.chunks.iter().any(|c| {
-                c.chunk.cx == cx && c.chunk.cy == cy && c.chunk.cz == cz
-            }) {
+            if !self.chunks.contains_key(&(cx, cy, cz)) {
                 return;
             }
         }
@@ -489,9 +495,7 @@ impl GameState {
         // 找到最高非空气方块
         let mut max_y = 0i32;
         'outer: for cy in (0..world_cy).rev() {
-            if let Some(cs) = self.chunks.iter().find(|c| {
-                c.chunk.cx == cx && c.chunk.cy == cy && c.chunk.cz == cz
-            }) {
+            if let Some(cs) = self.chunks.get(&(cx, cy, cz)) {
                 let lx = ox.rem_euclid(CHUNK_SIZE as i32) as usize;
                 let lz = oz.rem_euclid(CHUNK_SIZE as i32) as usize;
                 for ly in (0..CHUNK_SIZE).rev() {
@@ -552,15 +556,12 @@ impl GameState {
         let cx = wx.div_euclid(CHUNK_SIZE as i32);
         let cy = wy.div_euclid(CHUNK_SIZE as i32);
         let cz = wz.div_euclid(CHUNK_SIZE as i32);
-        if let Some(cs) = self
-            .chunks
-            .iter_mut()
-            .find(|c| c.chunk.cx == cx && c.chunk.cy == cy && c.chunk.cz == cz)
-        {
+        if let Some(cs) = self.chunks.get_mut(&(cx, cy, cz)) {
             let lx = wx.rem_euclid(CHUNK_SIZE as i32) as usize;
             let ly = wy.rem_euclid(CHUNK_SIZE as i32) as usize;
             let lz = wz.rem_euclid(CHUNK_SIZE as i32) as usize;
             cs.chunk.set(lx, ly, lz, block);
+            cs.non_air_count = cs.chunk.non_air_count;
             self.mark_chunk_dirty(cx, cy, cz);
             // 若修改的是 chunk 边界上的方块，邻居 chunk 的面剔除也会变化
             let on_edge = lx == 0
@@ -589,10 +590,7 @@ impl GameState {
         let cx = wx.div_euclid(CHUNK_SIZE as i32);
         let cy = wy.div_euclid(CHUNK_SIZE as i32);
         let cz = wz.div_euclid(CHUNK_SIZE as i32);
-        let chunk = self
-            .chunks
-            .iter()
-            .find(|c| c.chunk.cx == cx && c.chunk.cy == cy && c.chunk.cz == cz)?;
+        let chunk = self.chunks.get(&(cx, cy, cz))?;
         let lx = wx.rem_euclid(CHUNK_SIZE as i32) as usize;
         let ly = wy.rem_euclid(CHUNK_SIZE as i32) as usize;
         let lz = wz.rem_euclid(CHUNK_SIZE as i32) as usize;
@@ -644,13 +642,7 @@ impl GameState {
     }
 
     fn mark_chunk_dirty(&mut self, cx: i32, cy: i32, cz: i32) {
-        if !self
-            .dirty_chunks
-            .iter()
-            .any(|&(x, y, z)| x == cx && y == cy && z == cz)
-        {
-            self.dirty_chunks.push((cx, cy, cz));
-        }
+        self.dirty_chunks.insert((cx, cy, cz));
     }
 
     pub fn update(&mut self, dt: f32, input: &InputState) {
@@ -687,9 +679,11 @@ impl GameState {
         );
 
         // ---- DDA 射线检测焦点方块 ----
-        let hit = self
-            .camera_controller
-            .raycast_focus(&self.chunks, self.config.raycast_max_dist, self.config.block_size);
+        let hit = self.camera_controller.raycast_focus(
+            |wx, wy, wz| self.get_block_world(wx, wy, wz),
+            self.config.raycast_max_dist,
+            self.config.block_size,
+        );
         self.focus_block = hit.map(|(pos, _)| pos);
         self.focus_face = hit.and_then(|(_, face)| face);
 
@@ -748,6 +742,39 @@ impl GameState {
             self.camera_controller.yaw().to_degrees(),
             yaw_to_compass(self.camera_controller.yaw()),
         )
+    }
+
+    /// 向 region_index 插入 chunk 坐标（chunk 新增时调用）。
+    pub fn insert_region_index(&mut self, cx: i32, cy: i32, cz: i32, region_size: i32) {
+        let rx = cx.div_euclid(region_size);
+        let rz = cz.div_euclid(region_size);
+        let key = (cx, cy, cz);
+        let entry = self.region_index.entry((rx, rz)).or_default();
+        if !entry.contains(&key) {
+            entry.push(key);
+        }
+    }
+
+    /// 从 region_index 移除 chunk 坐标（chunk 删除时调用）。
+    pub fn remove_region_index(&mut self, cx: i32, cy: i32, cz: i32, region_size: i32) {
+        let rx = cx.div_euclid(region_size);
+        let rz = cz.div_euclid(region_size);
+        if let Some(list) = self.region_index.get_mut(&(rx, rz)) {
+            list.retain(|&k| k != (cx, cy, cz));
+            if list.is_empty() {
+                self.region_index.remove(&(rx, rz));
+            }
+        }
+    }
+
+    /// 完全重建 region_index（region_size 切换时调用）。
+    pub fn rebuild_region_index(&mut self, region_size: i32) {
+        self.region_index.clear();
+        for (&key, cs) in &self.chunks {
+            let rx = cs.chunk.cx.div_euclid(region_size);
+            let rz = cs.chunk.cz.div_euclid(region_size);
+            self.region_index.entry((rx, rz)).or_default().push(key);
+        }
     }
 }
 
