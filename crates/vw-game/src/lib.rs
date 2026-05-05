@@ -237,9 +237,8 @@ impl Default for GameConfig {
     }
 }
 
-/// 启动时启用极限性能测试配置。
-/// 改为 `true` 后重新编译即可生效。
-pub const EXTREME_PERF_TEST: bool = true;
+// 已废弃：极限模式改为桌面端命令行参数 `--extreme` / `-e` 控制。
+// pub const EXTREME_PERF_TEST: bool = false;
 
 impl GameConfig {
     /// 极限性能测试配置（大世界、远距离、高速度）。

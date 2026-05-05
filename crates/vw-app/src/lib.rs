@@ -95,7 +95,10 @@ extern "system" {
 }
 
 /// Desktop 入口：同步阻塞运行。
-pub fn desktop_main() {
+/// 
+/// 命令行参数：
+/// - `--extreme` / `-e`：启用极限性能测试模式（64×64 世界、无限制帧率、独占全屏）
+pub fn desktop_main(extreme: bool) {
     #[cfg(not(target_arch = "wasm32"))]
     {
         #[cfg(windows)]
@@ -107,7 +110,7 @@ pub fn desktop_main() {
         event_loop.set_control_flow(winit::event_loop::ControlFlow::Poll);
         #[allow(deprecated)]
         let window = event_loop.create_window(default_window_attrs()).unwrap();
-        let mut app = pollster::block_on(App::new_async(window));
+        let mut app = pollster::block_on(App::new_async(window, extreme));
         let result = event_loop.run_app(&mut app);
 
         #[cfg(windows)]
@@ -153,6 +156,8 @@ pub struct App {
     windowed_position: Option<winit::dpi::PhysicalPosition<i32>>,
     #[cfg(target_os = "android")]
     android_surface_needs_reconfig: bool,
+    /// 是否启用极限性能测试模式（由桌面端命令行参数传入）。
+    extreme_mode: bool,
 
     // Android 应用句柄（用于 JNI 调用）
     #[cfg(target_os = "android")]
@@ -214,25 +219,28 @@ impl App {
             safe_insets_inited: false,
             video_modes: Vec::new(),
             fps_display_history: Vec::with_capacity(120),
+            extreme_mode: false,
         }
     }
 
     /// Android 用：带 android_app 句柄的初始化。
     #[cfg(target_os = "android")]
-    pub fn new_android(android_app: android_activity::AndroidApp) -> Self {
+    pub fn new_android(android_app: android_activity::AndroidApp, extreme: bool) -> Self {
         let mut app = Self::new();
         app.android_app = Some(android_app);
+        app.extreme_mode = extreme;
         app
     }
 
-    pub async fn new_async(window: Window) -> Self {
+    pub async fn new_async(window: Window, extreme: bool) -> Self {
         let mut app = Self::new();
-        app.init_async(Arc::new(window)).await;
+        app.extreme_mode = extreme;
+        app.init_async(Arc::new(window), extreme).await;
         app
     }
 
-    async fn init_async(&mut self, window: Arc<Window>) {
-        let (config, world_type) = if vw_game::EXTREME_PERF_TEST {
+    async fn init_async(&mut self, window: Arc<Window>, extreme: bool) {
+        let (config, world_type) = if extreme {
             (vw_game::GameConfig::extreme_perf_test(), WorldType::Nature)
         } else {
             (vw_game::GameConfig::default(), WorldType::Flat)

@@ -19,7 +19,7 @@ pub fn android_main(android_app: android_activity::AndroidApp) {
     builder.with_android_app(android_app.clone());
     let event_loop = builder.build().unwrap();
     event_loop.set_control_flow(winit::event_loop::ControlFlow::Poll);
-    let mut app = crate::App::new_android(android_app);
+    let mut app = crate::App::new_android(android_app, false);
     event_loop.run_app(&mut app).unwrap();
 }
 
