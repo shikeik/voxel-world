@@ -25,7 +25,7 @@ pub struct Vertex {
 }
 
 /// 从 Chunk 生成的三角形网格。
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Mesh {
     pub vertices: Vec<Vertex>,
     pub indices: Vec<u32>,

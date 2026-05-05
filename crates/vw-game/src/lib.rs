@@ -3,7 +3,7 @@
 //! 负责：世界生成、相机控制、输入响应、帧率限制。
 //! 不依赖任何渲染引擎。
 
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use vw_core::{noise::TerrainNoiseConfig, BlockId, Camera, Chunk, Face, WorldType, CHUNK_SIZE};
 
 pub mod camera;
@@ -104,6 +104,58 @@ pub enum WindowMode {
     Exclusive,
 }
 
+// ------------------------------------------------------------------
+// 世界生成配置
+// ------------------------------------------------------------------
+
+/// 柱扩散顺序模式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ColumnOrder {
+    /// 按欧氏距离从中心向外排序。
+    #[default]
+    Distance,
+    /// 按螺旋层从中心向外遍历。
+    Spiral,
+    /// 扫描线顺序（cx 优先，然后 cz）。
+    Scanline,
+}
+
+/// 世界生成配置（独立配置结构）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WorldGenConfig {
+    /// 出生点方块坐标 X（生成原点）。
+    pub origin_x: i32,
+    /// 出生点方块坐标 Z（生成原点）。
+    pub origin_z: i32,
+    /// 柱扩散顺序。
+    pub column_order: ColumnOrder,
+    /// 柱内是否从上到下生成（true = 顶优先，false = 底优先）。
+    pub top_to_bottom: bool,
+    /// 后台线程每批发送多少根柱（1 = 逐柱即时发送）。
+    pub worker_batch_columns: usize,
+    /// 快轨限流阀：每帧最多上传多少新 chunk。
+    pub fast_track_max_per_frame: usize,
+    /// 慢轨限流阀：每帧最多替换多少已有 chunk。
+    pub slow_track_max_per_frame: usize,
+    /// 是否启用双轨重建。
+    pub enable_dual_track: bool,
+}
+
+impl Default for WorldGenConfig {
+    fn default() -> Self {
+        Self {
+            origin_x: 0,
+            origin_z: 0,
+            column_order: ColumnOrder::Spiral,
+            top_to_bottom: true,
+            worker_batch_columns: 1,
+            fast_track_max_per_frame: 16,
+            slow_track_max_per_frame: 8,
+            enable_dual_track: true,
+        }
+    }
+}
+
 /// 游戏统一配置。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GameConfig {
@@ -152,6 +204,8 @@ pub struct GameConfig {
     pub shadow_bias: f32,
     /// 相机远裁剪面（单位：world units）
     pub camera_far: f32,
+    /// 世界生成配置
+    pub world_gen: WorldGenConfig,
 }
 
 impl Default for GameConfig {
@@ -178,6 +232,7 @@ impl Default for GameConfig {
             window_mode: WindowMode::Windowed,
             exclusive_video_mode: None,
             terrain_noise: TerrainNoiseConfig::default(),
+            world_gen: WorldGenConfig::default(),
         }
     }
 }
@@ -203,6 +258,7 @@ impl GameConfig {
             world_cz: 64,
             world_height_blocks: 128,
             max_terrain_height: 128,
+            world_gen: WorldGenConfig::default(),
             ..Default::default()
         }
     }
@@ -304,6 +360,7 @@ impl InputState {
 // ------------------------------------------------------------------
 
 /// Chunk 世界状态（含预生成的引擎无关 mesh）。
+#[derive(Clone)]
 pub struct ChunkState {
     pub chunk: Chunk,
     /// 引擎无关 mesh 数据（由前端转成 MeshData 后上传 GPU）。
@@ -334,6 +391,11 @@ pub struct GameState {
 
     pub world_gen: WorldGenerator,
     pub perf_stats: PerfStats,
+
+    /// 待上传/替换的 chunk 积压队列（限流阀未处理完的部分）。
+    pub pending_chunks: VecDeque<ChunkState>,
+    /// 是否已设置安全出生点。
+    pub spawn_point_set: bool,
 }
 
 impl GameState {
@@ -345,16 +407,12 @@ impl GameState {
         let mut world_gen = WorldGenerator::new();
         world_gen.start_generate(world_type, &config);
 
-        let start_pos = [
-            -2.0 * config.block_size,
-            12.0 * config.block_size,
-            -2.0 * config.block_size,
-        ];
-        let target_pos = [
-            2.0 * config.block_size,
-            12.0 * config.block_size,
-            2.0 * config.block_size,
-        ];
+        // 相机先放在世界顶部上方，等安全出生点计算后再调整到地表
+        let ox = config.world_gen.origin_x as f32 * config.block_size;
+        let oz = config.world_gen.origin_z as f32 * config.block_size;
+        let spawn_y = config.world_height_blocks as f32 * config.block_size + 10.0;
+        let start_pos = [ox, spawn_y, oz];
+        let target_pos = [ox + 10.0, spawn_y, oz + 10.0];
         let mut camera_controller = CameraController::new(start_pos, target_pos);
         camera_controller.set_near_far(camera_controller.camera.near, config.camera_far);
 
@@ -375,6 +433,8 @@ impl GameState {
             fps_timer: 0.0,
             world_gen,
             perf_stats: PerfStats::new(),
+            pending_chunks: VecDeque::new(),
+            spawn_point_set: false,
         }
     }
 
@@ -382,24 +442,76 @@ impl GameState {
     pub fn start_regenerate(&mut self, world_type: WorldType) {
         self.world_type = world_type;
         self.chunks.clear();
+        self.pending_chunks.clear();
+        self.spawn_point_set = false;
         self.world_gen.start_generate(world_type, &self.config);
     }
 
-    /// 分帧拉取后台生成的 chunk。
-    /// 返回 `(已完成的数量, 总数量)`。
+    /// 分帧拉取后台生成的 chunk 到 pending 队列。
+    /// 返回 `(已拉取的总数, 预期总数)`。
     pub fn regenerate_step(&mut self, batch_size: usize) -> (usize, usize) {
-        // 检查后台是否完成
         self.world_gen.poll();
-        // 取出一批
         let batch = self.world_gen.take_batch(batch_size);
-        self.chunks.extend(batch);
+        self.pending_chunks.extend(batch);
         let (uploaded, total) = self.world_gen.progress();
         (uploaded, total)
     }
 
-    /// 是否还有生成工作在进行中。
+    /// 是否还有生成工作在进行中（含 pending 未处理完的）。
     pub fn is_regenerating(&self) -> bool {
-        self.world_gen.is_regenerating()
+        self.world_gen.is_regenerating() || !self.pending_chunks.is_empty()
+    }
+
+    /// 计算安全出生点（MC 方式：放在最高非空气方块上方）。
+    /// 需要原点柱的所有 chunk 都已加载。
+    pub fn try_set_spawn_point(&mut self) {
+        if self.spawn_point_set {
+            return;
+        }
+        let ox = self.config.world_gen.origin_x;
+        let oz = self.config.world_gen.origin_z;
+        let cx = ox.div_euclid(CHUNK_SIZE as i32);
+        let cz = oz.div_euclid(CHUNK_SIZE as i32);
+        let world_cy = self.config.world_height_blocks / CHUNK_SIZE as i32;
+
+        // 检查原点柱是否已全部加载
+        for cy in 0..world_cy {
+            if !self.chunks.iter().any(|c| {
+                c.chunk.cx == cx && c.chunk.cy == cy && c.chunk.cz == cz
+            }) {
+                return;
+            }
+        }
+
+        // 找到最高非空气方块
+        let mut max_y = 0i32;
+        'outer: for cy in (0..world_cy).rev() {
+            if let Some(cs) = self.chunks.iter().find(|c| {
+                c.chunk.cx == cx && c.chunk.cy == cy && c.chunk.cz == cz
+            }) {
+                let lx = ox.rem_euclid(CHUNK_SIZE as i32) as usize;
+                let lz = oz.rem_euclid(CHUNK_SIZE as i32) as usize;
+                for ly in (0..CHUNK_SIZE).rev() {
+                    if cs.chunk.get(lx, ly, lz) != BlockId::AIR {
+                        max_y = cy * CHUNK_SIZE as i32 + ly as i32;
+                        break 'outer;
+                    }
+                }
+            }
+        }
+
+        let spawn_y = (max_y + 3) as f32 * self.config.block_size;
+        let spawn_pos = [
+            ox as f32 * self.config.block_size,
+            spawn_y,
+            oz as f32 * self.config.block_size,
+        ];
+        self.camera_controller.set_position(spawn_pos);
+        self.spawn_point_set = true;
+        log::info!(
+            "安全出生点已设置: [{:.1}, {:.1}, {:.1}] (最高方块 y={})",
+            spawn_pos[0], spawn_pos[1], spawn_pos[2], max_y
+        );
     }
 
     // ------------------------------------------------------------------

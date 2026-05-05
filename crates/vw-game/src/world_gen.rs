@@ -1,21 +1,24 @@
-//! 世界生成 — Chunk grid 生成与增量 meshing。
+//! 世界生成 — Chunk grid 生成与双轨重建（Fast Track + Quality Track）。
 
+use std::collections::HashMap;
 use std::sync::mpsc;
 use vw_core::{Chunk, WorldType, CHUNK_SIZE};
 use vw_mesh::{greedy_mesh_with_neighbors, Neighbors};
 
-use crate::ChunkState;
+use crate::{ChunkState, ColumnOrder, WorldGenConfig};
 
 // ------------------------------------------------------------------
 // 世界生成器
 // ------------------------------------------------------------------
 
-/// 世界生成器。支持后台线程异步生成（桌面/安卓）或同步生成（WASM）。
+/// 世界生成器。支持后台线程双轨异步生成（桌面/安卓）或同步生成（WASM）。
 pub struct WorldGenerator {
-    /// 后台生成结果接收通道。
-    receiver: Option<mpsc::Receiver<Vec<ChunkState>>>,
-    /// 已收到但未上传的 chunk 列表。
-    ready_chunks: Option<Vec<ChunkState>>,
+    /// 后台生成结果接收通道（Option<Vec<ChunkState>> = batch, None = 完成）。
+    receiver: Option<mpsc::Receiver<Option<Vec<ChunkState>>>>,
+    /// 已收到但未取出的 batch 队列。
+    ready_batches: Vec<Vec<ChunkState>>,
+    /// 是否已收到 Complete 信号。
+    is_complete: bool,
     /// 预期总 chunk 数。
     expected_count: usize,
     /// 已取出的 chunk 数。
@@ -32,7 +35,8 @@ impl WorldGenerator {
     pub fn new() -> Self {
         Self {
             receiver: None,
-            ready_chunks: None,
+            ready_batches: Vec::new(),
+            is_complete: false,
             expected_count: 0,
             uploaded_count: 0,
         }
@@ -70,16 +74,16 @@ impl WorldGenerator {
                 }
             }
         }
-
         chunks
     }
 
     /// 启动地形生成。
     ///
-    /// - 非 WASM：在后台线程生成地形数据 + meshing，主线程不阻塞。
-    /// - WASM：单线程环境，立即同步生成并存入 ready_chunks。
+    /// - 非 WASM：在后台线程执行双轨重建，主线程不阻塞。
+    /// - WASM：单线程环境，立即同步生成。
     pub fn start_generate(&mut self, world_type: WorldType, config: &crate::GameConfig) {
-        self.ready_chunks = None;
+        self.ready_batches.clear();
+        self.is_complete = false;
         self.uploaded_count = 0;
 
         let world_cx = config.world_cx;
@@ -88,12 +92,14 @@ impl WorldGenerator {
         let total = (world_cx * world_cy * world_cz) as usize;
         self.expected_count = total;
 
+        let gen_config = config.world_gen;
+
         #[cfg(target_arch = "wasm32")]
         {
-            // WASM 单线程：直接同步生成
             let mut perf = crate::PerfStats::new();
             let chunks = Self::generate(world_type, config, &mut perf);
-            self.ready_chunks = Some(chunks);
+            self.ready_batches.push(chunks);
+            self.is_complete = true;
             return;
         }
 
@@ -107,73 +113,89 @@ impl WorldGenerator {
             self.receiver = Some(rx);
 
             std::thread::spawn(move || {
-                let chunk_grid = build_chunk_grid(
-                    world_cx,
-                    world_cy,
-                    world_cz,
-                    world_type,
-                    max_terrain_height,
-                    world_height_blocks,
-                    &noise_config,
-                );
-
-                let mut chunks = Vec::with_capacity(total);
-                for cy in 0..world_cy {
-                    for cz in 0..world_cz {
-                        for cx in 0..world_cx {
-                            let chunk = &chunk_grid[cy as usize][cz as usize][cx as usize];
-                            let neighbors =
-                                build_neighbors(&chunk_grid, cx, cy, cz, world_cx, world_cy, world_cz);
-                            chunks.push(mesh_chunk_state_no_perf(chunk, neighbors));
+                if gen_config.enable_dual_track {
+                    dual_track_generate(
+                        world_cx,
+                        world_cy,
+                        world_cz,
+                        world_type,
+                        max_terrain_height,
+                        world_height_blocks,
+                        &noise_config,
+                        &gen_config,
+                        tx,
+                    );
+                } else {
+                    let chunk_grid = build_chunk_grid(
+                        world_cx,
+                        world_cy,
+                        world_cz,
+                        world_type,
+                        max_terrain_height,
+                        world_height_blocks,
+                        &noise_config,
+                    );
+                    let mut chunks = Vec::with_capacity(total);
+                    for cy in 0..world_cy {
+                        for cz in 0..world_cz {
+                            for cx in 0..world_cx {
+                                let chunk = &chunk_grid[cy as usize][cz as usize][cx as usize];
+                                let neighbors =
+                                    build_neighbors(&chunk_grid, cx, cy, cz, world_cx, world_cy, world_cz);
+                                chunks.push(mesh_chunk_state_no_perf(chunk, neighbors));
+                            }
                         }
                     }
+                    let _ = tx.send(Some(chunks));
+                    let _ = tx.send(None);
                 }
-                let _ = tx.send(chunks);
             });
         }
     }
 
-    /// 检查后台线程是否完成。若完成，将结果移入 `ready_chunks`。
-    ///
-    /// 返回 `true` 表示后台已完成（无论是否已有 ready_chunks）。
-    pub fn poll(&mut self) -> bool {
+    /// 轮询后台线程，将收到的 batch 放入 `ready_batches`。
+    pub fn poll(&mut self) {
         #[cfg(target_arch = "wasm32")]
         {
-            return self.ready_chunks.is_some();
+            self.is_complete = true;
+            return;
         }
 
         #[cfg(not(target_arch = "wasm32"))]
         {
-            if self.ready_chunks.is_some() {
-                return true;
-            }
             if let Some(rx) = &self.receiver {
-                if let Ok(chunks) = rx.try_recv() {
-                    self.ready_chunks = Some(chunks);
-                    self.receiver = None;
-                    return true;
+                while let Ok(msg) = rx.try_recv() {
+                    match msg {
+                        Some(batch) => self.ready_batches.push(batch),
+                        None => {
+                            self.is_complete = true;
+                            self.receiver = None;
+                            break;
+                        }
+                    }
                 }
             }
-            self.receiver.is_none()
         }
     }
 
-    /// 从就绪队列头部取出一批 chunk（保持从底到顶的生成顺序）。
+    /// 从就绪队列中取出一批 chunk（从第一个 batch 头部切分）。
     ///
-    /// 使用 `split_off` 实现 O(1) 批量切分，避免 `remove(0)` 的 O(n) 开销。
+    /// 使用 `split_off` 实现 O(1) 批量切分。
     pub fn take_batch(&mut self, batch_size: usize) -> Vec<ChunkState> {
-        let Some(ref mut chunks) = self.ready_chunks else {
+        if self.ready_batches.is_empty() {
             return Vec::new();
-        };
-        let n = batch_size.min(chunks.len());
-        let remaining = chunks.split_off(n); // chunks = 前 n 个
-        let result = std::mem::take(chunks); // 拿走前 n 个
-        *chunks = remaining;                 // 剩余放回
-        self.uploaded_count += n;
-        if chunks.is_empty() {
-            self.ready_chunks = None;
         }
-        result
+        let first = self.ready_batches.get_mut(0).unwrap();
+        if first.len() <= batch_size {
+            self.uploaded_count += first.len();
+            self.ready_batches.remove(0)
+        } else {
+            let remaining = first.split_off(batch_size);
+            let result = std::mem::take(first);
+            *first = remaining;
+            self.uploaded_count += result.len();
+            result
+        }
     }
 
     /// 后台线程是否还在运行。
@@ -190,18 +212,184 @@ impl WorldGenerator {
 
     /// 是否有已就绪但未取完的 chunk。
     pub fn has_ready(&self) -> bool {
-        self.ready_chunks.is_some()
+        !self.ready_batches.is_empty()
     }
 
-    /// 是否还有生成工作在进行中（后台运行中 或 有未取完的 chunk）。
+    /// 是否还有生成工作在进行中。
     pub fn is_regenerating(&self) -> bool {
-        self.is_running() || self.has_ready()
+        self.is_running() || self.has_ready() || !self.is_complete
     }
 
     /// 生成进度：(已取出, 总数)。
     pub fn progress(&self) -> (usize, usize) {
         (self.uploaded_count, self.expected_count)
     }
+}
+
+// ------------------------------------------------------------------
+// 双轨重建核心
+// ------------------------------------------------------------------
+
+fn dual_track_generate(
+    world_cx: i32,
+    world_cy: i32,
+    world_cz: i32,
+    world_type: WorldType,
+    max_terrain_height: i32,
+    world_height_blocks: i32,
+    noise_config: &vw_core::noise::TerrainNoiseConfig,
+    gen_config: &WorldGenConfig,
+    tx: mpsc::Sender<Option<Vec<ChunkState>>>,
+) {
+    let origin_cx = gen_config.origin_x.div_euclid(CHUNK_SIZE as i32);
+    let origin_cz = gen_config.origin_z.div_euclid(CHUNK_SIZE as i32);
+
+    // 1. 确定柱顺序
+    let columns = match gen_config.column_order {
+        ColumnOrder::Distance => columns_by_distance(origin_cx, origin_cz, world_cx, world_cz),
+        ColumnOrder::Spiral => columns_spiral(origin_cx, origin_cz, world_cx, world_cz),
+        ColumnOrder::Scanline => columns_scanline(world_cx, world_cz),
+    };
+
+    // 2. 柱内 Y 层顺序
+    let cy_range: Vec<i32> = if gen_config.top_to_bottom {
+        (0..world_cy).rev().collect()
+    } else {
+        (0..world_cy).collect()
+    };
+
+    // 3. 地形数据存储 + 已 meshing 的坐标记录
+    let mut grid: HashMap<(i32, i32, i32), Chunk> = HashMap::new();
+    let mut pending_send: Vec<ChunkState> = Vec::new();
+    let mut columns_since_send = 0usize;
+
+    for (cx, cz) in columns {
+        // 3a. 生成该柱的所有 chunk 地形数据
+        for &cy in &cy_range {
+            let mut chunk = Chunk::new(cx, cy, cz);
+            chunk.generate_terrain(
+                world_type,
+                max_terrain_height,
+                world_height_blocks,
+                noise_config,
+            );
+            grid.insert((cx, cy, cz), chunk);
+        }
+
+        // 3b. 快轨 meshing（新柱自身）
+        for &cy in &cy_range {
+            let chunk = grid.get(&(cx, cy, cz)).unwrap();
+            let neighbors =
+                build_neighbors_from_map(&grid, cx, cy, cz, world_cx, world_cy, world_cz);
+            pending_send.push(mesh_chunk_state_no_perf(chunk, neighbors));
+        }
+
+        // 3c. 慢轨 meshing（已存在的 x/z 邻居柱，因为新柱填补了它们缺失的面）
+        for (nx, nz) in [(cx + 1, cz), (cx - 1, cz), (cx, cz + 1), (cx, cz - 1)] {
+            if nx < 0 || nx >= world_cx || nz < 0 || nz >= world_cz {
+                continue;
+            }
+            // 邻居柱是否已完全生成？
+            let neighbor_complete = cy_range.iter().all(|&cy| grid.contains_key(&(nx, cy, nz)));
+            if !neighbor_complete {
+                continue;
+            }
+            for &cy in &cy_range {
+                let chunk = grid.get(&(nx, cy, nz)).unwrap();
+                let neighbors =
+                    build_neighbors_from_map(&grid, nx, cy, nz, world_cx, world_cy, world_cz);
+                pending_send.push(mesh_chunk_state_no_perf(chunk, neighbors));
+            }
+        }
+
+        columns_since_send += 1;
+        if columns_since_send >= gen_config.worker_batch_columns {
+            let batch = std::mem::take(&mut pending_send);
+            if tx.send(Some(batch)).is_err() {
+                return;
+            }
+            columns_since_send = 0;
+        }
+    }
+
+    // 发送剩余
+    if !pending_send.is_empty() {
+        let _ = tx.send(Some(pending_send));
+    }
+    let _ = tx.send(None);
+}
+
+// ------------------------------------------------------------------
+// 柱排序算法
+// ------------------------------------------------------------------
+
+fn columns_by_distance(
+    center_cx: i32,
+    center_cz: i32,
+    world_cx: i32,
+    world_cz: i32,
+) -> Vec<(i32, i32)> {
+    let mut cols: Vec<(i32, i32)> = (0..world_cx)
+        .flat_map(|cx| (0..world_cz).map(move |cz| (cx, cz)))
+        .collect();
+    cols.sort_by_key(|(cx, cz)| {
+        let dx = cx - center_cx;
+        let dz = cz - center_cz;
+        dx * dx + dz * dz
+    });
+    cols
+}
+
+fn columns_spiral(
+    center_cx: i32,
+    center_cz: i32,
+    world_cx: i32,
+    world_cz: i32,
+) -> Vec<(i32, i32)> {
+    let mut result = Vec::with_capacity((world_cx * world_cz) as usize);
+    let max_radius = world_cx.max(world_cz) as i32;
+
+    if center_cx >= 0 && center_cx < world_cx && center_cz >= 0 && center_cz < world_cz {
+        result.push((center_cx, center_cz));
+    }
+
+    for radius in 1..=max_radius {
+        // 上边缘（从右到左）
+        let z = center_cz - radius;
+        for x in (center_cx - radius)..=(center_cx + radius) {
+            if x >= 0 && x < world_cx && z >= 0 && z < world_cz {
+                result.push((x, z));
+            }
+        }
+        // 左边缘（从上到下）
+        let x = center_cx - radius;
+        for z in (center_cz - radius + 1)..=(center_cz + radius) {
+            if x >= 0 && x < world_cx && z >= 0 && z < world_cz {
+                result.push((x, z));
+            }
+        }
+        // 下边缘（从左到右）
+        let z = center_cz + radius;
+        for x in (center_cx - radius + 1)..=(center_cx + radius) {
+            if x >= 0 && x < world_cx && z >= 0 && z < world_cz {
+                result.push((x, z));
+            }
+        }
+        // 右边缘（从下到上）
+        let x = center_cx + radius;
+        for z in (center_cz - radius)..=(center_cz + radius - 1) {
+            if x >= 0 && x < world_cx && z >= 0 && z < world_cz {
+                result.push((x, z));
+            }
+        }
+    }
+    result
+}
+
+fn columns_scanline(world_cx: i32, world_cz: i32) -> Vec<(i32, i32)> {
+    (0..world_cx)
+        .flat_map(|cx| (0..world_cz).map(move |cz| (cx, cz)))
+        .collect()
 }
 
 // ------------------------------------------------------------------
@@ -313,5 +501,24 @@ fn build_neighbors<'a>(
         } else {
             None
         },
+    ]
+}
+
+fn build_neighbors_from_map<'a>(
+    grid: &'a HashMap<(i32, i32, i32), Chunk>,
+    cx: i32,
+    cy: i32,
+    cz: i32,
+    world_cx: i32,
+    world_cy: i32,
+    world_cz: i32,
+) -> Neighbors<'a> {
+    [
+        if cz + 1 < world_cz { grid.get(&(cx, cy, cz + 1)) } else { None },
+        if cz > 0 { grid.get(&(cx, cy, cz - 1)) } else { None },
+        if cx + 1 < world_cx { grid.get(&(cx + 1, cy, cz)) } else { None },
+        if cx > 0 { grid.get(&(cx - 1, cy, cz)) } else { None },
+        if cy + 1 < world_cy { grid.get(&(cx, cy + 1, cz)) } else { None },
+        if cy > 0 { grid.get(&(cx, cy - 1, cz)) } else { None },
     ]
 }

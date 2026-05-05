@@ -1244,36 +1244,80 @@ impl App {
         self.sync_window_mode();
     }
 
-    /// 将增量重新生成的新 chunk mesh 上传到 GPU。
+    /// 双轨重建上传：限流阀控制快轨（新增）与慢轨（替换）速率。
     fn upload_regenerated_chunks(&mut self) {
         let (Some(game_state), Some(renderer)) = (&mut self.game_state, &mut self.renderer) else {
             return;
         };
-        if !game_state.is_regenerating() {
-            return;
+
+        // 1. 从后台拉取 batch 到 pending 队列
+        game_state.world_gen.poll();
+        let poll_batch = game_state.world_gen.take_batch(1024);
+        if !poll_batch.is_empty() {
+            game_state.pending_chunks.extend(poll_batch);
         }
 
-        const BATCH_SIZE: usize = 16;
-        let (done, total) = game_state.regenerate_step(BATCH_SIZE);
+        // 2. 限流阀处理 pending 队列
+        let fast_limit = game_state.config.world_gen.fast_track_max_per_frame;
+        let slow_limit = game_state.config.world_gen.slow_track_max_per_frame;
+        let mut fast_done = 0usize;
+        let mut slow_done = 0usize;
         let block_size = game_state.config.block_size;
-        let start_idx = done.saturating_sub(BATCH_SIZE);
-        for i in start_idx..done {
-            let chunk_state = &game_state.chunks[i];
-            let chunk = &chunk_state.chunk;
-            let Some(mesh) = &chunk_state.mesh else {
-                continue;
-            };
-            if mesh.indices.is_empty() {
-                continue;
+        while let Some(cs) = game_state.pending_chunks.front() {
+            let key = (cs.chunk.cx, cs.chunk.cy, cs.chunk.cz);
+            let is_update = self.chunk_handles.contains_key(&key);
+
+            if is_update && slow_done >= slow_limit {
+                break;
             }
-            let mesh_data = vw_render_api::mesh_to_data(mesh);
-            let transform = Self::chunk_transform(chunk.cx, chunk.cy, chunk.cz, block_size);
-            let handle = renderer.upload_chunk_mesh(&mesh_data, &transform);
-            self.chunk_handles
-                .insert((chunk.cx, chunk.cy, chunk.cz), handle);
+            if !is_update && fast_done >= fast_limit {
+                break;
+            }
+
+            if is_update {
+                slow_done += 1;
+            } else {
+                fast_done += 1;
+            }
+
+            let cs = game_state.pending_chunks.pop_front().unwrap();
+
+            // 更新 game_state.chunks（替换或新增）
+            if let Some(existing) = game_state.chunks.iter_mut().find(|c| {
+                c.chunk.cx == cs.chunk.cx
+                    && c.chunk.cy == cs.chunk.cy
+                    && c.chunk.cz == cs.chunk.cz
+            }) {
+                *existing = cs.clone();
+            } else {
+                game_state.chunks.push(cs.clone());
+            }
+
+            // GPU 上传/替换
+            if let Some(old_handle) = self.chunk_handles.get(&key).copied() {
+                renderer.remove_chunk_mesh(old_handle);
+            }
+            if let Some(mesh) = &cs.mesh {
+                if !mesh.indices.is_empty() {
+                    let mesh_data = vw_render_api::mesh_to_data(mesh);
+                    let transform = Self::chunk_transform(key.0, key.1, key.2, block_size);
+                    let handle = renderer.upload_chunk_mesh(&mesh_data, &transform);
+                    self.chunk_handles.insert(key, handle);
+                }
+            }
         }
-        if done >= total {
-            log::info!("世界重生成完成: {} 个区块", total);
+
+        // 3. 安全出生点（MC 方式：放在最高非空气方块上方）
+        if !game_state.spawn_point_set {
+            game_state.try_set_spawn_point();
+        }
+
+        // 4. 完成日志
+        if game_state.pending_chunks.is_empty()
+            && !game_state.world_gen.is_regenerating()
+            && game_state.spawn_point_set
+        {
+            log::info!("世界重生成完成");
         }
     }
 
