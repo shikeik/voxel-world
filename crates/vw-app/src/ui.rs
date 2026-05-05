@@ -286,8 +286,7 @@ fn display_tab(
     ui.horizontal(|ui| {
         ui.label("覆盖范围:");
         ui.add(
-            egui::Slider::new(&mut game_state.config.shadow_half_size, 20.0..=500.0)
-                .text("blocks"),
+            egui::Slider::new(&mut game_state.config.shadow_half_size, 20.0..=500.0),
         );
     });
     ui.horizontal(|ui| {

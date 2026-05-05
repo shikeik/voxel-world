@@ -81,6 +81,7 @@ impl CameraController {
         cursor_locked: bool,
         move_speed: f32,
         mouse_sensitivity: f32,
+        block_size: f32,
     ) {
         let should_look = cursor_locked || cfg!(target_os = "android");
         if should_look {
@@ -104,7 +105,7 @@ impl CameraController {
             };
             let right = right_vector_xz(forward);
 
-            let mut speed = move_speed * dt;
+            let mut speed = move_speed * dt * block_size;
             if input.sprint {
                 speed *= 3.0;
             }
@@ -183,7 +184,7 @@ impl CameraController {
             origin[1] / block_size,
             origin[2] / block_size,
         ];
-        let max_dist_b = max_dist / block_size;
+        let max_dist_b = max_dist;
 
         let mut map_pos = [
             origin_b[0].floor() as i32,

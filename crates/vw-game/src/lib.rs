@@ -531,6 +531,7 @@ impl GameState {
             self.cursor_locked,
             self.config.move_speed,
             self.config.mouse_sensitivity,
+            self.config.block_size,
         );
 
         // ---- DDA 射线检测焦点方块 ----
