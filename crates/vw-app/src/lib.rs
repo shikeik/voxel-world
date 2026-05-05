@@ -206,7 +206,14 @@ impl App {
 
     async fn init_async(&mut self, window: Arc<Window>) {
         let config = GameConfig::default();
-        let mut renderer = WgpuRenderer::new(window.clone(), config.fog_near, config.fog_far)
+        let mut renderer = WgpuRenderer::new(
+                window.clone(),
+                config.fog_near,
+                config.fog_far,
+                config.shadow_half_size,
+                config.shadow_bias,
+                config.shadow_map_size,
+            )
             .await
             .expect("渲染器初始化失败");
         let surface_format = renderer.surface_format();

@@ -175,6 +175,9 @@ impl WgpuRenderer {
         window: std::sync::Arc<Window>,
         fog_near: f32,
         fog_far: f32,
+        shadow_half_size: f32,
+        shadow_bias: f32,
+        shadow_map_size: u32,
     ) -> Result<Self, RendererError> {
         let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
             backends: wgpu::Backends::all(),
@@ -289,7 +292,7 @@ impl WgpuRenderer {
         });
 
         let (shadow_texture, shadow_view, shadow_sampler) =
-            shadow_renderer::create_shadow_resources(&device, 2048);
+            shadow_renderer::create_shadow_resources(&device, shadow_map_size);
 
         let light_mvp_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("light_mvp_uniform"),
@@ -510,7 +513,7 @@ impl WgpuRenderer {
             cache: None,
         });
 
-        let light = LightUniform::new(DEFAULT_SUN_DIRECTION, [1.0, 1.0, 1.0], fog_near, fog_far, 0.005);
+        let light = LightUniform::new(DEFAULT_SUN_DIRECTION, [1.0, 1.0, 1.0], fog_near, fog_far, shadow_bias);
         queue.write_buffer(&light_buffer, 0, bytemuck::cast_slice(&[light]));
 
         let (depth_texture, depth_view) = Self::create_depth_texture(&device, &config);
@@ -558,9 +561,9 @@ impl WgpuRenderer {
             fog_near,
             fog_far,
             block_render_scale: 1.0,
-            shadow_half_size: 80.0,
-            shadow_bias: 0.005,
-            shadow_map_size: 2048,
+            shadow_half_size,
+            shadow_bias,
+            shadow_map_size,
             shadow_map_bind_group_layout,
             world_height_blocks: 128,
 
@@ -628,14 +631,6 @@ impl WgpuRenderer {
     ) {
         self.frame_draw_calls = 0;
         self.frame_triangles = 0;
-        // 更新 light MVP（shadow map 也会使用）
-        // 使用相机位置作为阴影中心，使阴影始终跟随玩家
-        let light_mvp = self.build_light_view_proj(camera.position);
-        self.queue.write_buffer(
-            &self.light_mvp_buffer,
-            0,
-            bytemuck::cast_slice(&[light_mvp]),
-        );
 
         // 根据 block_render_scale 缩放相机位置，保持逻辑与渲染一致
         let scale = self.block_render_scale;
@@ -647,6 +642,15 @@ impl WgpuRenderer {
             ],
             ..*camera
         };
+
+        // 更新 light MVP（shadow map 也会使用）
+        // 使用缩放后的相机位置作为阴影中心，与主渲染保持一致
+        let light_mvp = self.build_light_view_proj(scaled_camera.position);
+        self.queue.write_buffer(
+            &self.light_mvp_buffer,
+            0,
+            bytemuck::cast_slice(&[light_mvp]),
+        );
 
         // 更新 camera uniform
         let vp = self.build_view_proj_matrix(&scaled_camera);
