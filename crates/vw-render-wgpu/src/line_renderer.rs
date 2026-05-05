@@ -35,9 +35,9 @@ impl WgpuRenderer {
         // Chunk 边界：四角红柱 + 侧面黄蓝交替竖线 + 水平黄线
         if self.show_chunk_boundaries {
             let s = CHUNK_SIZE as f32 * scale;
-            let cx = (camera.position[0] / s).floor() as i32;
-            let cy = (camera.position[1] / s).floor() as i32;
-            let cz = (camera.position[2] / s).floor() as i32;
+            let cx = (camera.position[0] / CHUNK_SIZE as f32).floor() as i32;
+            let cy = (camera.position[1] / CHUNK_SIZE as f32).floor() as i32;
+            let cz = (camera.position[2] / CHUNK_SIZE as f32).floor() as i32;
             let ox = cx as f32 * s;
             let oz = cz as f32 * s;
             let world_height = self.world_height_blocks as f32 * scale;

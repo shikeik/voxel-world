@@ -632,20 +632,9 @@ impl WgpuRenderer {
         self.frame_draw_calls = 0;
         self.frame_triangles = 0;
 
-        // 根据 block_render_scale 缩放相机位置，保持逻辑与渲染一致
-        let scale = self.block_render_scale;
-        let scaled_camera = Camera {
-            position: [
-                camera.position[0] * scale,
-                camera.position[1] * scale,
-                camera.position[2] * scale,
-            ],
-            ..*camera
-        };
-
         // 更新 light MVP（shadow map 也会使用）
-        // 使用缩放后的相机位置作为阴影中心，与主渲染保持一致
-        let light_mvp = self.build_light_view_proj(scaled_camera.position);
+        // 使用相机位置作为阴影中心，使阴影始终跟随玩家
+        let light_mvp = self.build_light_view_proj(camera.position);
         self.queue.write_buffer(
             &self.light_mvp_buffer,
             0,
@@ -653,11 +642,11 @@ impl WgpuRenderer {
         );
 
         // 更新 camera uniform
-        let vp = self.build_view_proj_matrix(&scaled_camera);
-        let (view, proj) = self.build_view_and_proj(&scaled_camera);
+        let vp = self.build_view_proj_matrix(camera);
+        let (view, proj) = self.build_view_and_proj(camera);
         let camera_uniform = CameraUniform {
             view_proj: vp,
-            position: scaled_camera.position,
+            position: camera.position,
             block_scale: self.block_render_scale,
             screen_size: [self.config.width as f32, self.config.height as f32],
             _pad: [0.0; 2],
@@ -728,7 +717,7 @@ impl WgpuRenderer {
                 self.frame_triangles += mesh.index_count as usize / 3;
             }
 
-            self.line_pass(&mut render_pass, &scaled_camera);
+            self.line_pass(&mut render_pass, camera);
             // line_pass 的 draw 调用也计入统计（在 line_pass 内部累加）
 
             if self.gizmos.show() || self.show_chunk_boundaries {

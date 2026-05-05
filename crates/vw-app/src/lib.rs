@@ -695,8 +695,7 @@ impl App {
         // TODO: 现在只能gizmos开启时才可见, 后续要修复.
         // 测试太阳代码
         if let (Some(renderer), Some(game_state)) = (&mut self.renderer, &self.game_state) {
-            let s = game_state.config.block_render_scale;
-            let camera_pos = glam::Vec3::from(game_state.camera().position) * s;
+            let camera_pos = glam::Vec3::from(game_state.camera().position);
 
             // 获取太阳方向（指向地面）
             let sun_dir_array = game_state.day_night.sun_direction();
@@ -862,15 +861,14 @@ impl App {
         }
 
         let g = renderer.gizmos_mut();
-        let s = game_state.config.block_render_scale;
-        let camera_pos = glam::Vec3::from(game_state.camera().position) * s;
+        let camera_pos = glam::Vec3::from(game_state.camera().position);
 
         // 演示基准位置：xz- 方向 (-5, 10, -5)
         const GIZMO_DEMO_POS: glam::Vec3 = glam::Vec3::new(-5.0, 10.0, -5.0);
 
         // 1. 白色立方体
         g.draw_fixed_cube(
-            GIZMO_DEMO_POS * s,
+            GIZMO_DEMO_POS,
             glam::Quat::from_euler(glam::EulerRot::YXZ, 0.3, 0.4, 0.0),
             80.0,
             [1.0, 1.0, 1.0],
@@ -881,7 +879,7 @@ impl App {
 
         // 2. 红色单面平面
         g.draw_fixed_plane(
-            (GIZMO_DEMO_POS + glam::Vec3::new(0.0, 0.0, -2.5)) * s,
+            GIZMO_DEMO_POS + glam::Vec3::new(0.0, 0.0, -2.5),
             glam::Quat::IDENTITY,
             80.0,
             [1.0, 0.2, 0.2],
@@ -891,7 +889,7 @@ impl App {
         );
 
         // 3. 绿色 Billboard 面片（始终面向相机）
-        let billboard_pos = (GIZMO_DEMO_POS + glam::Vec3::new(0.0, 0.0, -5.0)) * s;
+        let billboard_pos = GIZMO_DEMO_POS + glam::Vec3::new(0.0, 0.0, -5.0);
         if let Some(rot) = Self::billboard_quat(billboard_pos, camera_pos) {
             g.draw_fixed_plane(
                 billboard_pos,
@@ -907,7 +905,7 @@ impl App {
         // 4. 蓝色细长柱子（无旋转）
         let thin = glam::Vec3::new(0.1, 2.0, 0.1);
         g.draw_fixed_cube(
-            (GIZMO_DEMO_POS + glam::Vec3::new(0.0, 0.0, -7.5)) * s,
+            GIZMO_DEMO_POS + glam::Vec3::new(0.0, 0.0, -7.5),
             glam::Quat::IDENTITY,
             80.0,
             [0.2, 0.2, 1.0],
@@ -917,7 +915,7 @@ impl App {
         );
 
         // 5. 黄色细长 Billboard 面片（始终面向相机）
-        let billboard_pos2 = (GIZMO_DEMO_POS + glam::Vec3::new(0.0, 0.0, -10.0)) * s;
+        let billboard_pos2 = GIZMO_DEMO_POS + glam::Vec3::new(0.0, 0.0, -10.0);
         if let Some(rot) = Self::billboard_quat(billboard_pos2, camera_pos) {
             g.draw_fixed_plane(
                 billboard_pos2,
@@ -931,7 +929,7 @@ impl App {
         }
 
         // 6. 黄色细长 Billboard 面片副本，放在右侧，不受光照
-        let billboard_pos3 = (GIZMO_DEMO_POS + glam::Vec3::new(2.5, 0.0, -10.0)) * s;
+        let billboard_pos3 = GIZMO_DEMO_POS + glam::Vec3::new(2.5, 0.0, -10.0);
         if let Some(rot) = Self::billboard_quat(billboard_pos3, camera_pos) {
             g.draw_fixed_plane(
                 billboard_pos3,
