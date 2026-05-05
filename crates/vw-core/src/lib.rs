@@ -191,6 +191,11 @@ impl Chunk {
         self.data.iter().filter(|&&b| b != BlockId::AIR).count()
     }
 
+    /// 检查 chunk 是否全为空（所有方块均为 AIR）。
+    pub fn is_empty(&self) -> bool {
+        self.data.iter().all(|&b| b == BlockId::AIR)
+    }
+
     /// 使用 Simplex + fbm 噪声 + MC 风格分层生成地形。
     ///
     /// 分层（自底向上）：

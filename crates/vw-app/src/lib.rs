@@ -654,8 +654,13 @@ impl App {
             .collect();
 
         for (idx, cx, cy, cz) in to_rebuild {
-            let mesh = {
-                let chunk = &game_state.chunks[idx].chunk;
+            let chunk = &game_state.chunks[idx].chunk;
+            let mesh = if chunk.is_empty() {
+                vw_mesh::Mesh {
+                    vertices: vec![],
+                    indices: vec![],
+                }
+            } else {
                 let neighbors = build_neighbors_for_states(&game_state.chunks, cx, cy, cz);
                 vw_mesh::greedy_mesh_with_neighbors(chunk, neighbors)
             };

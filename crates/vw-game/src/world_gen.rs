@@ -182,6 +182,12 @@ fn mesh_chunk_state(
     neighbors: Neighbors<'_>,
     perf: &mut crate::PerfStats,
 ) -> ChunkState {
+    if chunk.is_empty() {
+        return ChunkState {
+            chunk: chunk.clone(),
+            mesh: None,
+        };
+    }
     let t0 = web_time::Instant::now();
     let mesh = greedy_mesh_with_neighbors(chunk, neighbors);
     perf.last_rebuild_ms = t0.elapsed().as_secs_f32() * 1000.0;
