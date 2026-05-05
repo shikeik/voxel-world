@@ -100,6 +100,9 @@ pub struct WgpuRenderer {
 
     // 诊断开关
     pub diagnostics: RenderDiagnostics,
+
+    // GPU 后端信息（用于 HUD 显示）
+    backend: wgpu::Backend,
 }
 
 struct GpuChunkMesh {
@@ -163,7 +166,7 @@ impl Default for RenderDiagnostics {
             enable_shadow_pass: false,
             max_draw_chunks: Some(1usize),
             simple_fragment: true,
-            enable_egui: false,
+            enable_egui: true,
             enable_world_render: false,
             enable_gizmos: false,
             ui: UiDiagnostics::default(),
@@ -624,6 +627,7 @@ impl WgpuRenderer {
         );
 
         let gizmos = gizmos::Gizmos::new(&device, &camera_bind_group_layout, surface_format);
+        let backend = adapter.get_info().backend;
 
         Ok(Self {
             instance,
@@ -672,6 +676,7 @@ impl WgpuRenderer {
 
             frame_draw_calls: 0,
             frame_triangles: 0,
+            backend,
         })
     }
 
@@ -720,6 +725,11 @@ impl WgpuRenderer {
         self.frame_draw_calls = 0;
         self.frame_triangles = 0;
         (dc, tr)
+    }
+
+    /// 返回当前 GPU 后端（Dx12 / Vulkan / Metal 等）。
+    pub fn backend(&self) -> wgpu::Backend {
+        self.backend
     }
 
     /// 渲染世界（shadow pass + main pass）到给定的 encoder 和 output view。

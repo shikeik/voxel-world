@@ -1431,6 +1431,11 @@ fn draw_ui(
 
                             let perf = &game_state.perf_stats;
                             ui.label(
+                                egui::RichText::new(format!("Backend: {:?}", renderer.backend()))
+                                    .color(egui::Color32::LIGHT_GRAY)
+                                    .size(DEFAULT_HUD_FONT_SIZE),
+                            );
+                            ui.label(
                                 egui::RichText::new(format!("Draw Calls: {}", perf.draw_calls))
                                     .color(egui::Color32::WHITE)
                                     .size(DEFAULT_HUD_FONT_SIZE),
