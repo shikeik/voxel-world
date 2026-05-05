@@ -149,6 +149,10 @@ pub struct RenderDiagnostics {
     pub simple_fragment: bool,
     /// 开关 egui UI 渲染。
     pub enable_egui: bool,
+    /// 开关世界渲染（shadow + main pass）。
+    pub enable_world_render: bool,
+    /// 开关 Gizmos 渲染（含太阳）。
+    pub enable_gizmos: bool,
     /// UI 子诊断。
     pub ui: UiDiagnostics,
 }
@@ -156,10 +160,12 @@ pub struct RenderDiagnostics {
 impl Default for RenderDiagnostics {
     fn default() -> Self {
         Self {
-            enable_shadow_pass: true,
-            max_draw_chunks: None,
-            simple_fragment: false,
-            enable_egui: true,
+            enable_shadow_pass: false,
+            max_draw_chunks: Some(1usize),
+            simple_fragment: true,
+            enable_egui: false,
+            enable_world_render: false,
+            enable_gizmos: false,
             ui: UiDiagnostics::default(),
         }
     }
@@ -276,12 +282,13 @@ impl WgpuRenderer {
 
         let adapter = instance
             .request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::HighPerformance,
                 compatible_surface: Some(&surface),
                 force_fallback_adapter: false,
-                ..Default::default()
             })
             .await
             .ok_or(RendererError::AdapterNotFound)?;
+        log::info!("[Renderer] 选用适配器: {} | 后端: {:?}", adapter.get_info().name, adapter.get_info().backend);
 
         let mut limits = wgpu::Limits::default();
         limits.max_texture_dimension_2d = adapter.limits().max_texture_dimension_2d;
@@ -307,15 +314,23 @@ impl WgpuRenderer {
             .copied()
             .unwrap_or(surface_caps.formats[0]);
 
+        // 优先使用 Immediate（真正的无缓冲直接呈现），不支持则回退 AutoNoVsync
+        let present_mode = if surface_caps.present_modes.contains(&wgpu::PresentMode::Immediate) {
+            wgpu::PresentMode::Immediate
+        } else {
+            wgpu::PresentMode::AutoNoVsync
+        };
+        log::info!("[Renderer] PresentMode: {:?} | 支持的 modes: {:?}", present_mode, surface_caps.present_modes);
+
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             format: surface_format,
             width: size.width.max(1),
             height: size.height.max(1),
-            present_mode: wgpu::PresentMode::AutoNoVsync,
+            present_mode,
             alpha_mode: surface_caps.alpha_modes[0],
             view_formats: vec![],
-            desired_maximum_frame_latency: 2,
+            desired_maximum_frame_latency: 1,
         };
         surface.configure(&device, &config);
 

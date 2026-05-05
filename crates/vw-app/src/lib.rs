@@ -697,40 +697,46 @@ impl App {
             return;
         };
 
-        // 4. 渲染 Gizmos 演示场景
-        self.draw_gizmos_scene(&mut encoder);
+        // 4. 渲染 Gizmos 演示场景（含太阳）
+        let enable_gizmos = self.renderer.as_ref().map_or(true, |r| r.diagnostics.enable_gizmos);
+        if enable_gizmos {
+            self.draw_gizmos_scene(&mut encoder);
 
-        // TODO: 太阳光应该是一个独立的渲染 pass，且不受玩家视角限制（即使玩家在室内也能看到太阳光照射的效果）。目前为了测试先放在这里，后续需要重构。
-        // TODO: 现在只能gizmos开启时才可见, 后续要修复.
-        // 测试太阳代码
-        if let (Some(renderer), Some(game_state)) = (&mut self.renderer, &self.game_state) {
-            let camera_pos = glam::Vec3::from(game_state.camera().position);
+            // TODO: 太阳光应该是一个独立的渲染 pass，且不受玩家视角限制（即使玩家在室内也能看到太阳光照射的效果）。目前为了测试先放在这里，后续需要重构。
+            // TODO: 现在只能gizmos开启时才可见, 后续要修复.
+            // 测试太阳代码
+            if let (Some(renderer), Some(game_state)) = (&mut self.renderer, &self.game_state) {
+                let camera_pos = glam::Vec3::from(game_state.camera().position);
 
-            // 获取太阳方向（指向地面）
-            let sun_dir_array = game_state.day_night.sun_direction();
-            let sun_dir = glam::Vec3::from_array(sun_dir_array);
-            let sky_dir = -sun_dir; // 从地面指向天空
+                // 获取太阳方向（指向地面）
+                let sun_dir_array = game_state.day_night.sun_direction();
+                let sun_dir = glam::Vec3::from_array(sun_dir_array);
+                let sky_dir = -sun_dir; // 从地面指向天空
 
-            // 太阳世界位置 = 相机 + 天空方向 × 固定距离
-            let sun_distance = 400.0;
-            let sun_world_pos = camera_pos + sky_dir.normalize() * sun_distance;
+                // 太阳世界位置 = 相机 + 天空方向 × 固定距离
+                let sun_distance = 400.0;
+                let sun_world_pos = camera_pos + sky_dir.normalize() * sun_distance;
 
-            // 使用新的旋转计算
-            if let Some(rot) = Self::billboard_quat(sun_world_pos, camera_pos) {
-                renderer.gizmos_mut().draw_fixed_plane(
-                    sun_world_pos,
-                    rot,
-                    120.0,
-                    [1.0, 1.0, 0.2],
-                    glam::Vec3::ONE,
-                    glam::Vec3::ONE,
-                    1.0,
-                );
+                // 使用新的旋转计算
+                if let Some(rot) = Self::billboard_quat(sun_world_pos, camera_pos) {
+                    renderer.gizmos_mut().draw_fixed_plane(
+                        sun_world_pos,
+                        rot,
+                        120.0,
+                        [1.0, 1.0, 0.2],
+                        glam::Vec3::ONE,
+                        glam::Vec3::ONE,
+                        1.0,
+                    );
+                }
             }
         }
 
         // 5. 渲染世界（阴影 + 主渲染）
-        self.render_world_scene(&mut encoder, &view);
+        let enable_world = self.renderer.as_ref().map_or(true, |r| r.diagnostics.enable_world_render);
+        if enable_world {
+            self.render_world_scene(&mut encoder, &view);
+        }
 
         // 6. 渲染 egui UI，收集 world_type_change（可通过诊断开关关闭）
         let enable_egui = self.renderer.as_ref().map_or(true, |r| r.diagnostics.enable_egui);
