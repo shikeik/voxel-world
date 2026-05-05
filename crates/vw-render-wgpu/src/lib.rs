@@ -149,6 +149,8 @@ pub struct RenderDiagnostics {
     pub simple_fragment: bool,
     /// 开关 egui UI 渲染。
     pub enable_egui: bool,
+    /// UI 子诊断。
+    pub ui: UiDiagnostics,
 }
 
 impl Default for RenderDiagnostics {
@@ -158,6 +160,34 @@ impl Default for RenderDiagnostics {
             max_draw_chunks: None,
             simple_fragment: false,
             enable_egui: true,
+            ui: UiDiagnostics::default(),
+        }
+    }
+}
+
+/// UI 子诊断开关。
+#[derive(Copy, Clone, Debug)]
+pub struct UiDiagnostics {
+    /// Settings 面板（含汉堡按钮）。
+    pub enable_settings_panel: bool,
+    /// HUD 信息面板整体。
+    pub enable_hud: bool,
+    /// HUD 内文字标签（false = 保留背景框但无文字，用于定位字体 tessellation 瓶颈）。
+    pub enable_hud_text: bool,
+    /// 十字准星。
+    pub enable_crosshair: bool,
+    /// Android 摇杆。
+    pub enable_joystick: bool,
+}
+
+impl Default for UiDiagnostics {
+    fn default() -> Self {
+        Self {
+            enable_settings_panel: false,
+            enable_hud: false,
+            enable_hud_text: false,
+            enable_crosshair: false,
+            enable_joystick: false,
         }
     }
 }

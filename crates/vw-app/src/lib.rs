@@ -1015,6 +1015,7 @@ impl App {
                 scale_factor,
                 self.safe_insets,
                 &video_modes,
+                renderer.diagnostics.ui,
             );
         });
         egui_winit.handle_platform_output(window, full_output.platform_output);
@@ -1218,6 +1219,7 @@ fn draw_ui(
     scale_factor: f32,
     _safe_insets: [f32; 4],
     video_modes: &[(u32, u32, u32)],
+    ui_diag: vw_render_wgpu::UiDiagnostics,
 ) -> Option<WorldType> {
     let mut world_type_change = None;
 
@@ -1234,7 +1236,7 @@ fn draw_ui(
     }
 
     // 设置侧边面板（带动画从右侧滑入）
-    {
+    if ui_diag.enable_settings_panel {
         let screen = ctx.screen_rect();
         let screen_w = screen.width();
         let screen_h = screen.height();
@@ -1271,188 +1273,192 @@ fn draw_ui(
                     video_modes,
                 );
             });
+
+        // 汉堡按钮（面板关闭/滑入动画时可见）
+        const HAMBURGER_SHOW_THRESHOLD: f32 = 0.99;
+        const HAMBURGER_POS: [f32; 2] = [-10.0, 10.0];
+        if *settings_anim < HAMBURGER_SHOW_THRESHOLD {
+            egui::Area::new("hamburger_btn".into())
+                .anchor(egui::Align2::RIGHT_TOP, HAMBURGER_POS)
+                .show(ctx, |ui| {
+                    egui::Frame::dark_canvas(ui.style())
+                        .fill(egui::Color32::from_rgba_premultiplied(30, 30, 30, 230))
+                        .corner_radius(8.0)
+                        .inner_margin(8.0)
+                        .show(ui, |ui| {
+                            if ui.button("☰").clicked() {
+                                *settings_open = true;
+                            }
+                        });
+                });
+        }
     }
 
-    // 汉堡按钮（面板关闭/滑入动画时可见）
-    const HAMBURGER_SHOW_THRESHOLD: f32 = 0.99;
-    const HAMBURGER_POS: [f32; 2] = [-10.0, 10.0];
-    if *settings_anim < HAMBURGER_SHOW_THRESHOLD {
-        egui::Area::new("hamburger_btn".into())
-            .anchor(egui::Align2::RIGHT_TOP, HAMBURGER_POS)
+    // HUD（监控信息）
+    if ui_diag.enable_hud {
+        const HUD_POS: [f32; 2] = [10.0, 10.0];
+        egui::Area::new("hud_area".into())
+            .anchor(egui::Align2::LEFT_TOP, HUD_POS)
             .show(ctx, |ui| {
+                ui.set_min_width(240.0);
                 egui::Frame::dark_canvas(ui.style())
-                    .fill(egui::Color32::from_rgba_premultiplied(30, 30, 30, 230))
-                    .corner_radius(8.0)
-                    .inner_margin(8.0)
+                    .fill(egui::Color32::from_rgba_premultiplied(0, 0, 0, 200))
+                    .corner_radius(4.0)
+                    .inner_margin(10.0)
                     .show(ui, |ui| {
-                        if ui.button("☰").clicked() {
-                            *settings_open = true;
+                        if ui_diag.enable_hud_text {
+                            ui.label(
+                                egui::RichText::new(format!("FPS: {}", real_fps))
+                                    .color(egui::Color32::YELLOW)
+                                    .size(DEFAULT_HUD_FONT_SIZE),
+                            );
+                            let pos = game_state.camera().position;
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "玩家: [{:.1} {:.1} {:.1}] {} | {:.0}°/{:.0}°",
+                                    pos[0],
+                                    pos[1],
+                                    pos[2],
+                                    game_state.compass(),
+                                    game_state.yaw().to_degrees(),
+                                    game_state.pitch().to_degrees(),
+                                ))
+                                .color(egui::Color32::WHITE)
+                                .size(DEFAULT_HUD_FONT_SIZE),
+                            );
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "Gizmos: {} (按 2 切换)",
+                                    if renderer.gizmos().show() {
+                                        "显示"
+                                    } else {
+                                        "隐藏"
+                                    }
+                                ))
+                                .color(egui::Color32::LIGHT_BLUE)
+                                .size(DEFAULT_HUD_FONT_SIZE),
+                            );
+
+                            // test 显示太阳位置
+                            let sun_dir_array = game_state.day_night.sun_direction();
+                            let sun_dir = glam::Vec3::from_array(sun_dir_array);
+                            let sky_dir = -sun_dir; // 从地面指向天空
+                                                    // 太阳世界位置 = 相机 + 天空方向 × 固定距离
+                            let sun_distance = 400.0;
+                            let sun_pos = sky_dir.normalize() * sun_distance;
+                            ui.label(
+                                egui::RichText::new(format!("sun pos: {:.1?}", sun_pos))
+                                    .color(egui::Color32::LIGHT_BLUE)
+                                    .size(DEFAULT_HUD_FONT_SIZE),
+                            );
+
+                            if let Some(fb) = game_state.focus_block {
+                                let s = vw_core::CHUNK_SIZE as i32;
+                                let block = game_state
+                                    .chunks
+                                    .iter()
+                                    .find(|c| {
+                                        let bx = fb[0] - c.chunk.cx * s;
+                                        let by = fb[1] - c.chunk.cy * s;
+                                        let bz = fb[2] - c.chunk.cz * s;
+                                        bx >= 0 && bx < s && by >= 0 && by < s && bz >= 0 && bz < s
+                                    })
+                                    .map(|c| {
+                                        let bx = (fb[0] - c.chunk.cx * s) as usize;
+                                        let by = (fb[1] - c.chunk.cy * s) as usize;
+                                        let bz = (fb[2] - c.chunk.cz * s) as usize;
+                                        c.chunk.get(bx, by, bz)
+                                    });
+                                let name = block.map(|b| b.name()).unwrap_or("空");
+                                ui.label(
+                                    egui::RichText::new(format!(
+                                        "瞄准: {} @ [{},{},{}]",
+                                        name, fb[0], fb[1], fb[2]
+                                    ))
+                                    .color(egui::Color32::WHITE)
+                                    .size(DEFAULT_HUD_FONT_SIZE),
+                                );
+                            }
+                            // 分割线：上半（游戏信息）/ 下半（性能信息）
+                            ui.separator();
+
+                            let perf = &game_state.perf_stats;
+                            ui.label(
+                                egui::RichText::new(format!("Draw Calls: {}", perf.draw_calls))
+                                    .color(egui::Color32::WHITE)
+                                    .size(DEFAULT_HUD_FONT_SIZE),
+                            );
+                            ui.label(
+                                egui::RichText::new(format!("Triangles: {}", perf.triangles))
+                                    .color(egui::Color32::WHITE)
+                                    .size(DEFAULT_HUD_FONT_SIZE),
+                            );
+                            ui.label(
+                                egui::RichText::new(format!("Voxels: {}", perf.voxel_count))
+                                    .color(egui::Color32::WHITE)
+                                    .size(DEFAULT_HUD_FONT_SIZE),
+                            );
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "Chunks: {}/{}",
+                                    perf.non_empty_chunks,
+                                    game_state.chunks.len()
+                                ))
+                                .color(egui::Color32::WHITE)
+                                .size(DEFAULT_HUD_FONT_SIZE),
+                            );
+                            ui.label(
+                                egui::RichText::new(format!("Rebuild: {:.1}ms", perf.last_rebuild_ms))
+                                    .color(egui::Color32::WHITE)
+                                    .size(DEFAULT_HUD_FONT_SIZE),
+                            );
+
+                            // Android 触摸调试信息
+                            if cfg!(target_os = "android") {
+                                ui.separator();
+                                let screen = ctx.screen_rect();
+                                ui.label(
+                                    egui::RichText::new(format!(
+                                        "Screen: egui=({:.0},{:.0})",
+                                        screen.width(),
+                                        screen.height()
+                                    ))
+                                    .color(egui::Color32::LIGHT_BLUE)
+                                    .size(DEFAULT_HUD_FONT_SIZE),
+                                );
+
+                                let touch = input_manager.touch_debug();
+                                if touch.active {
+                                    let egui_x = touch.phys_x / scale_factor;
+                                    let egui_y = touch.phys_y / scale_factor;
+                                    ui.label(
+                                        egui::RichText::new(format!(
+                                            "Touch: phys=({:.0},{:.0}) egui=({:.0},{:.0})",
+                                            touch.phys_x, touch.phys_y, egui_x, egui_y
+                                        ))
+                                        .color(egui::Color32::LIGHT_GREEN)
+                                        .size(DEFAULT_HUD_FONT_SIZE),
+                                    );
+                                    ui.label(
+                                        egui::RichText::new(format!(
+                                            "Circle: anchor=LEFT_BOTTOM local=({:.0},{:.0})",
+                                            egui_x, egui_y
+                                        ))
+                                        .color(egui::Color32::LIGHT_GRAY)
+                                        .size(DEFAULT_HUD_FONT_SIZE),
+                                    );
+                                } else {
+                                    ui.label(
+                                        egui::RichText::new("Touch: (released)")
+                                            .color(egui::Color32::GRAY)
+                                            .size(DEFAULT_HUD_FONT_SIZE),
+                                    );
+                                }
+                            }
                         }
                     });
             });
     }
-
-    // HUD（监控信息）
-    const HUD_POS: [f32; 2] = [10.0, 10.0];
-    egui::Area::new("hud_area".into())
-        .anchor(egui::Align2::LEFT_TOP, HUD_POS)
-        .show(ctx, |ui| {
-            ui.set_min_width(240.0);
-            egui::Frame::dark_canvas(ui.style())
-                .fill(egui::Color32::from_rgba_premultiplied(0, 0, 0, 200))
-                .corner_radius(4.0)
-                .inner_margin(10.0)
-                .show(ui, |ui| {
-                    ui.label(
-                        egui::RichText::new(format!("FPS: {}", real_fps))
-                            .color(egui::Color32::YELLOW)
-                            .size(DEFAULT_HUD_FONT_SIZE),
-                    );
-                    let pos = game_state.camera().position;
-                    ui.label(
-                        egui::RichText::new(format!(
-                            "玩家: [{:.1} {:.1} {:.1}] {} | {:.0}°/{:.0}°",
-                            pos[0],
-                            pos[1],
-                            pos[2],
-                            game_state.compass(),
-                            game_state.yaw().to_degrees(),
-                            game_state.pitch().to_degrees(),
-                        ))
-                        .color(egui::Color32::WHITE)
-                        .size(DEFAULT_HUD_FONT_SIZE),
-                    );
-                    ui.label(
-                        egui::RichText::new(format!(
-                            "Gizmos: {} (按 2 切换)",
-                            if renderer.gizmos().show() {
-                                "显示"
-                            } else {
-                                "隐藏"
-                            }
-                        ))
-                        .color(egui::Color32::LIGHT_BLUE)
-                        .size(DEFAULT_HUD_FONT_SIZE),
-                    );
-
-                    // test 显示太阳位置
-                    let sun_dir_array = game_state.day_night.sun_direction();
-                    let sun_dir = glam::Vec3::from_array(sun_dir_array);
-                    let sky_dir = -sun_dir; // 从地面指向天空
-                                            // 太阳世界位置 = 相机 + 天空方向 × 固定距离
-                    let sun_distance = 400.0;
-                    let sun_pos = sky_dir.normalize() * sun_distance;
-                    ui.label(
-                        egui::RichText::new(format!("sun pos: {:.1?}", sun_pos))
-                            .color(egui::Color32::LIGHT_BLUE)
-                            .size(DEFAULT_HUD_FONT_SIZE),
-                    );
-
-                    if let Some(fb) = game_state.focus_block {
-                        let s = vw_core::CHUNK_SIZE as i32;
-                        let block = game_state
-                            .chunks
-                            .iter()
-                            .find(|c| {
-                                let bx = fb[0] - c.chunk.cx * s;
-                                let by = fb[1] - c.chunk.cy * s;
-                                let bz = fb[2] - c.chunk.cz * s;
-                                bx >= 0 && bx < s && by >= 0 && by < s && bz >= 0 && bz < s
-                            })
-                            .map(|c| {
-                                let bx = (fb[0] - c.chunk.cx * s) as usize;
-                                let by = (fb[1] - c.chunk.cy * s) as usize;
-                                let bz = (fb[2] - c.chunk.cz * s) as usize;
-                                c.chunk.get(bx, by, bz)
-                            });
-                        let name = block.map(|b| b.name()).unwrap_or("空");
-                        ui.label(
-                            egui::RichText::new(format!(
-                                "瞄准: {} @ [{},{},{}]",
-                                name, fb[0], fb[1], fb[2]
-                            ))
-                            .color(egui::Color32::WHITE)
-                            .size(DEFAULT_HUD_FONT_SIZE),
-                        );
-                    }
-                    // 分割线：上半（游戏信息）/ 下半（性能信息）
-                    ui.separator();
-
-                    let perf = &game_state.perf_stats;
-                    ui.label(
-                        egui::RichText::new(format!("Draw Calls: {}", perf.draw_calls))
-                            .color(egui::Color32::WHITE)
-                            .size(DEFAULT_HUD_FONT_SIZE),
-                    );
-                    ui.label(
-                        egui::RichText::new(format!("Triangles: {}", perf.triangles))
-                            .color(egui::Color32::WHITE)
-                            .size(DEFAULT_HUD_FONT_SIZE),
-                    );
-                    ui.label(
-                        egui::RichText::new(format!("Voxels: {}", perf.voxel_count))
-                            .color(egui::Color32::WHITE)
-                            .size(DEFAULT_HUD_FONT_SIZE),
-                    );
-                    ui.label(
-                        egui::RichText::new(format!(
-                            "Chunks: {}/{}",
-                            perf.non_empty_chunks,
-                            game_state.chunks.len()
-                        ))
-                        .color(egui::Color32::WHITE)
-                        .size(DEFAULT_HUD_FONT_SIZE),
-                    );
-                    ui.label(
-                        egui::RichText::new(format!("Rebuild: {:.1}ms", perf.last_rebuild_ms))
-                            .color(egui::Color32::WHITE)
-                            .size(DEFAULT_HUD_FONT_SIZE),
-                    );
-
-                    // Android 触摸调试信息
-                    if cfg!(target_os = "android") {
-                        ui.separator();
-                        let screen = ctx.screen_rect();
-                        ui.label(
-                            egui::RichText::new(format!(
-                                "Screen: egui=({:.0},{:.0})",
-                                screen.width(),
-                                screen.height()
-                            ))
-                            .color(egui::Color32::LIGHT_BLUE)
-                            .size(DEFAULT_HUD_FONT_SIZE),
-                        );
-
-                        let touch = input_manager.touch_debug();
-                        if touch.active {
-                            let egui_x = touch.phys_x / scale_factor;
-                            let egui_y = touch.phys_y / scale_factor;
-                            ui.label(
-                                egui::RichText::new(format!(
-                                    "Touch: phys=({:.0},{:.0}) egui=({:.0},{:.0})",
-                                    touch.phys_x, touch.phys_y, egui_x, egui_y
-                                ))
-                                .color(egui::Color32::LIGHT_GREEN)
-                                .size(DEFAULT_HUD_FONT_SIZE),
-                            );
-                            ui.label(
-                                egui::RichText::new(format!(
-                                    "Circle: anchor=LEFT_BOTTOM local=({:.0},{:.0})",
-                                    egui_x, egui_y
-                                ))
-                                .color(egui::Color32::LIGHT_GRAY)
-                                .size(DEFAULT_HUD_FONT_SIZE),
-                            );
-                        } else {
-                            ui.label(
-                                egui::RichText::new("Touch: (released)")
-                                    .color(egui::Color32::GRAY)
-                                    .size(DEFAULT_HUD_FONT_SIZE),
-                            );
-                        }
-                    }
-                });
-        });
 
     // ------------------------------------------------------------------
     // 十字准星（屏幕中心）
