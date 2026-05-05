@@ -589,12 +589,12 @@ mod visual_tests {
         let origin_cx = 0;
         let origin_cz = 0;
 
-        let spiral = columns_spiral(origin_cx, origin_cz, world_cx, world_cz);
-        let distance = columns_by_distance(origin_cx, origin_cz, world_cx, world_cz);
+        let spiral = columns_square_ring(origin_cx, origin_cz, world_cx, world_cz);
+        let distance = columns_radial(origin_cx, origin_cz, world_cx, world_cz);
         let scanline = columns_scanline(world_cx, world_cz);
 
-        print_order_grid(&spiral, world_cx, world_cz, "Spiral (正方形层)");
-        print_order_grid(&distance, world_cx, world_cz, "Distance (欧氏距离)");
+        print_order_grid(&spiral, world_cx, world_cz, "SquareRing (正方形层)");
+        print_order_grid(&distance, world_cx, world_cz, "Radial (欧氏距离)");
         print_order_grid(&scanline, world_cx, world_cz, "Scanline (扫描线)");
 
         print_heatmap(&spiral, world_cx, world_cz, "Spiral");
@@ -609,12 +609,12 @@ mod visual_tests {
         let origin_cx = 0;
         let origin_cz = 0;
 
-        let spiral = columns_spiral(origin_cx, origin_cz, world_cx, world_cz);
-        let distance = columns_by_distance(origin_cx, origin_cz, world_cx, world_cz);
+        let spiral = columns_square_ring(origin_cx, origin_cz, world_cx, world_cz);
+        let distance = columns_radial(origin_cx, origin_cz, world_cx, world_cz);
         let scanline = columns_scanline(world_cx, world_cz);
 
-        print_heatmap(&spiral, world_cx, world_cz, "Spiral 16×16");
-        print_heatmap(&distance, world_cx, world_cz, "Distance 16×16");
+        print_heatmap(&spiral, world_cx, world_cz, "SquareRing 16×16");
+        print_heatmap(&distance, world_cx, world_cz, "Radial 16×16");
         print_heatmap(&scanline, world_cx, world_cz, "Scanline 16×16");
     }
 }
