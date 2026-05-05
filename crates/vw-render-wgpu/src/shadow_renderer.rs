@@ -50,11 +50,12 @@ impl WgpuRenderer {
         (proj * view).to_cols_array_2d()
     }
 
-    /// 执行 shadow depth pass，只渲染相机附近落在阴影范围内的 chunk mesh。
+    /// 执行 shadow depth pass，只渲染落在光空间视锥体内的 region mesh。
     pub(crate) fn shadow_pass(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
-        camera: &vw_render_api::Camera,
+        _camera: &vw_render_api::Camera,
+        light_mvp: [[f32; 4]; 4],
     ) {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("shadow_pass"),
@@ -74,19 +75,10 @@ impl WgpuRenderer {
         pass.set_pipeline(&self.shadow_pipeline);
         pass.set_bind_group(0, &self.shadow_mvp_bind_group, &[]);
 
-        // 阴影正交投影覆盖范围（世界空间）
-        let shadow_range = self.shadow_half_size * self.block_world_size;
-        let cam_pos = camera.position;
+        let frustum = crate::frustum::Frustum::from_vp(light_mvp);
 
         for mesh in self.region_meshes.values() {
-            let center = mesh.aabb.center();
-            let dx = center[0] - cam_pos[0];
-            let dz = center[2] - cam_pos[2];
-            let dist_sq = dx * dx + dz * dz;
-            // 用 chunk 半对角线作余量，避免边缘被错误剔除
-            let half_diag = mesh.aabb.size()[0] * 0.86;
-            let max_dist = shadow_range + half_diag;
-            if dist_sq > max_dist * max_dist {
+            if !frustum.contains_aabb(&mesh.aabb) {
                 continue;
             }
 

@@ -954,6 +954,9 @@ impl App {
         const TITLE_UPDATE_INTERVAL: f32 = 1.0;
         if self.title_timer >= TITLE_UPDATE_INTERVAL {
             self.title_timer = 0.0;
+            let dc = game_state.perf_stats.draw_calls;
+            let tr = game_state.perf_stats.triangles;
+            log::debug!("[Perf] {} FPS | {} draw calls | {} triangles", self.real_fps_display, dc, tr);
             if let Some(window) = &self.window {
                 let hud = game_state.hud_text(self.real_fps_display);
                 window.set_title(&format!(

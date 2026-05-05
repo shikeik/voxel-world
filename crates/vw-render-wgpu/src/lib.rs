@@ -16,6 +16,7 @@ mod error;
 pub use error::RendererError;
 
 mod chunk_renderer;
+mod frustum;
 mod gizmos;
 mod line_geometry;
 mod line_renderer;
@@ -787,7 +788,7 @@ impl WgpuRenderer {
 
         // 1. Shadow pass（只渲染阴影范围内的 chunk，统计在 shadow_pass 内部累加）
         if self.diagnostics.enable_shadow_pass {
-            self.shadow_pass(encoder, camera);
+            self.shadow_pass(encoder, camera, light_mvp);
         }
 
         // 2. Main pass
@@ -824,7 +825,11 @@ impl WgpuRenderer {
             render_pass.set_bind_group(1, &self.shadow_map_bind_group, &[]);
 
             let max_regions = self.diagnostics.max_draw_chunks.unwrap_or(usize::MAX);
+            let frustum = frustum::Frustum::from_vp(vp);
             for mesh in self.region_meshes.values().take(max_regions) {
+                if !frustum.contains_aabb(&mesh.aabb) {
+                    continue;
+                }
                 render_pass.set_vertex_buffer(0, mesh.vertex_buffer.slice(..));
                 render_pass
                     .set_index_buffer(mesh.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
