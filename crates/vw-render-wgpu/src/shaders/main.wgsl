@@ -14,9 +14,9 @@ struct LightUniform {
     fog_near: f32,
     fog_far: f32,
     shadow_bias: f32,
-    _pad1: f32,
+    debug_mode: u32,
+    _pad1: vec2<f32>,
     _pad2: vec2<f32>,
-    _pad3: vec2<f32>,
 };
 @group(0) @binding(1)
 var<uniform> light: LightUniform;
@@ -121,6 +121,10 @@ fn block_color(block_id: u32, world_pos: vec3<f32>, world_normal: vec3<f32>) -> 
 
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
+    // 诊断模式：直接输出法线颜色，跳过所有复杂计算
+    if (light.debug_mode != 0u) {
+        return vec4<f32>(in.world_normal * 0.5 + 0.5, 1.0);
+    }
     let base_color = block_color(in.block_id, in.world_pos, in.world_normal);
 
     // Shadow map lookup

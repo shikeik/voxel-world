@@ -97,6 +97,9 @@ pub struct WgpuRenderer {
     // 帧渲染统计
     frame_draw_calls: usize,
     frame_triangles: usize,
+
+    // 诊断开关
+    pub diagnostics: RenderDiagnostics,
 }
 
 struct GpuChunkMesh {
@@ -135,6 +138,30 @@ struct CameraUniform {
     proj: [[f32; 4]; 4],
 }
 
+/// 渲染诊断开关（代码中修改默认值即可切换，无需 UI）。
+#[derive(Copy, Clone, Debug)]
+pub struct RenderDiagnostics {
+    /// 开关 shadow depth pass。
+    pub enable_shadow_pass: bool,
+    /// 限制渲染 chunk 数量（None = 不限制）。
+    pub max_draw_chunks: Option<usize>,
+    /// true = fragment shader 直接输出法线颜色，跳过光照/shadow/雾效。
+    pub simple_fragment: bool,
+    /// 开关 egui UI 渲染。
+    pub enable_egui: bool,
+}
+
+impl Default for RenderDiagnostics {
+    fn default() -> Self {
+        Self {
+            enable_shadow_pass: true,
+            max_draw_chunks: None,
+            simple_fragment: false,
+            enable_egui: true,
+        }
+    }
+}
+
 #[repr(C)]
 #[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
 struct LightUniform {
@@ -145,15 +172,15 @@ struct LightUniform {
     fog_near: f32,
     fog_far: f32,
     shadow_bias: f32,
-    _pad1: f32,
+    debug_mode: u32,
+    _pad1: glam::Vec2,
     _pad2: glam::Vec2,
-    _pad3: glam::Vec2,
 }
 
 impl LightUniform {
     const FOG_COLOR: [f32; 3] = SKY_COLOR;
 
-    fn new(direction: [f32; 3], color: [f32; 3], fog_near: f32, fog_far: f32, shadow_bias: f32) -> Self {
+    fn new(direction: [f32; 3], color: [f32; 3], fog_near: f32, fog_far: f32, shadow_bias: f32, debug_mode: u32) -> Self {
         Self {
             direction: [direction[0], direction[1], direction[2], 0.0],
             color: [color[0], color[1], color[2], 1.0],
@@ -162,9 +189,9 @@ impl LightUniform {
             fog_near,
             fog_far,
             shadow_bias,
-            _pad1: 0.0,
+            debug_mode,
+            _pad1: glam::Vec2::ZERO,
             _pad2: glam::Vec2::ZERO,
-            _pad3: glam::Vec2::ZERO,
         }
     }
 }
@@ -513,7 +540,7 @@ impl WgpuRenderer {
             cache: None,
         });
 
-        let light = LightUniform::new(DEFAULT_SUN_DIRECTION, [1.0, 1.0, 1.0], fog_near, fog_far, shadow_bias);
+        let light = LightUniform::new(DEFAULT_SUN_DIRECTION, [1.0, 1.0, 1.0], fog_near, fog_far, shadow_bias, 0);
         queue.write_buffer(&light_buffer, 0, bytemuck::cast_slice(&[light]));
 
         let (depth_texture, depth_view) = Self::create_depth_texture(&device, &config);
@@ -566,6 +593,7 @@ impl WgpuRenderer {
             shadow_map_size,
             shadow_map_bind_group_layout,
             world_height_blocks: 128,
+            diagnostics: RenderDiagnostics::default(),
 
             gizmos,
 
@@ -662,18 +690,22 @@ impl WgpuRenderer {
         // 更新 light uniform（日夜循环 + 雾）
         let sun_y = -self.sun_direction[1];
         let intensity = sun_y.clamp(0.05, 1.0);
+        let debug_mode = if self.diagnostics.simple_fragment { 1u32 } else { 0u32 };
         let light = LightUniform::new(
             self.sun_direction,
             [intensity, intensity * 0.92, intensity * 0.75],
             self.fog_near,
             self.fog_far,
             self.shadow_bias,
+            debug_mode,
         );
         self.queue
             .write_buffer(&self.light_buffer, 0, bytemuck::cast_slice(&[light]));
 
         // 1. Shadow pass（统计在 shadow_pass 内部累加）
-        self.shadow_pass(encoder);
+        if self.diagnostics.enable_shadow_pass {
+            self.shadow_pass(encoder);
+        }
 
         // 2. Main pass
         {
@@ -708,7 +740,8 @@ impl WgpuRenderer {
             render_pass.set_bind_group(0, &self.camera_bind_group, &[]);
             render_pass.set_bind_group(1, &self.shadow_map_bind_group, &[]);
 
-            for mesh in self.chunk_meshes.values() {
+            let max_chunks = self.diagnostics.max_draw_chunks.unwrap_or(usize::MAX);
+            for mesh in self.chunk_meshes.values().take(max_chunks) {
                 render_pass.set_vertex_buffer(0, mesh.vertex_buffer.slice(..));
                 render_pass
                     .set_index_buffer(mesh.index_buffer.slice(..), wgpu::IndexFormat::Uint32);

@@ -728,8 +728,13 @@ impl App {
         // 5. 渲染世界（阴影 + 主渲染）
         self.render_world_scene(&mut encoder, &view);
 
-        // 6. 渲染 egui UI，收集 world_type_change
-        let world_type_change = self.render_egui_ui(&mut encoder, &view);
+        // 6. 渲染 egui UI，收集 world_type_change（可通过诊断开关关闭）
+        let enable_egui = self.renderer.as_ref().map_or(true, |r| r.diagnostics.enable_egui);
+        let world_type_change = if enable_egui {
+            self.render_egui_ui(&mut encoder, &view)
+        } else {
+            None
+        };
 
         // 7. 提交命令队列并显示到屏幕
         self.submit_frame(encoder, output);
