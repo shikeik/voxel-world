@@ -281,6 +281,16 @@ fn display_tab(
         ui.add(egui::Slider::new(&mut game_state.config.fog_far, 20.0..=10000.0).text(""));
     });
 
+    ui.add_space(8.0);
+    ui.label(egui::RichText::new("阴影:").color(egui::Color32::WHITE));
+    ui.horizontal(|ui| {
+        ui.label("覆盖范围:");
+        ui.add(
+            egui::Slider::new(&mut game_state.config.shadow_half_size, 20.0..=500.0)
+                .text("blocks"),
+        );
+    });
+
     // ---- 窗口模式（仅桌面端） ----
     #[cfg(not(target_os = "android"))]
     {

@@ -947,6 +947,7 @@ impl App {
         renderer.set_focus_block(game_state.focus_block);
         renderer.set_sun_direction(game_state.day_night.sun_direction());
         renderer.set_fog_distance(game_state.config.fog_near, game_state.config.fog_far);
+        renderer.set_shadow_half_size(game_state.config.shadow_half_size);
         renderer.render_world(encoder, game_state.camera(), view);
 
         let (draw_calls, triangles) = renderer.take_frame_stats();

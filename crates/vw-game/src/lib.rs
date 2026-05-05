@@ -144,6 +144,8 @@ pub struct GameConfig {
     pub exclusive_video_mode: Option<(u32, u32, u32)>,
     /// 地形噪声生成参数
     pub terrain_noise: TerrainNoiseConfig,
+    /// 阴影覆盖半尺寸（正交投影范围，单位：blocks）
+    pub shadow_half_size: f32,
 }
 
 impl Default for GameConfig {
@@ -163,6 +165,7 @@ impl Default for GameConfig {
             move_speed: 8.0,
             raycast_max_dist: 25.0,
             block_render_scale: 5.0,
+            shadow_half_size: 80.0,
             window_mode: WindowMode::Windowed,
             exclusive_video_mode: None,
             terrain_noise: TerrainNoiseConfig::default(),

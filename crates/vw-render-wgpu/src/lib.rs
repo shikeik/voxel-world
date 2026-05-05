@@ -80,6 +80,8 @@ pub struct WgpuRenderer {
     fog_far: f32,
     // 方块渲染缩放
     block_render_scale: f32,
+    // 阴影正交投影半尺寸（单位：blocks）
+    shadow_half_size: f32,
     // 世界高度（用于 chunk 边界线贯通高度）
     world_height_blocks: i32,
 
@@ -544,6 +546,7 @@ impl WgpuRenderer {
             fog_near,
             fog_far,
             block_render_scale: 1.0,
+            shadow_half_size: 80.0,
             world_height_blocks: 128,
 
             gizmos,
@@ -611,7 +614,8 @@ impl WgpuRenderer {
         self.frame_draw_calls = 0;
         self.frame_triangles = 0;
         // 更新 light MVP（shadow map 也会使用）
-        let light_mvp = self.build_light_view_proj();
+        // 使用相机位置作为阴影中心，使阴影始终跟随玩家
+        let light_mvp = self.build_light_view_proj(camera.position);
         self.queue.write_buffer(
             &self.light_mvp_buffer,
             0,
@@ -811,6 +815,10 @@ impl WgpuRenderer {
             self.focus_block_buffer = None;
             self.focus_block_index_buffer = None;
         }
+    }
+
+    pub fn set_shadow_half_size(&mut self, size: f32) {
+        self.shadow_half_size = size;
     }
 
     /// 设置世界高度（用于 chunk 边界线贯通高度）。

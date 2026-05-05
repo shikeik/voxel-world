@@ -3,29 +3,29 @@
 use crate::WgpuRenderer;
 
 const SHADOW_MAP_SIZE: u32 = 2048;
-const SHADOW_HALF_SIZE: f32 = 80.0;
 const SHADOW_NEAR: f32 = 10.0;
 const SHADOW_FAR: f32 = 400.0;
 const SHADOW_EYE_DISTANCE: f32 = 200.0;
-const SHADOW_SCENE_CENTER: [f32; 3] = [32.0, 64.0, 32.0];
 
 impl WgpuRenderer {
     /// 构建光空间 view-projection 矩阵（正交投影）。
-    pub(crate) fn build_light_view_proj(&self) -> [[f32; 4]; 4] {
+    /// scene_center 使用相机位置，使阴影始终跟随玩家。
+    pub(crate) fn build_light_view_proj(&self, camera_position: [f32; 3]) -> [[f32; 4]; 4] {
         use glam::{Mat4, Vec3};
 
         let light_dir = Vec3::from_array(self.sun_direction).normalize();
-        let scene_center = Vec3::from_array(SHADOW_SCENE_CENTER);
+        let scene_center = Vec3::from_array(camera_position);
         let eye = scene_center - light_dir * SHADOW_EYE_DISTANCE;
         let target = scene_center;
         let up = Vec3::Y;
 
+        let half_size = self.shadow_half_size;
         let view = Mat4::look_at_rh(eye, target, up);
         let proj = Mat4::orthographic_rh(
-            -SHADOW_HALF_SIZE,
-            SHADOW_HALF_SIZE,
-            -SHADOW_HALF_SIZE,
-            SHADOW_HALF_SIZE,
+            -half_size,
+            half_size,
+            -half_size,
+            half_size,
             SHADOW_NEAR,
             SHADOW_FAR,
         );
