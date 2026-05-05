@@ -342,8 +342,8 @@ impl GameState {
     }
 
     pub fn new_with_world_type(config: GameConfig, world_type: WorldType) -> Self {
-        let mut perf_stats = PerfStats::new();
-        let chunks = WorldGenerator::generate(world_type, &config, &mut perf_stats);
+        let mut world_gen = WorldGenerator::new();
+        world_gen.start_generate(world_type, &config);
 
         let start_pos = [
             -2.0 * config.block_size,
@@ -359,7 +359,7 @@ impl GameState {
         camera_controller.set_near_far(camera_controller.camera.near, config.camera_far);
 
         Self {
-            chunks,
+            chunks: Vec::new(),
             camera_controller,
             config,
             frame_sleep_accumulator: 0.0,
@@ -373,30 +373,31 @@ impl GameState {
             world_type,
             fps_frames: 0,
             fps_timer: 0.0,
-            world_gen: WorldGenerator::new(),
-            perf_stats,
+            world_gen,
+            perf_stats: PerfStats::new(),
         }
     }
 
-    /// 开始增量地形生成。立即生成地形数据（不耗时），meshing 分帧执行。
+    /// 开始异步地形重生成。后台线程生成地形数据 + meshing，主线程分帧上传。
     pub fn start_regenerate(&mut self, world_type: WorldType) {
         self.world_type = world_type;
         self.chunks.clear();
-        self.world_gen.start_regenerate(world_type, &self.config);
+        self.world_gen.start_generate(world_type, &self.config);
     }
 
-    /// 增量生成一批 chunks 的 mesh。返回 `(已完成的数量, 总数量)`。
-    /// 当返回 `done == total` 时，生成完成。
+    /// 分帧拉取后台生成的 chunk。
+    /// 返回 `(已完成的数量, 总数量)`。
     pub fn regenerate_step(&mut self, batch_size: usize) -> (usize, usize) {
-        self.world_gen.regenerate_step(
-            &mut self.chunks,
-            &self.config,
-            batch_size,
-            &mut self.perf_stats,
-        )
+        // 检查后台是否完成
+        self.world_gen.poll();
+        // 取出一批
+        let batch = self.world_gen.take_batch(batch_size);
+        self.chunks.extend(batch);
+        let (uploaded, total) = self.world_gen.progress();
+        (uploaded, total)
     }
 
-    /// 是否正在增量生成地形。
+    /// 是否还有生成工作在进行中。
     pub fn is_regenerating(&self) -> bool {
         self.world_gen.is_regenerating()
     }

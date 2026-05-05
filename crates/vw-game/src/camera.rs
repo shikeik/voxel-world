@@ -413,7 +413,7 @@ mod tests {
     fn test_move_vec_zero() {
         let mut cc = CameraController::new([0.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
         let pos_before = cc.position;
-        cc.update(1.0, &InputState::default(), false, 8.0, 0.005);
+        cc.update(1.0, &InputState::default(), false, 8.0, 0.005, 5.0);
         assert!((cc.position[0] - pos_before[0]).abs() < 0.001);
         assert!((cc.position[1] - pos_before[1]).abs() < 0.001);
         assert!((cc.position[2] - pos_before[2]).abs() < 0.001);
@@ -429,6 +429,7 @@ mod tests {
             true,
             8.0,
             0.005,
+            5.0,
         );
         assert!((cc.position[0] - pos_before[0]).abs() < 0.001);
         assert!((cc.position[2] - (pos_before[2] + 8.0)).abs() < 0.001);
@@ -444,6 +445,7 @@ mod tests {
             true,
             8.0,
             0.005,
+            5.0,
         );
         assert!((cc.position[0] - (pos_before[0] - 8.0)).abs() < 0.001);
         assert!((cc.position[2] - pos_before[2]).abs() < 0.001);
@@ -454,7 +456,7 @@ mod tests {
         let mut cc = CameraController::new([0.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
         let pos_before = cc.position;
         let diag = glam::Vec2::new(1.0, 1.0).normalize();
-        cc.update(1.0, &input_with_move(diag), true, 8.0, 0.005);
+        cc.update(1.0, &input_with_move(diag), true, 8.0, 0.005, 5.0);
         let expected_dx = -diag.x * 8.0;
         let expected_dz = diag.y * 8.0;
         assert!((cc.position[0] - (pos_before[0] + expected_dx)).abs() < 0.001);
@@ -465,7 +467,7 @@ mod tests {
     fn test_vertical_up() {
         let mut cc = CameraController::new([0.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
         let pos_before = cc.position;
-        cc.update(1.0, &input_with_vertical(1.0), true, 8.0, 0.005);
+        cc.update(1.0, &input_with_vertical(1.0), true, 8.0, 0.005, 5.0);
         assert!((cc.position[1] - (pos_before[1] + 8.0)).abs() < 0.001);
     }
 
@@ -473,7 +475,7 @@ mod tests {
     fn test_vertical_down() {
         let mut cc = CameraController::new([0.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
         let pos_before = cc.position;
-        cc.update(1.0, &input_with_vertical(-1.0), true, 8.0, 0.005);
+        cc.update(1.0, &input_with_vertical(-1.0), true, 8.0, 0.005, 5.0);
         assert!((cc.position[1] - (pos_before[1] - 8.0)).abs() < 0.001);
     }
 
@@ -483,7 +485,7 @@ mod tests {
         let pos_before = cc.position;
         let mut input = input_with_move(glam::Vec2::new(0.0, 1.0));
         input.sprint = true;
-        cc.update(1.0, &input, true, 8.0, 0.005);
+        cc.update(1.0, &input, true, 8.0, 0.005, 5.0);
         assert!((cc.position[2] - (pos_before[2] + 24.0)).abs() < 0.001);
     }
 
@@ -511,7 +513,7 @@ mod tests {
         ];
         cc.look_dir(dir);
 
-        let result = cc.raycast_focus(&chunks, 25.0);
+        let result = cc.raycast_focus(&chunks, 25.0, 5.0);
         // 实际模拟中射线是从 +Z 方向进入 (19,11,4) 的（先到达 (19,11,3) 再步进 Z）
         assert_eq!(
             result,
@@ -548,7 +550,7 @@ mod tests {
         cc.look_dir(dir);
 
         // 使用默认交互距离 6.0
-        let result = cc.raycast_focus(&chunks, 6.0);
+        let result = cc.raycast_focus(&chunks, 6.0, 5.0);
 
         // 在修复前，这会因为 max_steps=8 不够而返回 end_block（未命中）
         // 修复后，应能正确命中 (19,11,4)
