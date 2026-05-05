@@ -113,6 +113,9 @@ cargo build --package vw-desktop
 # 运行
 cargo run --package vw-desktop
 
+# 极限性能测试模式（64×64 世界、无限制帧率、独占全屏）
+cargo run --release -p vw-desktop -- --extreme
+
 # 指定日志级别
 cargo run --package vw-desktop --  # RUST_LOG=info 由 env_logger 默认启用
 ```
