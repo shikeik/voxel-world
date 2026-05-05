@@ -249,7 +249,7 @@ impl GameConfig {
         Self {
             mode: FrameRateMode::Unlimited,
             vsync: false,
-            move_speed: 30.0,
+            move_speed: 60.0,
             raycast_max_dist: 200.0,
             camera_far: 10000.0,
             fog_near: 2500.0,

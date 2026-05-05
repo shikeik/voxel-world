@@ -163,7 +163,7 @@ fn game_tab(
     ui.add_space(8.0);
     ui.horizontal(|ui| {
         ui.label("移动速度:");
-        ui.add(egui::Slider::new(&mut game_state.config.move_speed, 1.0..=30.0).text("blocks/s"));
+        ui.add(egui::Slider::new(&mut game_state.config.move_speed, 1.0..=60.0).text("blocks/s"));
     });
 
     ui.add_space(8.0);
