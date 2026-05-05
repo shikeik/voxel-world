@@ -111,11 +111,11 @@ pub enum WindowMode {
 /// 柱扩散顺序模式。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ColumnOrder {
-    /// 按欧氏距离从中心向外排序。
+    /// 径向扩散：按欧氏距离从中心向外排序（视觉效果近似圆形/扇形）。
     #[default]
-    Distance,
-    /// 按螺旋层从中心向外遍历。
-    Spiral,
+    Radial,
+    /// 正方形环层：按同心正方形层从中心向外遍历（类似螺旋但被边界裁剪后易退化为扫描线）。
+    SquareRing,
     /// 扫描线顺序（cx 优先，然后 cz）。
     Scanline,
 }
@@ -146,9 +146,9 @@ impl Default for WorldGenConfig {
         Self {
             origin_x: 0,
             origin_z: 0,
-            column_order: ColumnOrder::Spiral,
+            column_order: ColumnOrder::Radial,
             top_to_bottom: true,
-            worker_batch_columns: 1,
+            worker_batch_columns: 4,
             fast_track_max_per_frame: 16,
             slow_track_max_per_frame: 8,
             enable_dual_track: true,

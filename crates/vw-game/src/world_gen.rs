@@ -246,8 +246,8 @@ fn dual_track_generate(
 
     // 1. 确定柱顺序
     let columns = match gen_config.column_order {
-        ColumnOrder::Distance => columns_by_distance(origin_cx, origin_cz, world_cx, world_cz),
-        ColumnOrder::Spiral => columns_spiral(origin_cx, origin_cz, world_cx, world_cz),
+        ColumnOrder::Radial => columns_radial(origin_cx, origin_cz, world_cx, world_cz),
+        ColumnOrder::SquareRing => columns_square_ring(origin_cx, origin_cz, world_cx, world_cz),
         ColumnOrder::Scanline => columns_scanline(world_cx, world_cz),
     };
 
@@ -323,7 +323,7 @@ fn dual_track_generate(
 // 柱排序算法
 // ------------------------------------------------------------------
 
-fn columns_by_distance(
+fn columns_radial(
     center_cx: i32,
     center_cz: i32,
     world_cx: i32,
@@ -340,7 +340,7 @@ fn columns_by_distance(
     cols
 }
 
-fn columns_spiral(
+fn columns_square_ring(
     center_cx: i32,
     center_cz: i32,
     world_cx: i32,
@@ -521,4 +521,100 @@ fn build_neighbors_from_map<'a>(
         if cy + 1 < world_cy { grid.get(&(cx, cy + 1, cz)) } else { None },
         if cy > 0 { grid.get(&(cx, cy - 1, cz)) } else { None },
     ]
+}
+
+// ------------------------------------------------------------------
+// 可视化测试 — 三种柱排序算法的加载路径
+// ------------------------------------------------------------------
+
+#[cfg(test)]
+mod visual_tests {
+    use super::*;
+
+    fn print_order_grid(cols: &[(i32, i32)], world_cx: i32, world_cz: i32, name: &str) {
+        let mut grid = vec![vec![0usize; world_cx as usize]; world_cz as usize];
+        for (i, (cx, cz)) in cols.iter().enumerate() {
+            grid[*cz as usize][*cx as usize] = i + 1;
+        }
+        println!("\n========== {} ({}×{}, origin=0,0) ==========", name, world_cx, world_cz);
+        for z in 0..world_cz {
+            for x in 0..world_cx {
+                let v = grid[z as usize][x as usize];
+                if v == 0 {
+                    print!("  . ");
+                } else if v <= 9 {
+                    print!("  {} ", v);
+                } else if v <= 99 {
+                    print!(" {} ", v);
+                } else {
+                    print!("{:3} ", v);
+                }
+            }
+            println!();
+        }
+    }
+
+    fn print_heatmap(cols: &[(i32, i32)], world_cx: i32, world_cz: i32, name: &str) {
+        let total = cols.len();
+        let mut grid = vec![vec![0usize; world_cx as usize]; world_cz as usize];
+        for (i, (cx, cz)) in cols.iter().enumerate() {
+            grid[*cz as usize][*cx as usize] = i + 1;
+        }
+        println!("\n========== {} 热力图 (步数/总数) ==========", name);
+        for z in 0..world_cz {
+            for x in 0..world_cx {
+                let v = grid[z as usize][x as usize];
+                let ratio = v as f32 / total as f32;
+                let ch = if ratio == 0.0 {
+                    ' '
+                } else if ratio < 0.1 {
+                    '░'
+                } else if ratio < 0.2 {
+                    '▒'
+                } else if ratio < 0.4 {
+                    '▓'
+                } else {
+                    '█'
+                };
+                print!("{}", ch);
+            }
+            println!();
+        }
+    }
+
+    #[test]
+    fn debug_column_orders_8x8() {
+        let world_cx = 8;
+        let world_cz = 8;
+        let origin_cx = 0;
+        let origin_cz = 0;
+
+        let spiral = columns_spiral(origin_cx, origin_cz, world_cx, world_cz);
+        let distance = columns_by_distance(origin_cx, origin_cz, world_cx, world_cz);
+        let scanline = columns_scanline(world_cx, world_cz);
+
+        print_order_grid(&spiral, world_cx, world_cz, "Spiral (正方形层)");
+        print_order_grid(&distance, world_cx, world_cz, "Distance (欧氏距离)");
+        print_order_grid(&scanline, world_cx, world_cz, "Scanline (扫描线)");
+
+        print_heatmap(&spiral, world_cx, world_cz, "Spiral");
+        print_heatmap(&distance, world_cx, world_cz, "Distance");
+        print_heatmap(&scanline, world_cx, world_cz, "Scanline");
+    }
+
+    #[test]
+    fn debug_column_orders_16x16() {
+        let world_cx = 16;
+        let world_cz = 16;
+        let origin_cx = 0;
+        let origin_cz = 0;
+
+        let spiral = columns_spiral(origin_cx, origin_cz, world_cx, world_cz);
+        let distance = columns_by_distance(origin_cx, origin_cz, world_cx, world_cz);
+        let scanline = columns_scanline(world_cx, world_cz);
+
+        print_heatmap(&spiral, world_cx, world_cz, "Spiral 16×16");
+        print_heatmap(&distance, world_cx, world_cz, "Distance 16×16");
+        print_heatmap(&scanline, world_cx, world_cz, "Scanline 16×16");
+    }
 }
