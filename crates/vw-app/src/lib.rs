@@ -890,20 +890,14 @@ impl App {
         let mut total_meshes = 0usize;
         let mut player_in_dirty_region = false;
 
-        let is_dynamic = game_state.config.world_gen.load_diameter_chunks > 0;
         for (rx, ry, rz) in &dirty {
-            // 固定世界模式：若该 region 还有 chunk 在 pending 队列中未消费，先不上传
-            // 动态世界模式：放宽条件，允许有少量 pending 的 region 上传（避免永远延迟）
             let pending = self.pending_region_count.get(&(*rx, *ry, *rz)).copied().unwrap_or(0);
-            if !is_dynamic && pending > 0 {
+            // 玩家所在 region 严格要求稳定（避免闪烁）
+            if pending > 0 && *rx == player_rx && *ry == player_ry && *rz == player_rz {
                 self.dirty_regions.insert((*rx, *ry, *rz));
                 continue;
             }
-            // 动态模式下玩家所在 region 严格要求稳定（避免闪烁）
-            if is_dynamic && pending > 0 && *rx == player_rx && *ry == player_ry && *rz == player_rz {
-                self.dirty_regions.insert((*rx, *ry, *rz));
-                continue;
-            }
+            // 其他 region 允许有少量 pending 时上传（避免永远延迟）
 
             let mut meshes = Vec::new();
             // 通过 region_index 直接获取该 region 的 chunk 坐标列表
