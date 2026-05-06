@@ -158,8 +158,8 @@ impl Default for WorldGenConfig {
             enable_dual_track: true,
             worker_threads: 4,
             is_dynamic: false,
-            load_diameter_chunks: 16,
-            unload_buffer_chunks: 4,
+            load_diameter_chunks: 4,
+            unload_buffer_chunks: 8,
         }
     }
 }
@@ -281,6 +281,7 @@ impl GameConfig {
             world_gen: WorldGenConfig {
                 is_dynamic: true,
                 load_diameter_chunks: 32,
+                unload_buffer_chunks: 8,
                 ..WorldGenConfig::default()
             },
             ..Default::default()

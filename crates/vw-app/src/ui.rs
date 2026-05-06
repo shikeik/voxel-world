@@ -515,8 +515,7 @@ fn world_tab(
         if ui.checkbox(&mut dynamic_enabled, "").changed() {
             is_dynamic = dynamic_enabled;
             game_state.config.world_gen.is_dynamic = is_dynamic;
-            // 切到无限模式时赋予默认直径；切回固定时清零
-            game_state.config.world_gen.load_diameter_chunks = if is_dynamic { 16 } else { 0 };
+            // 只切换模式，load_diameter_chunks 保持用户当前值（开局自动读到默认值）
         }
         ui.label(
             egui::RichText::new(if is_dynamic { " 无限世界" } else { " 固定世界" })
