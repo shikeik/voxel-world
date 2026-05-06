@@ -91,14 +91,19 @@ impl WorldGenerator {
         chunks
     }
 
-    /// 启动地形生成。
-    ///
-    /// - 非 WASM：在后台线程执行双轨重建，主线程不阻塞。
-    /// - WASM：单线程环境，立即同步生成。
+    /// 启动固定世界的地形生成。
+    /// 若启用了球形加载（load_radius_blocks > 0），不立即生成，由动态加载接管。
     pub fn start_generate(&mut self, world_type: WorldType, config: &crate::GameConfig) {
         self.ready_batches.clear();
         self.is_complete = false;
         self.uploaded_count = 0;
+
+        // 动态世界模式：由主循环按需触发 generate_chunks
+        if config.world_gen.load_radius_blocks > 0 {
+            self.expected_count = 0;
+            self.is_complete = true;
+            return;
+        }
 
         let world_cx = config.world_cx;
         let world_cz = config.world_cz;
@@ -106,13 +111,94 @@ impl WorldGenerator {
         let total = (world_cx * world_cy * world_cz) as usize;
         self.expected_count = total;
 
-        let gen_config = config.world_gen;
+        let mut chunks = Vec::with_capacity(total);
+        for cx in 0..world_cx {
+            for cz in 0..world_cz {
+                for cy in 0..world_cy {
+                    chunks.push((cx, cy, cz));
+                }
+            }
+        }
 
+        let origin_cx = config.world_gen.origin_x.div_euclid(CHUNK_SIZE as i32);
+        let origin_cy = config.world_gen.origin_y.div_euclid(CHUNK_SIZE as i32);
+        let origin_cz = config.world_gen.origin_z.div_euclid(CHUNK_SIZE as i32);
+
+        self.generate_chunks_internal(
+            chunks,
+            origin_cx,
+            origin_cy,
+            origin_cz,
+            world_type,
+            config,
+        );
+    }
+
+    /// 按需生成指定 chunk 列表（动态无限世界）。
+    /// 若后台线程正忙，返回 false，调用方应等待下次帧再试。
+    pub fn generate_chunks(
+        &mut self,
+        chunks: Vec<(i32, i32, i32)>,
+        world_type: WorldType,
+        config: &crate::GameConfig,
+    ) -> bool {
+        if chunks.is_empty() {
+            return true;
+        }
+        // 若已有后台任务在跑，不重叠启动
+        if self.is_running() {
+            return false;
+        }
+
+        let origin_cx = config.world_gen.origin_x.div_euclid(CHUNK_SIZE as i32);
+        let origin_cy = config.world_gen.origin_y.div_euclid(CHUNK_SIZE as i32);
+        let origin_cz = config.world_gen.origin_z.div_euclid(CHUNK_SIZE as i32);
+
+        self.ready_batches.clear();
+        self.is_complete = false;
+        self.uploaded_count = 0;
+        self.expected_count = chunks.len();
+
+        self.generate_chunks_internal(
+            chunks,
+            origin_cx,
+            origin_cy,
+            origin_cz,
+            world_type,
+            config,
+        );
+        true
+    }
+
+    fn generate_chunks_internal(
+        &mut self,
+        chunks: Vec<(i32, i32, i32)>,
+        origin_cx: i32,
+        origin_cy: i32,
+        origin_cz: i32,
+        world_type: WorldType,
+        config: &crate::GameConfig,
+    ) {
         #[cfg(target_arch = "wasm32")]
         {
-            let mut perf = crate::PerfStats::new();
-            let chunks = Self::generate(world_type, config, &mut perf);
-            self.ready_batches.push(chunks);
+            let mut grid: HashMap<(i32, i32, i32), Chunk> = HashMap::new();
+            for (cx, cy, cz) in &chunks {
+                let mut chunk = Chunk::new(*cx, *cy, *cz);
+                chunk.generate_terrain(
+                    world_type,
+                    config.max_terrain_height,
+                    config.world_height_blocks,
+                    &config.terrain_noise,
+                );
+                grid.insert((*cx, *cy, *cz), chunk);
+            }
+            let mut batch = Vec::with_capacity(chunks.len());
+            for (cx, cy, cz) in &chunks {
+                let chunk = grid.get(&(*cx, *cy, *cz)).unwrap();
+                let neighbors = build_neighbors_from_map_infinite(&grid, *cx, *cy, *cz);
+                batch.push(mesh_chunk_state_no_perf(chunk, neighbors));
+            }
+            self.ready_batches.push(batch);
             self.is_complete = true;
             return;
         }
@@ -122,12 +208,12 @@ impl WorldGenerator {
             let max_terrain_height = config.max_terrain_height;
             let world_height_blocks = config.world_height_blocks;
             let noise_config = config.terrain_noise;
+            let gen_config = config.world_gen;
 
             let (tx, rx) = mpsc::channel();
             self.receiver = Some(rx);
 
             std::thread::spawn(move || {
-                // 降低后台线程优先级，避免与主线程抢 CPU 导致顿帧
                 #[cfg(windows)]
                 unsafe {
                     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
@@ -139,9 +225,10 @@ impl WorldGenerator {
 
                 if gen_config.enable_dual_track {
                     dual_track_generate(
-                        world_cx,
-                        world_cy,
-                        world_cz,
+                        chunks,
+                        origin_cx,
+                        origin_cy,
+                        origin_cz,
                         world_type,
                         max_terrain_height,
                         world_height_blocks,
@@ -150,27 +237,24 @@ impl WorldGenerator {
                         tx,
                     );
                 } else {
-                    let chunk_grid = build_chunk_grid(
-                        world_cx,
-                        world_cy,
-                        world_cz,
-                        world_type,
-                        max_terrain_height,
-                        world_height_blocks,
-                        &noise_config,
-                    );
-                    let mut chunks = Vec::with_capacity(total);
-                    for cy in 0..world_cy {
-                        for cz in 0..world_cz {
-                            for cx in 0..world_cx {
-                                let chunk = &chunk_grid[cy as usize][cz as usize][cx as usize];
-                                let neighbors =
-                                    build_neighbors(&chunk_grid, cx, cy, cz, world_cx, world_cy, world_cz);
-                                chunks.push(mesh_chunk_state_no_perf(chunk, neighbors));
-                            }
-                        }
+                    let mut grid: HashMap<(i32, i32, i32), Chunk> = HashMap::new();
+                    for (cx, cy, cz) in &chunks {
+                        let mut chunk = Chunk::new(*cx, *cy, *cz);
+                        chunk.generate_terrain(
+                            world_type,
+                            max_terrain_height,
+                            world_height_blocks,
+                            &noise_config,
+                        );
+                        grid.insert((*cx, *cy, *cz), chunk);
                     }
-                    let _ = tx.send(Some(chunks));
+                    let mut batch = Vec::with_capacity(chunks.len());
+                    for (cx, cy, cz) in &chunks {
+                        let chunk = grid.get(&(*cx, *cy, *cz)).unwrap();
+                        let neighbors = build_neighbors_from_map_infinite(&grid, *cx, *cy, *cz);
+                        batch.push(mesh_chunk_state_no_perf(chunk, neighbors));
+                    }
+                    let _ = tx.send(Some(batch));
                     let _ = tx.send(None);
                 }
             });
@@ -203,8 +287,6 @@ impl WorldGenerator {
     }
 
     /// 从就绪队列中取出一批 chunk（从第一个 batch 头部切分）。
-    ///
-    /// 使用 `split_off` 实现 O(1) 批量切分。
     pub fn take_batch(&mut self, batch_size: usize) -> Vec<ChunkState> {
         if self.ready_batches.is_empty() {
             return Vec::new();
@@ -255,9 +337,10 @@ impl WorldGenerator {
 // ------------------------------------------------------------------
 
 fn dual_track_generate(
-    world_cx: i32,
-    world_cy: i32,
-    world_cz: i32,
+    chunks: Vec<(i32, i32, i32)>,
+    origin_cx: i32,
+    origin_cy: i32,
+    origin_cz: i32,
     world_type: WorldType,
     max_terrain_height: i32,
     world_height_blocks: i32,
@@ -265,40 +348,18 @@ fn dual_track_generate(
     gen_config: &WorldGenConfig,
     tx: mpsc::Sender<Option<Vec<ChunkState>>>,
 ) {
-    let origin_cx = gen_config.origin_x.div_euclid(CHUNK_SIZE as i32);
-    let origin_cy = gen_config.origin_y.div_euclid(CHUNK_SIZE as i32);
-    let origin_cz = gen_config.origin_z.div_euclid(CHUNK_SIZE as i32);
+    // 按 3D 距离排序（从加载中心向外）
+    let mut all_chunks: Vec<(i32, i32, i32, i32)> = chunks
+        .into_iter()
+        .map(|(cx, cy, cz)| {
+            let dx = cx - origin_cx;
+            let dy = cy - origin_cy;
+            let dz = cz - origin_cz;
+            (cx, cy, cz, dx * dx + dy * dy + dz * dz)
+        })
+        .collect();
+    all_chunks.sort_by_key(|(_, _, _, dist_sq)| *dist_sq);
 
-    // 球形加载半径（chunk 单位），0 = 不限制
-    let radius_chunks = if gen_config.load_radius_blocks > 0 {
-        (gen_config.load_radius_blocks + CHUNK_SIZE as i32 - 1).div_euclid(CHUNK_SIZE as i32)
-    } else {
-        i32::MAX
-    };
-    let radius_sq = radius_chunks.saturating_mul(radius_chunks);
-    let spherical = gen_config.load_radius_blocks > 0;
-
-    // 1. 生成所有 chunk 坐标，按 3D 距离排序（从中心向外）
-    let mut all_chunks: Vec<(i32, i32, i32, i32)> = Vec::new();
-    for cx in 0..world_cx {
-        for cz in 0..world_cz {
-            for cy in 0..world_cy {
-                let dx = cx - origin_cx;
-                let dy = cy - origin_cy;
-                let dz = cz - origin_cz;
-                let dist_sq = dx * dx + dy * dy + dz * dz;
-                if spherical && dist_sq > radius_sq {
-                    continue;
-                }
-                all_chunks.push((cx, cy, cz, dist_sq));
-            }
-        }
-    }
-    if spherical {
-        all_chunks.sort_by_key(|(_, _, _, dist_sq)| *dist_sq);
-    }
-
-    // 2. 地形数据存储 + 已最终慢轨 meshing 的 chunk 记录
     let mut grid: HashMap<(i32, i32, i32), Chunk> = HashMap::new();
     let mut pending_send: Vec<ChunkState> = Vec::new();
     let mut slow_tracked_chunks: std::collections::HashSet<(i32, i32, i32)> =
@@ -306,16 +367,14 @@ fn dual_track_generate(
 
     let batch_size = gen_config.worker_batch_chunks.max(1);
 
-    // 创建专用 rayon 线程池，限制并行度，避免抢光 CPU 导致主线程卡顿。
     #[cfg(not(target_arch = "wasm32"))]
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(gen_config.worker_threads.max(1))
         .build()
         .unwrap();
 
-    // 按 batch 处理：每批并行生成地形 → 串行 meshing → 发送。
     for chunk_batch in all_chunks.chunks(batch_size) {
-        // 阶段1：并行生成当前 batch 的所有 chunk（Simplex 噪声纯计算，无共享状态）。
+        // 阶段1：并行生成地形
         #[cfg(not(target_arch = "wasm32"))]
         {
             use rayon::prelude::*;
@@ -352,7 +411,7 @@ fn dual_track_generate(
             }
         }
 
-        // 阶段2a：并行快轨 meshing（每个 chunk 独立，只读 grid，线程安全）。
+        // 阶段2a：快轨 meshing（无限世界，无边界检查）
         #[cfg(not(target_arch = "wasm32"))]
         {
             use rayon::prelude::*;
@@ -361,9 +420,7 @@ fn dual_track_generate(
                     .par_iter()
                     .map(|(cx, cy, cz, _)| {
                         let chunk = grid.get(&(*cx, *cy, *cz)).unwrap();
-                        let neighbors = build_neighbors_from_map(
-                            &grid, *cx, *cy, *cz, world_cx, world_cy, world_cz,
-                        );
+                        let neighbors = build_neighbors_from_map_infinite(&grid, *cx, *cy, *cz);
                         (*cx, *cy, *cz, mesh_chunk_state_no_perf(chunk, neighbors))
                     })
                     .collect()
@@ -376,16 +433,12 @@ fn dual_track_generate(
         {
             for (cx, cy, cz, _) in chunk_batch {
                 let chunk = grid.get(&(*cx, *cy, *cz)).unwrap();
-                let neighbors = build_neighbors_from_map(
-                    &grid, *cx, *cy, *cz, world_cx, world_cy, world_cz,
-                );
+                let neighbors = build_neighbors_from_map_infinite(&grid, *cx, *cy, *cz);
                 pending_send.push(mesh_chunk_state_no_perf(chunk, neighbors));
             }
         }
 
-        // 阶段2b：串行慢轨 meshing（chunk 级最终版）。
-        // 每个 chunk 只进行一次最终慢轨，条件是全部 6 个邻居都已在 grid 中。
-        // 候选 chunk = 当前 batch 的所有 chunk + 它们的 6 个直接邻居。
+        // 阶段2b：慢轨 meshing（6 邻居全部就绪）
         let mut candidates: std::collections::HashSet<(i32, i32, i32)> =
             std::collections::HashSet::new();
         for (cx, cy, cz, _) in chunk_batch {
@@ -398,17 +451,13 @@ fn dual_track_generate(
                 (*cx, *cy, cz + 1),
                 (*cx, *cy, cz - 1),
             ] {
-                if nx >= 0 && nx < world_cx && ny >= 0 && ny < world_cy && nz >= 0 && nz < world_cz
-                {
-                    candidates.insert((nx, ny, nz));
-                }
+                candidates.insert((nx, ny, nz));
             }
         }
         for (cx, cy, cz) in candidates {
             if slow_tracked_chunks.contains(&(cx, cy, cz)) {
                 continue;
             }
-            // 检查 6 个邻居是否都已完成（或球外）
             let all_neighbors_ready = [
                 (cx + 1, cy, cz),
                 (cx - 1, cy, cz),
@@ -418,39 +467,17 @@ fn dual_track_generate(
                 (cx, cy, cz - 1),
             ]
             .iter()
-            .all(|(nx, ny, nz)| {
-                if *nx < 0 || *nx >= world_cx || *ny < 0 || *ny >= world_cy || *nz < 0 || *nz >= world_cz {
-                    return true;
-                }
-                if spherical {
-                    let dx = nx - origin_cx;
-                    let dy = ny - origin_cy;
-                    let dz = nz - origin_cz;
-                    if dx * dx + dy * dy + dz * dz > radius_sq {
-                        return true; // 球外视为已完成
-                    }
-                }
-                grid.contains_key(&(*nx, *ny, *nz))
-            });
+            .all(|(nx, ny, nz)| grid.contains_key(&(*nx, *ny, *nz)));
             if !all_neighbors_ready {
                 continue;
             }
-            if spherical {
-                let dx = cx - origin_cx;
-                let dy = cy - origin_cy;
-                let dz = cz - origin_cz;
-                if dx * dx + dy * dy + dz * dz > radius_sq {
-                    continue;
-                }
+            if let Some(chunk) = grid.get(&(cx, cy, cz)) {
+                let neighbors = build_neighbors_from_map_infinite(&grid, cx, cy, cz);
+                pending_send.push(mesh_chunk_state_no_perf(chunk, neighbors));
+                slow_tracked_chunks.insert((cx, cy, cz));
             }
-            let chunk = grid.get(&(cx, cy, cz)).unwrap();
-            let neighbors =
-                build_neighbors_from_map(&grid, cx, cy, cz, world_cx, world_cy, world_cz);
-            pending_send.push(mesh_chunk_state_no_perf(chunk, neighbors));
-            slow_tracked_chunks.insert((cx, cy, cz));
         }
 
-        // 发送当前 batch
         if !pending_send.is_empty() {
             let batch = std::mem::take(&mut pending_send);
             if tx.send(Some(batch)).is_err() {
@@ -458,11 +485,9 @@ fn dual_track_generate(
             }
         }
 
-        // 每批处理完后让出时间片，给主线程喘息机会
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
 
-    // 发送完成信号
     let _ = tx.send(None);
 }
 
@@ -598,6 +623,23 @@ fn build_neighbors_from_map<'a>(
         if cx > 0 { grid.get(&(cx - 1, cy, cz)) } else { None },
         if cy + 1 < world_cy { grid.get(&(cx, cy + 1, cz)) } else { None },
         if cy > 0 { grid.get(&(cx, cy - 1, cz)) } else { None },
+    ]
+}
+
+/// 无限世界版本：不检查世界边界，直接查 grid。
+fn build_neighbors_from_map_infinite<'a>(
+    grid: &'a HashMap<(i32, i32, i32), Chunk>,
+    cx: i32,
+    cy: i32,
+    cz: i32,
+) -> Neighbors<'a> {
+    [
+        grid.get(&(cx, cy, cz + 1)),
+        grid.get(&(cx, cy, cz - 1)),
+        grid.get(&(cx + 1, cy, cz)),
+        grid.get(&(cx - 1, cy, cz)),
+        grid.get(&(cx, cy + 1, cz)),
+        grid.get(&(cx, cy - 1, cz)),
     ]
 }
 

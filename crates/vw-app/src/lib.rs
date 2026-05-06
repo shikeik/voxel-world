@@ -1534,12 +1534,44 @@ impl App {
         };
 
         let region_size = game_state.config.region_size as i32;
+        let is_dynamic = game_state.config.world_gen.load_radius_blocks > 0;
+
+        // ---- 动态加载/卸载（无限世界模式） ----
+        if is_dynamic {
+            let pos = game_state.camera_controller.position();
+            let (to_generate, to_unload) = game_state.update_chunk_loading(pos);
+
+            // 执行卸载
+            if !to_unload.is_empty() {
+                for key in &to_unload {
+                    game_state.chunks.remove(key);
+                    self.loaded_chunk_keys.remove(key);
+                    let rx = key.0.div_euclid(region_size);
+                    let rz = key.2.div_euclid(region_size);
+                    if let Some(list) = game_state.region_index.get_mut(&(rx, rz)) {
+                        list.retain(|k| k != key);
+                        if list.is_empty() {
+                            game_state.region_index.remove(&(rx, rz));
+                        }
+                    }
+                    self.dirty_regions.insert((rx, rz));
+                }
+            }
+
+            // 触发新 chunk 生成（若后台线程空闲）
+            if !to_generate.is_empty() && !game_state.world_gen.is_running() {
+                let _ = game_state.world_gen.generate_chunks(
+                    to_generate,
+                    game_state.world_type,
+                    &game_state.config,
+                );
+            }
+        }
 
         // 1. 从后台拉取 batch 到 pending 队列
         game_state.world_gen.poll();
         let poll_batch = game_state.world_gen.take_batch(1024);
         if !poll_batch.is_empty() {
-            // 按 region 统计 pending chunk 数量（用于 upload_dirty_regions 判断 region 是否稳定）
             for cs in &poll_batch {
                 let rx = cs.chunk.cx.div_euclid(region_size);
                 let rz = cs.chunk.cz.div_euclid(region_size);
@@ -1573,22 +1605,31 @@ impl App {
 
             let cs = game_state.pending_chunks.pop_front().unwrap();
 
-            // 更新 game_state.chunks（替换或新增）
             let is_new = !game_state.chunks.contains_key(&key);
             game_state.chunks.insert(key, cs);
 
             if is_new {
                 self.loaded_chunk_keys.insert(key);
-                // 更新 region_index
                 game_state.insert_region_index(key.0, key.1, key.2, region_size);
+                // 新 chunk 加载后，标记其已加载邻居为 dirty（自动慢轨：邻居面剔除修正）
+                for &(nx, ny, nz) in &[
+                    (key.0 + 1, key.1, key.2),
+                    (key.0 - 1, key.1, key.2),
+                    (key.0, key.1 + 1, key.2),
+                    (key.0, key.1 - 1, key.2),
+                    (key.0, key.1, key.2 + 1),
+                    (key.0, key.1, key.2 - 1),
+                ] {
+                    if self.loaded_chunk_keys.contains(&(nx, ny, nz)) {
+                        game_state.mark_chunk_dirty(nx, ny, nz);
+                    }
+                }
             }
 
-            // 标记所在区域需要重建
             let rx = key.0.div_euclid(region_size);
             let rz = key.2.div_euclid(region_size);
             self.dirty_regions.insert((rx, rz));
 
-            // 减少该 region 的 pending 计数，归零时移除
             if let Some(count) = self.pending_region_count.get_mut(&(rx, rz)) {
                 *count -= 1;
                 if *count == 0 {
@@ -1606,8 +1647,9 @@ impl App {
             game_state.try_set_spawn_point();
         }
 
-        // 4. 完成日志
-        if game_state.pending_chunks.is_empty()
+        // 5. 完成日志（仅固定世界模式）
+        if !is_dynamic
+            && game_state.pending_chunks.is_empty()
             && !game_state.world_gen.is_regenerating()
             && game_state.spawn_point_set
             && !self.world_regen_logged

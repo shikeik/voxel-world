@@ -150,7 +150,8 @@ impl Default for WorldGenConfig {
             slow_track_max_per_frame: 4,
             enable_dual_track: true,
             worker_threads: 4,
-            load_radius_blocks: 0,
+            // 默认球形加载半径 256 blocks（16 chunks），0 = 固定世界模式
+            load_radius_blocks: 256,
         }
     }
 }
@@ -414,6 +415,9 @@ pub struct GameState {
 
     /// region 反向索引（region_x, region_z）→ chunk 坐标列表，供渲染器快速查找。
     pub region_index: HashMap<(i32, i32), Vec<(i32, i32, i32)>>,
+
+    /// 玩家上次检测时的 chunk 坐标（用于动态加载增量检测）。
+    pub player_last_chunk: (i32, i32, i32),
 }
 
 impl GameState {
@@ -455,6 +459,7 @@ impl GameState {
             spawn_point_set: false,
             first_spawn_done: false,
             region_index: HashMap::new(),
+            player_last_chunk: (i32::MAX, i32::MAX, i32::MAX),
         }
     }
 
@@ -478,6 +483,78 @@ impl GameState {
         self.spawn_point_set = false;
         // first_spawn_done 不重置：开局传送只做一次，后续重生成不传送玩家
         self.world_gen.start_generate(world_type, &self.config);
+    }
+
+    /// 动态加载/卸载检测。
+    /// 根据玩家当前位置，返回 `(待生成 chunk 列表, 待卸载 chunk 列表)`。
+    pub fn update_chunk_loading(
+        &mut self,
+        player_pos: [f32; 3],
+    ) -> (Vec<(i32, i32, i32)>, Vec<(i32, i32, i32)>) {
+        let bs = self.config.block_size;
+        let pcx = (player_pos[0] / bs).floor() as i32 / CHUNK_SIZE as i32;
+        let pcy = (player_pos[1] / bs).floor() as i32 / CHUNK_SIZE as i32;
+        let pcz = (player_pos[2] / bs).floor() as i32 / CHUNK_SIZE as i32;
+
+        let player_chunk = (pcx, pcy, pcz);
+        self.player_last_chunk = player_chunk;
+
+        let load_radius_blocks = self.config.world_gen.load_radius_blocks;
+        // 未配置球形加载时，回退到固定世界（不触发动态加载）
+        if load_radius_blocks <= 0 {
+            return (Vec::new(), Vec::new());
+        }
+
+        let load_radius_chunks =
+            (load_radius_blocks + CHUNK_SIZE as i32 - 1).div_euclid(CHUNK_SIZE as i32);
+        let load_radius_sq = load_radius_chunks.saturating_mul(load_radius_chunks);
+
+        // 卸载半径 = 加载半径 + 2 chunk 缓冲
+        let unload_radius_chunks = load_radius_chunks + 2;
+        let unload_radius_sq = unload_radius_chunks.saturating_mul(unload_radius_chunks);
+
+        // 1. 扫描已加载 chunk，找出需要卸载的
+        let mut to_unload: Vec<(i32, i32, i32)> = Vec::new();
+        for &key in self.chunks.keys() {
+            let dx = key.0 - pcx;
+            let dy = key.1 - pcy;
+            let dz = key.2 - pcz;
+            if dx * dx + dy * dy + dz * dz > unload_radius_sq {
+                to_unload.push(key);
+            }
+        }
+
+        // 2. 扫描加载球，找出缺失的 chunk
+        let mut to_generate: Vec<(i32, i32, i32)> = Vec::new();
+        for dx in -load_radius_chunks..=load_radius_chunks {
+            for dy in -load_radius_chunks..=load_radius_chunks {
+                for dz in -load_radius_chunks..=load_radius_chunks {
+                    let dist_sq = dx * dx + dy * dy + dz * dz;
+                    if dist_sq > load_radius_sq {
+                        continue;
+                    }
+                    let key = (pcx + dx, pcy + dy, pcz + dz);
+                    // 不在已加载中，也不在 pending 中
+                    if !self.chunks.contains_key(&key)
+                        && !self.pending_chunks.iter().any(|cs| {
+                            (cs.chunk.cx, cs.chunk.cy, cs.chunk.cz) == key
+                        })
+                    {
+                        to_generate.push(key);
+                    }
+                }
+            }
+        }
+
+        // 按距离排序（近的优先）
+        to_generate.sort_by_key(|(cx, cy, cz)| {
+            let dx = cx - pcx;
+            let dy = cy - pcy;
+            let dz = cz - pcz;
+            dx * dx + dy * dy + dz * dz
+        });
+
+        (to_generate, to_unload)
     }
 
     /// 分帧拉取后台生成的 chunk 到 pending 队列。
@@ -717,7 +794,7 @@ impl GameState {
         }
     }
 
-    fn mark_chunk_dirty(&mut self, cx: i32, cy: i32, cz: i32) {
+    pub fn mark_chunk_dirty(&mut self, cx: i32, cy: i32, cz: i32) {
         self.dirty_chunks.insert((cx, cy, cz));
     }
 

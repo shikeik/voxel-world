@@ -505,15 +505,24 @@ fn world_tab(
     _renderer: &mut WgpuRenderer,
     world_type_change: &mut Option<WorldType>,
 ) {
+    let is_dynamic = game_state.config.world_gen.load_radius_blocks > 0;
     ui.label(egui::RichText::new("世界尺寸:").color(egui::Color32::WHITE));
-    ui.horizontal(|ui| {
-        ui.label("X 方向区块:");
-        ui.add(egui::Slider::new(&mut game_state.config.world_cx, 1..=128).text(""));
-    });
-    ui.horizontal(|ui| {
-        ui.label("Z 方向区块:");
-        ui.add(egui::Slider::new(&mut game_state.config.world_cz, 1..=128).text(""));
-    });
+    if !is_dynamic {
+        ui.horizontal(|ui| {
+            ui.label("X 方向区块:");
+            ui.add(egui::Slider::new(&mut game_state.config.world_cx, 1..=128).text(""));
+        });
+        ui.horizontal(|ui| {
+            ui.label("Z 方向区块:");
+            ui.add(egui::Slider::new(&mut game_state.config.world_cz, 1..=128).text(""));
+        });
+    } else {
+        ui.label(
+            egui::RichText::new("动态无限世界（XZ 无限延伸，由球形半径控制加载范围）")
+                .color(egui::Color32::GRAY)
+                .size(11.0),
+        );
+    }
     ui.horizontal(|ui| {
         ui.label("高度:");
         ui.add(
