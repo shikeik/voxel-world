@@ -107,7 +107,7 @@ impl WorldGenerator {
         self.is_complete = false;
         self.uploaded_count = 0;
 
-        let (origin_cx, origin_cy, origin_cz) = self.player_chunk_pos;
+        let (center_cx, center_cy, center_cz) = self.player_chunk_pos;
 
         // 动态世界模式：预生成核心区域（半径 4 chunks ≈ 256 个 chunk），
         // 让玩家立即可玩，远处由 consume_pending_chunks 按需加载。
@@ -118,7 +118,7 @@ impl WorldGenerator {
                 for dy in -core_radius..=core_radius {
                     for dz in -core_radius..=core_radius {
                         if dx * dx + dy * dy + dz * dz <= core_radius * core_radius {
-                            chunks.push((origin_cx + dx, origin_cy + dy, origin_cz + dz));
+                            chunks.push((center_cx + dx, center_cy + dy, center_cz + dz));
                         }
                     }
                 }
@@ -155,9 +155,9 @@ impl WorldGenerator {
 
         self.generate_chunks_internal(
             chunks,
-            origin_cx,
-            origin_cy,
-            origin_cz,
+            center_cx,
+            center_cy,
+            center_cz,
             world_type,
             config,
         );
@@ -198,9 +198,9 @@ impl WorldGenerator {
     fn generate_chunks_internal(
         &mut self,
         chunks: Vec<(i32, i32, i32)>,
-        origin_cx: i32,
-        origin_cy: i32,
-        origin_cz: i32,
+        center_cx: i32,
+        center_cy: i32,
+        center_cz: i32,
         world_type: WorldType,
         config: &crate::GameConfig,
     ) {
@@ -251,9 +251,9 @@ impl WorldGenerator {
                 if gen_config.enable_dual_track {
                     dual_track_generate(
                         chunks,
-                        origin_cx,
-                        origin_cy,
-                        origin_cz,
+                        center_cx,
+                        center_cy,
+                        center_cz,
                         world_type,
                         max_terrain_height,
                         world_height_blocks,
@@ -366,9 +366,9 @@ impl WorldGenerator {
 
 fn dual_track_generate(
     chunks: Vec<(i32, i32, i32)>,
-    origin_cx: i32,
-    origin_cy: i32,
-    origin_cz: i32,
+    center_cx: i32,
+    center_cy: i32,
+    center_cz: i32,
     world_type: WorldType,
     max_terrain_height: i32,
     world_height_blocks: i32,
@@ -380,9 +380,9 @@ fn dual_track_generate(
     let mut all_chunks: Vec<(i32, i32, i32, i32)> = chunks
         .into_iter()
         .map(|(cx, cy, cz)| {
-            let dx = cx - origin_cx;
-            let dy = cy - origin_cy;
-            let dz = cz - origin_cz;
+            let dx = cx - center_cx;
+            let dy = cy - center_cy;
+            let dz = cz - center_cz;
             (cx, cy, cz, dx * dx + dy * dy + dz * dz)
         })
         .collect();
