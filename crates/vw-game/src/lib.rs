@@ -512,8 +512,7 @@ impl GameState {
         self.spawn_point_set = false;
         // first_spawn_done 不重置：开局传送只做一次，后续重生成不传送玩家
 
-        // 重置玩家到重生点，并以玩家位置作为生成中心
-        self.respawn_player();
+        // 以玩家当前位置作为生成中心，不从重生点扩散
         let bs = self.config.block_size;
         let pcx = (self.player_position[0] / bs).floor() as i32 / CHUNK_SIZE as i32;
         let pcy = (self.player_position[1] / bs).floor() as i32 / CHUNK_SIZE as i32;
@@ -674,18 +673,19 @@ impl GameState {
         self.camera_controller.set_position(self.player_position);
     }
 
-    /// 将玩家落到地表（找到 origin 列的地表上方安全位置）。
+    /// 将玩家落到地表（找到玩家当前所在列的地表上方安全位置）。
     /// 当前基于 2D 高度图直接计算，后续 3D 噪声下改为扫描列数据。
     pub fn try_land_player(&mut self) {
         if self.spawn_point_set || self.first_spawn_done {
             return;
         }
-        let ox = self.config.world_gen.origin_x;
-        let oz = self.config.world_gen.origin_z;
         let bs = self.config.block_size;
+        // 使用玩家当前位置对应的列（而非固定 origin），支持动态模式下玩家移动后的正确落地
+        let wx = (self.player_position[0] / bs) as i32;
+        let wz = (self.player_position[2] / bs) as i32;
 
         let h = vw_core::get_column_surface_height(
-            ox, oz,
+            wx, wz,
             self.world_type,
             self.config.max_terrain_height,
             self.config.world_height_blocks,
@@ -693,11 +693,11 @@ impl GameState {
         );
         let land_y = (h + 3) as f32 * bs;
 
-        self.player_position = [ox as f32 * bs, land_y, oz as f32 * bs];
+        self.player_position = [wx as f32 * bs, land_y, wz as f32 * bs];
         self.sync_camera_to_player();
         self.spawn_point_set = true;
         self.first_spawn_done = true;
-        log::info!("玩家已落地: [{:.1}, {:.1}, {:.1}] (地表高度 y={})", ox as f32 * bs, land_y, oz as f32 * bs, h);
+        log::info!("玩家已落地: [{:.1}, {:.1}, {:.1}] (地表高度 y={})", wx as f32 * bs, land_y, wz as f32 * bs, h);
     }
 
     /// 检测玩家 chunk/region 是否发生变动，变动时返回 true。
