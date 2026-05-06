@@ -122,12 +122,36 @@ pub enum WorldType {
 }
 
 /// 旧版三角函数地形噪声（保留作 fallback）。
-fn legacy_terrain_noise(x: f32, z: f32) -> f32 {
+pub fn legacy_terrain_noise(x: f32, z: f32) -> f32 {
     let n = (x * 0.05).sin() * 20.0
         + (z * 0.05).cos() * 20.0
         + (x * 0.01 + z * 0.01).sin() * 50.0
         + (x * 0.03 - z * 0.02).cos() * 15.0;
     ((n + 105.0) / 210.0).clamp(0.0, 1.0)
+}
+
+/// 获取指定世界坐标列的地表高度（最高非空气方块的 Y）。
+/// 兼容 2D 高度图，预留 3D 噪声扩展接口。
+pub fn get_column_surface_height(
+    wx: i32,
+    wz: i32,
+    world_type: WorldType,
+    max_terrain_height: i32,
+    world_height_blocks: i32,
+    noise_config: &noise::TerrainNoiseConfig,
+) -> i32 {
+    match world_type {
+        WorldType::Flat => 3,
+        WorldType::Nature => {
+            let h = if noise_config.octaves == 0 {
+                legacy_terrain_noise(wx as f32, wz as f32) * max_terrain_height as f32
+            } else {
+                noise::terrain_height_factor(wx as f32, wz as f32, noise_config)
+                    * max_terrain_height as f32
+            };
+            h.max(1.0).min((world_height_blocks - 1) as f32).round() as i32
+        }
+    }
 }
 
 /// 稠密 Chunk 存储：16³ 网格中每个体素对应一个 BlockId。

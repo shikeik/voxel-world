@@ -674,8 +674,8 @@ impl GameState {
         self.camera_controller.set_position(self.player_position);
     }
 
-    /// 将玩家落到地表（从世界最高点往下扫描，找到第一个可站立位置）。
-    /// 兼容 2D 高度图与后续 3D 噪声（溶洞等）。
+    /// 将玩家落到地表（找到 origin 列的地表上方安全位置）。
+    /// 当前基于 2D 高度图直接计算，后续 3D 噪声下改为扫描列数据。
     pub fn try_land_player(&mut self) {
         if self.spawn_point_set || self.first_spawn_done {
             return;
@@ -684,9 +684,13 @@ impl GameState {
         let oz = self.config.world_gen.origin_z;
         let bs = self.config.block_size;
 
-        // TODO: Phase 3 改为从上往下扫描列数据，兼容 3D 噪声
-        // 当前 2D 高度图：直接用噪声函数计算地表高度
-        let h = 3; // Flat 模式默认高度，Nature 模式需调用噪声函数
+        let h = vw_core::get_column_surface_height(
+            ox, oz,
+            self.world_type,
+            self.config.max_terrain_height,
+            self.config.world_height_blocks,
+            &self.config.terrain_noise,
+        );
         let land_y = (h + 3) as f32 * bs;
 
         self.player_position = [ox as f32 * bs, land_y, oz as f32 * bs];
