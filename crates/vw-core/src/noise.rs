@@ -148,7 +148,7 @@ pub struct TerrainNoiseConfig {
 impl Default for TerrainNoiseConfig {
     fn default() -> Self {
         Self {
-            frequency: 0.01,
+            frequency: 0.0025,
             lacunarity: 2.0,
             persistence: 0.5,
             octaves: 4,
