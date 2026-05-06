@@ -505,7 +505,7 @@ fn world_tab(
     _renderer: &mut WgpuRenderer,
     world_type_change: &mut Option<WorldType>,
 ) {
-    let is_dynamic = game_state.config.world_gen.load_radius_blocks > 0;
+    let is_dynamic = game_state.config.world_gen.load_radius_chunks > 0;
     ui.label(egui::RichText::new("世界尺寸:").color(egui::Color32::WHITE));
     if !is_dynamic {
         ui.horizontal(|ui| {
@@ -550,13 +550,13 @@ fn world_tab(
     ui.horizontal(|ui| {
         ui.label("球形半径:");
         ui.add(
-            egui::Slider::new(&mut game_state.config.world_gen.load_radius_blocks, 0..=2048)
-                .step_by(64.0)
-                .text("blocks"),
+            egui::Slider::new(&mut game_state.config.world_gen.load_radius_chunks, 0..=64)
+                .step_by(1.0)
+                .text("chunks"),
         );
     });
     ui.label(
-        egui::RichText::new("↑ 0 = 不限制（加载整个世界）；>0 时只加载球体内的 chunk")
+        egui::RichText::new("↑ 0 = 固定世界（加载整个有限世界）；>0 开启动态无限世界")
             .color(egui::Color32::GRAY)
             .size(11.0),
     );
@@ -580,7 +580,7 @@ fn world_tab(
     ui.horizontal(|ui| {
         ui.label("并行 Chunk 数:");
         ui.add(
-            egui::Slider::new(&mut game_state.config.world_gen.worker_batch_chunks, 1..=1024)
+            egui::Slider::new(&mut game_state.config.world_gen.worker_batch_chunks, 1..=16)
                 .step_by(1.0)
                 .text("chunk/batch"),
         );

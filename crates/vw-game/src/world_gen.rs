@@ -91,20 +91,45 @@ impl WorldGenerator {
         chunks
     }
 
-    /// 启动固定世界的地形生成。
-    /// 若启用了球形加载（load_radius_blocks > 0），不立即生成，由动态加载接管。
+    /// 启动地形生成。
+    /// 固定世界：全量生成。
+    /// 动态世界：预生成玩家附近核心区域（半径 4 chunks 的球），远处由主循环按需加载。
     pub fn start_generate(&mut self, world_type: WorldType, config: &crate::GameConfig) {
         self.ready_batches.clear();
         self.is_complete = false;
         self.uploaded_count = 0;
 
-        // 动态世界模式：由主循环按需触发 generate_chunks
-        if config.world_gen.load_radius_blocks > 0 {
-            self.expected_count = 0;
-            self.is_complete = true;
+        let origin_cx = config.world_gen.origin_x.div_euclid(CHUNK_SIZE as i32);
+        let origin_cy = config.world_gen.origin_y.div_euclid(CHUNK_SIZE as i32);
+        let origin_cz = config.world_gen.origin_z.div_euclid(CHUNK_SIZE as i32);
+
+        // 动态世界模式：预生成核心区域（半径 4 chunks ≈ 256 个 chunk），
+        // 让玩家立即可玩，远处由 consume_pending_chunks 按需加载。
+        if config.world_gen.load_radius_chunks > 0 {
+            let core_radius = 4i32;
+            let mut chunks = Vec::with_capacity(300);
+            for dx in -core_radius..=core_radius {
+                for dy in -core_radius..=core_radius {
+                    for dz in -core_radius..=core_radius {
+                        if dx * dx + dy * dy + dz * dz <= core_radius * core_radius {
+                            chunks.push((origin_cx + dx, origin_cy + dy, origin_cz + dz));
+                        }
+                    }
+                }
+            }
+            self.expected_count = chunks.len();
+            self.generate_chunks_internal(
+                chunks,
+                origin_cx,
+                origin_cy,
+                origin_cz,
+                world_type,
+                config,
+            );
             return;
         }
 
+        // 固定世界模式：全量生成
         let world_cx = config.world_cx;
         let world_cz = config.world_cz;
         let world_cy = config.world_height_blocks / CHUNK_SIZE as i32;
@@ -119,10 +144,6 @@ impl WorldGenerator {
                 }
             }
         }
-
-        let origin_cx = config.world_gen.origin_x.div_euclid(CHUNK_SIZE as i32);
-        let origin_cy = config.world_gen.origin_y.div_euclid(CHUNK_SIZE as i32);
-        let origin_cz = config.world_gen.origin_z.div_euclid(CHUNK_SIZE as i32);
 
         self.generate_chunks_internal(
             chunks,

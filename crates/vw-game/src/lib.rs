@@ -135,8 +135,8 @@ pub struct WorldGenConfig {
     pub enable_dual_track: bool,
     /// 后台地形生成专用 rayon 线程数（1~4，避免抢光 CPU 导致主线程卡顿）。
     pub worker_threads: usize,
-    /// 球形加载半径（单位：blocks）。0 = 不限制（加载整个世界）。
-    pub load_radius_blocks: i32,
+    /// 球形加载半径（单位：chunks）。0 = 固定世界（不限制），>0 时只加载球体内 chunk。
+    pub load_radius_chunks: i32,
 }
 
 impl Default for WorldGenConfig {
@@ -145,13 +145,14 @@ impl Default for WorldGenConfig {
             origin_x: 0,
             origin_y: 128,
             origin_z: 0,
-            worker_batch_chunks: 128,
+            worker_batch_chunks: 8,
             fast_track_max_per_frame: 8,
             slow_track_max_per_frame: 4,
             enable_dual_track: true,
             worker_threads: 4,
-            // 默认球形加载半径 256 blocks（16 chunks），0 = 固定世界模式
-            load_radius_blocks: 256,
+            // 默认 0 = 固定世界模式（开局全量生成）。
+            // >0 开启动态无限世界加载，推荐值 128~256 blocks。
+            load_radius_chunks: 0,
         }
     }
 }
@@ -499,14 +500,12 @@ impl GameState {
         let player_chunk = (pcx, pcy, pcz);
         self.player_last_chunk = player_chunk;
 
-        let load_radius_blocks = self.config.world_gen.load_radius_blocks;
+        let load_radius_chunks = self.config.world_gen.load_radius_chunks;
         // 未配置球形加载时，回退到固定世界（不触发动态加载）
-        if load_radius_blocks <= 0 {
+        if load_radius_chunks <= 0 {
             return (Vec::new(), Vec::new());
         }
 
-        let load_radius_chunks =
-            (load_radius_blocks + CHUNK_SIZE as i32 - 1).div_euclid(CHUNK_SIZE as i32);
         let load_radius_sq = load_radius_chunks.saturating_mul(load_radius_chunks);
 
         // 卸载半径 = 加载半径 + 2 chunk 缓冲
