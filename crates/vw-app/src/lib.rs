@@ -696,11 +696,8 @@ impl ApplicationHandler for App {
             } => {
                 if let Some(game_state) = &mut self.game_state {
                     if game_state.cursor_locked {
-                        let has_hit = game_state.focus_face.is_some();
-                        vw_core::trace_log::flow_begin(has_hit);
                         let block = game_state.selected_block;
                         game_state.place_focus_block(block);
-                        vw_core::trace_log::flow_end();
                     }
                 }
             }
@@ -824,41 +821,54 @@ impl App {
     }
 
     /// 重建所有 dirty chunk 的 mesh（不直接上传 GPU，只标记 region dirty）。
-    fn rebuild_dirty_chunk_meshes(&mut self) {
+    /// 返回实际重建的 chunk 数。
+    fn rebuild_dirty_chunk_meshes(&mut self) -> usize {
         let (Some(game_state), Some(_renderer)) = (&mut self.game_state, &mut self.renderer) else {
-            return;
+            return 0;
         };
         let region_size = game_state.config.region_size as i32;
 
         // HashSet drain
         let to_rebuild: Vec<(i32, i32, i32)> = game_state.dirty_chunks.drain().collect();
 
-        for (cx, cy, cz) in to_rebuild {
-            let Some(cs) = game_state.chunks.get(&(cx, cy, cz)) else { continue; };
+        let mut dirty_region_set = std::collections::HashSet::new();
+        for (cx, cy, cz) in &to_rebuild {
+            let Some(cs) = game_state.chunks.get(&(*cx, *cy, *cz)) else { continue; };
             let mesh = if cs.chunk.is_empty() {
                 vw_mesh::Mesh { vertices: vec![], indices: vec![] }
             } else {
-                let neighbors = build_neighbors_for_states(&game_state.chunks, cx, cy, cz);
+                let neighbors = build_neighbors_for_states(&game_state.chunks, *cx, *cy, *cz);
                 vw_mesh::greedy_mesh_with_neighbors(&cs.chunk, neighbors)
             };
             // mesh 计算完后先释放不可变借用，再获取可变借用来赋值
-            let cs = game_state.chunks.get_mut(&(cx, cy, cz)).unwrap();
+            let cs = game_state.chunks.get_mut(&(*cx, *cy, *cz)).unwrap();
             cs.mesh = Some(mesh);
             let rx = cx.div_euclid(region_size);
             let rz = cz.div_euclid(region_size);
             self.dirty_regions.insert((rx, rz));
+            dirty_region_set.insert((rx, rz));
         }
+        if !to_rebuild.is_empty() {
+            log::info!(
+                "[Dirty] 重建 {} 个 chunk mesh，标记 {} 个 region 为 dirty",
+                to_rebuild.len(),
+                dirty_region_set.len()
+            );
+        }
+        to_rebuild.len()
     }
 
     /// 将 dirty region 内所有 chunk mesh 合并上传为单个 GPU buffer。
     /// 每帧处理所有标记为 dirty 的区域。
     /// 若玩家位于刚上传的 region 内，会触发防覆盖检测。
-    fn upload_dirty_regions(&mut self) {
+    /// 返回实际上传的 region 数。
+    fn upload_dirty_regions(&mut self) -> usize {
+        let t0 = web_time::Instant::now();
         let (Some(game_state), Some(renderer)) = (&mut self.game_state, &mut self.renderer) else {
-            return;
+            return 0;
         };
         if self.dirty_regions.is_empty() {
-            return;
+            return 0;
         }
 
         let block_size = game_state.config.block_size;
@@ -911,7 +921,16 @@ impl App {
             game_state.resolve_player_overlap();
         }
 
-        log::debug!("[RegionBatch] 本帧重建 {} 个 region，共 {} 个 chunk mesh", dirty.len(), total_meshes);
+        let uploaded = dirty.len() - self.dirty_regions.len();
+        let delayed = self.dirty_regions.len();
+        if uploaded > 0 || delayed > 0 {
+            let ms = t0.elapsed().as_secs_f32() * 1000.0;
+            log::info!(
+                "[RegionBatch] 上传 {} 个 region（{} 个 mesh），延迟 {} 个 region | 耗时 {:.2}ms",
+                uploaded, total_meshes, delayed, ms
+            );
+        }
+        uploaded
     }
 
     fn render_frame(&mut self) {
@@ -924,13 +943,20 @@ impl App {
 
         // 2. 重建 dirty chunk mesh（方块修改后触发）
         let t0 = web_time::Instant::now();
-        self.rebuild_dirty_chunk_meshes();
+        let rebuilt = self.rebuild_dirty_chunk_meshes();
         let t_rebuild = t0.elapsed().as_secs_f32() * 1000.0;
 
         // 3. 区域合批上传（将 dirty region 的 chunk mesh 合并到 GPU）
         let t0 = web_time::Instant::now();
-        self.upload_dirty_regions();
+        let uploaded = self.upload_dirty_regions();
         let t_upload = t0.elapsed().as_secs_f32() * 1000.0;
+
+        // 记录重建耗时到 perf_stats（只在有实际工作时更新，保持数值停留）
+        if rebuilt > 0 || uploaded > 0 {
+            if let Some(game_state) = &mut self.game_state {
+                game_state.perf_stats.last_rebuild_ms = t_rebuild + t_upload;
+            }
+        }
 
         // 4. 准备渲染目标（Surface → TextureView → CommandEncoder）
         let t0 = web_time::Instant::now();
@@ -1916,7 +1942,7 @@ fn draw_ui(
                                 .size(DEFAULT_HUD_FONT_SIZE),
                             );
                             ui.label(
-                                egui::RichText::new(format!("Rebuild: {:.1}ms", perf.last_rebuild_ms))
+                                egui::RichText::new(format!("Rebuild: {:.2}ms", perf.last_rebuild_ms))
                                     .color(egui::Color32::WHITE)
                                     .size(DEFAULT_HUD_FONT_SIZE),
                             );

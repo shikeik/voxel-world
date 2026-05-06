@@ -292,7 +292,6 @@ impl InputManager {
                     phys_y
                 );
                 self.joystick.on_touch_end(touch.id);
-                vw_core::trace_log::flow_end();
                 self.touch_debug.active = false;
                 if let Some(lt) = self.look_touch {
                     if lt.id == touch.id {
