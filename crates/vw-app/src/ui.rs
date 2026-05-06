@@ -507,6 +507,23 @@ fn world_tab(ui: &mut egui::Ui, game_state: &mut GameState, renderer: &mut WgpuR
 
     ui.add_space(8.0);
     ui.separator();
+    ui.label(egui::RichText::new("生成并行度:").color(egui::Color32::WHITE));
+    ui.horizontal(|ui| {
+        ui.label("并行柱数:");
+        ui.add(
+            egui::Slider::new(&mut game_state.config.world_gen.worker_batch_columns, 1..=64)
+                .step_by(1.0)
+                .text("柱/batch"),
+        );
+    });
+    ui.label(
+        egui::RichText::new("↑ 数值越大并行度越高，但首屏延迟越大；1=完全串行")
+            .color(egui::Color32::GRAY)
+            .size(11.0),
+    );
+
+    ui.add_space(8.0);
+    ui.separator();
     ui.label(egui::RichText::new("地形噪声:").color(egui::Color32::WHITE));
 
     let noise = &mut game_state.config.terrain_noise;

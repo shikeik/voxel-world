@@ -148,7 +148,7 @@ impl Default for WorldGenConfig {
             origin_z: 0,
             column_order: ColumnOrder::Radial,
             top_to_bottom: true,
-            worker_batch_columns: 32,
+            worker_batch_columns: 4,
             fast_track_max_per_frame: 16,
             slow_track_max_per_frame: 8,
             enable_dual_track: true,

@@ -312,18 +312,46 @@ fn dual_track_generate(
             }
         }
 
-        // 阶段2：串行 meshing 当前 batch（快轨 + 慢轨）。
-        for &(cx, cz) in columns_batch {
-            // 快轨 meshing（新柱自身）
-            for &cy in &cy_range {
-                let chunk = grid.get(&(cx, cy, cz)).unwrap();
-                let neighbors =
-                    build_neighbors_from_map(&grid, cx, cy, cz, world_cx, world_cy, world_cz);
-                pending_send.push(mesh_chunk_state_no_perf(chunk, neighbors));
-                slow_tracked.insert((cx, cy, cz));
+        // 阶段2a：并行快轨 meshing（每个柱独立，只读 grid，线程安全）。
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            use rayon::prelude::*;
+            let fast_results: Vec<Vec<(i32, i32, i32, ChunkState)>> = columns_batch
+                .par_iter()
+                .map(|(cx, cz)| {
+                    let mut col = Vec::with_capacity(world_cy as usize);
+                    for &cy in &cy_range {
+                        let chunk = grid.get(&(*cx, cy, *cz)).unwrap();
+                        let neighbors = build_neighbors_from_map(
+                            &grid, *cx, cy, *cz, world_cx, world_cy, world_cz,
+                        );
+                        col.push((*cx, cy, *cz, mesh_chunk_state_no_perf(chunk, neighbors)));
+                    }
+                    col
+                })
+                .collect();
+            for col in fast_results {
+                for (cx, cy, cz, cs) in col {
+                    pending_send.push(cs);
+                    slow_tracked.insert((cx, cy, cz));
+                }
             }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            for &(cx, cz) in columns_batch {
+                for &cy in &cy_range {
+                    let chunk = grid.get(&(cx, cy, cz)).unwrap();
+                    let neighbors =
+                        build_neighbors_from_map(&grid, cx, cy, cz, world_cx, world_cy, world_cz);
+                    pending_send.push(mesh_chunk_state_no_perf(chunk, neighbors));
+                    slow_tracked.insert((cx, cy, cz));
+                }
+            }
+        }
 
-            // 慢轨 meshing（已存在的 x/z 邻居柱）
+        // 阶段2b：串行慢轨 meshing（涉及 slow_tracked 共享状态，保持串行）。
+        for &(cx, cz) in columns_batch {
             for (nx, nz) in [(cx + 1, cz), (cx - 1, cz), (cx, cz + 1), (cx, cz - 1)] {
                 if nx < 0 || nx >= world_cx || nz < 0 || nz >= world_cz {
                     continue;
