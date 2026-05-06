@@ -512,6 +512,23 @@ fn world_tab(
 
     ui.add_space(8.0);
     ui.separator();
+    ui.label(egui::RichText::new("加载范围:").color(egui::Color32::WHITE));
+    ui.horizontal(|ui| {
+        ui.label("球形半径:");
+        ui.add(
+            egui::Slider::new(&mut game_state.config.world_gen.load_radius_blocks, 0..=2048)
+                .step_by(64.0)
+                .text("blocks"),
+        );
+    });
+    ui.label(
+        egui::RichText::new("↑ 0 = 不限制（加载整个世界）；>0 时只加载球体内的 chunk")
+            .color(egui::Color32::GRAY)
+            .size(11.0),
+    );
+
+    ui.add_space(8.0);
+    ui.separator();
     ui.label(egui::RichText::new("生成并行度:").color(egui::Color32::WHITE));
     ui.horizontal(|ui| {
         ui.label("后台线程数:");
