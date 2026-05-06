@@ -903,29 +903,29 @@ impl App {
     }
 
     fn render_frame(&mut self) {
-        // let frame_start = web_time::Instant::now();
+        let frame_start = web_time::Instant::now();
 
         // 1. 更新帧状态（时间、输入、动画、游戏逻辑、FPS）
         let t0 = web_time::Instant::now();
         let (_dt, _input) = self.update_frame_state();
-        let _t_update = t0.elapsed().as_secs_f32() * 1000.0;
+        let t_update = t0.elapsed().as_secs_f32() * 1000.0;
 
         // 2. 重建 dirty chunk mesh（方块修改后触发）
         let t0 = web_time::Instant::now();
         self.rebuild_dirty_chunk_meshes();
-        let _t_rebuild = t0.elapsed().as_secs_f32() * 1000.0;
+        let t_rebuild = t0.elapsed().as_secs_f32() * 1000.0;
 
         // 3. 区域合批上传（将 dirty region 的 chunk mesh 合并到 GPU）
         let t0 = web_time::Instant::now();
         self.upload_dirty_regions();
-        let _t_upload = t0.elapsed().as_secs_f32() * 1000.0;
+        let t_upload = t0.elapsed().as_secs_f32() * 1000.0;
 
         // 4. 准备渲染目标（Surface → TextureView → CommandEncoder）
         let t0 = web_time::Instant::now();
         let Some((mut encoder, view, output)) = self.begin_render_frame() else {
             return;
         };
-        let _t_begin = t0.elapsed().as_secs_f32() * 1000.0;
+        let t_begin = t0.elapsed().as_secs_f32() * 1000.0;
 
         // 4. 渲染 Gizmos 演示场景（含太阳）
         let t0 = web_time::Instant::now();
@@ -962,7 +962,7 @@ impl App {
                 }
             }
         }
-        let _t_gizmos = t0.elapsed().as_secs_f32() * 1000.0;
+        let t_gizmos = t0.elapsed().as_secs_f32() * 1000.0;
 
         // 5. 渲染世界（阴影 + 主渲染）
         let t0 = web_time::Instant::now();
@@ -970,7 +970,7 @@ impl App {
         if enable_world {
             self.render_world_scene(&mut encoder, &view);
         }
-        let _t_world = t0.elapsed().as_secs_f32() * 1000.0;
+        let t_world = t0.elapsed().as_secs_f32() * 1000.0;
 
         // 6. 渲染 egui UI，收集 world_type_change（可通过诊断开关关闭）
         let t0 = web_time::Instant::now();
@@ -980,36 +980,36 @@ impl App {
         } else {
             None
         };
-        let _t_egui = t0.elapsed().as_secs_f32() * 1000.0;
+        let t_egui = t0.elapsed().as_secs_f32() * 1000.0;
 
         // 7. 提交命令队列并显示到屏幕
         let t0 = web_time::Instant::now();
         self.submit_frame(encoder, output);
-        let _t_submit = t0.elapsed().as_secs_f32() * 1000.0;
+        let t_submit = t0.elapsed().as_secs_f32() * 1000.0;
 
         // 8. 应用待处理的状态变更（世界类型、增量生成、光标、窗口模式）
         let t0 = web_time::Instant::now();
         self.apply_pending_changes(world_type_change);
-        let _t_apply = t0.elapsed().as_secs_f32() * 1000.0;
+        let t_apply = t0.elapsed().as_secs_f32() * 1000.0;
 
-        // 9. 累加诊断数据并定期报告（已禁用，减少日志噪音）
-        // let t_total = frame_start.elapsed().as_secs_f32() * 1000.0;
-        // let diag = &mut self.frame_diag;
-        // diag.sample_count += 1;
-        // diag.update_acc += t_update;
-        // diag.rebuild_acc += t_rebuild;
-        // diag.upload_acc += t_upload;
-        // diag.begin_render_acc += t_begin;
-        // diag.gizmos_acc += t_gizmos;
-        // diag.render_world_acc += t_world;
-        // diag.egui_acc += t_egui;
-        // diag.submit_acc += t_submit;
-        // diag.apply_changes_acc += t_apply;
-        // diag.total_acc += t_total;
-        // if diag.sample_count >= 60 {
-        //     diag.report();
-        //     diag.reset();
-        // }
+        // 9. 累加诊断数据并定期报告
+        let t_total = frame_start.elapsed().as_secs_f32() * 1000.0;
+        let diag = &mut self.frame_diag;
+        diag.sample_count += 1;
+        diag.update_acc += t_update;
+        diag.rebuild_acc += t_rebuild;
+        diag.upload_acc += t_upload;
+        diag.begin_render_acc += t_begin;
+        diag.gizmos_acc += t_gizmos;
+        diag.render_world_acc += t_world;
+        diag.egui_acc += t_egui;
+        diag.submit_acc += t_submit;
+        diag.apply_changes_acc += t_apply;
+        diag.total_acc += t_total;
+        if diag.sample_count >= 60 {
+            diag.report();
+            diag.reset();
+        }
 
         // 帧率限制已移至 event loop（WaitUntil），此处不再做 spin_loop/sleep
     }

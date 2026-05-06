@@ -514,6 +514,19 @@ fn world_tab(
     ui.separator();
     ui.label(egui::RichText::new("生成并行度:").color(egui::Color32::WHITE));
     ui.horizontal(|ui| {
+        ui.label("后台线程数:");
+        ui.add(
+            egui::Slider::new(&mut game_state.config.world_gen.worker_threads, 1..=4)
+                .step_by(1.0)
+                .text("rayon threads"),
+        );
+    });
+    ui.label(
+        egui::RichText::new("↑ 限制后台并行度，防止抢光 CPU 导致主线程顿帧；1=最流畅，4=最快")
+            .color(egui::Color32::GRAY)
+            .size(11.0),
+    );
+    ui.horizontal(|ui| {
         ui.label("并行柱数:");
         ui.add(
             egui::Slider::new(&mut game_state.config.world_gen.worker_batch_columns, 1..=64)

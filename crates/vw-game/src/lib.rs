@@ -139,6 +139,8 @@ pub struct WorldGenConfig {
     pub slow_track_max_per_frame: usize,
     /// 是否启用双轨重建。
     pub enable_dual_track: bool,
+    /// 后台地形生成专用 rayon 线程数（1~4，避免抢光 CPU 导致主线程卡顿）。
+    pub worker_threads: usize,
 }
 
 impl Default for WorldGenConfig {
@@ -152,6 +154,7 @@ impl Default for WorldGenConfig {
             fast_track_max_per_frame: 16,
             slow_track_max_per_frame: 8,
             enable_dual_track: true,
+            worker_threads: 2,
         }
     }
 }

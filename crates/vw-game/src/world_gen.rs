@@ -266,6 +266,13 @@ fn dual_track_generate(
 
     let batch_size = gen_config.worker_batch_columns.max(1) as usize;
 
+    // 创建专用 rayon 线程池，限制并行度，避免抢光 CPU 导致主线程卡顿。
+    #[cfg(not(target_arch = "wasm32"))]
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(gen_config.worker_threads.max(1))
+        .build()
+        .unwrap();
+
     // 按 batch 处理：每批并行生成地形 → 串行 meshing → 发送。
     // 避免一次性生成全部 chunk 导致内存爆炸和主线程饿死。
     for columns_batch in columns.chunks(batch_size) {
@@ -273,23 +280,25 @@ fn dual_track_generate(
         #[cfg(not(target_arch = "wasm32"))]
         {
             use rayon::prelude::*;
-            let batch_chunks: Vec<Vec<(i32, i32, i32, Chunk)>> = columns_batch
-                .par_iter()
-                .map(|(cx, cz)| {
-                    let mut col = Vec::with_capacity(world_cy as usize);
-                    for &cy in &cy_range {
-                        let mut chunk = Chunk::new(*cx, cy, *cz);
-                        chunk.generate_terrain(
-                            world_type,
-                            max_terrain_height,
-                            world_height_blocks,
-                            noise_config,
-                        );
-                        col.push((*cx, cy, *cz, chunk));
-                    }
-                    col
-                })
-                .collect();
+            let batch_chunks: Vec<Vec<(i32, i32, i32, Chunk)>> = pool.install(|| {
+                columns_batch
+                    .par_iter()
+                    .map(|(cx, cz)| {
+                        let mut col = Vec::with_capacity(world_cy as usize);
+                        for &cy in &cy_range {
+                            let mut chunk = Chunk::new(*cx, cy, *cz);
+                            chunk.generate_terrain(
+                                world_type,
+                                max_terrain_height,
+                                world_height_blocks,
+                                noise_config,
+                            );
+                            col.push((*cx, cy, *cz, chunk));
+                        }
+                        col
+                    })
+                    .collect()
+            });
             for col in batch_chunks {
                 for (cx, cy, cz, chunk) in col {
                     grid.insert((cx, cy, cz), chunk);
@@ -316,20 +325,22 @@ fn dual_track_generate(
         #[cfg(not(target_arch = "wasm32"))]
         {
             use rayon::prelude::*;
-            let fast_results: Vec<Vec<(i32, i32, i32, ChunkState)>> = columns_batch
-                .par_iter()
-                .map(|(cx, cz)| {
-                    let mut col = Vec::with_capacity(world_cy as usize);
-                    for &cy in &cy_range {
-                        let chunk = grid.get(&(*cx, cy, *cz)).unwrap();
-                        let neighbors = build_neighbors_from_map(
-                            &grid, *cx, cy, *cz, world_cx, world_cy, world_cz,
-                        );
-                        col.push((*cx, cy, *cz, mesh_chunk_state_no_perf(chunk, neighbors)));
-                    }
-                    col
-                })
-                .collect();
+            let fast_results: Vec<Vec<(i32, i32, i32, ChunkState)>> = pool.install(|| {
+                columns_batch
+                    .par_iter()
+                    .map(|(cx, cz)| {
+                        let mut col = Vec::with_capacity(world_cy as usize);
+                        for &cy in &cy_range {
+                            let chunk = grid.get(&(*cx, cy, *cz)).unwrap();
+                            let neighbors = build_neighbors_from_map(
+                                &grid, *cx, cy, *cz, world_cx, world_cy, world_cz,
+                            );
+                            col.push((*cx, cy, *cz, mesh_chunk_state_no_perf(chunk, neighbors)));
+                        }
+                        col
+                    })
+                    .collect()
+            });
             for col in fast_results {
                 for (cx, cy, cz, cs) in col {
                     pending_send.push(cs);
