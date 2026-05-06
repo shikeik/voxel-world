@@ -515,7 +515,7 @@ fn world_tab(
         if ui.checkbox(&mut dynamic_enabled, "").changed() {
             is_dynamic = dynamic_enabled;
             game_state.config.world_gen.is_dynamic = is_dynamic;
-            // 只切换模式，load_diameter_chunks 保持用户当前值（开局自动读到默认值）
+            // 只切换模式，load_radius_chunks 保持用户当前值（开局自动读到默认值）
         }
         ui.label(
             egui::RichText::new(if is_dynamic { " 无限世界" } else { " 固定世界" })
@@ -606,9 +606,9 @@ fn world_tab(
     ui.label(egui::RichText::new("加载范围:").color(egui::Color32::WHITE));
     if is_dynamic {
         ui.horizontal(|ui| {
-            ui.label("加载直径:");
+            ui.label("加载半径:");
             ui.add(
-                egui::Slider::new(&mut game_state.config.world_gen.load_diameter_chunks, 4..=64)
+                egui::Slider::new(&mut game_state.config.world_gen.load_radius_chunks, 0..=32)
                     .step_by(1.0)
                     .text("chunks"),
             );

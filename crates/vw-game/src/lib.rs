@@ -138,10 +138,10 @@ pub struct WorldGenConfig {
     /// 是否开启动态无限世界（XZ 无限延伸，按需加载/卸载）。
     /// false = 固定世界（开局全量生成，XZ 有限）。
     pub is_dynamic: bool,
-    /// 动态加载直径（单位：chunks）。仅在 `is_dynamic = true` 时有效。
-    /// XZ 平面与 Y 方向使用相同直径，形成正圆柱加载范围。
-    pub load_diameter_chunks: i32,
-    /// 卸载缓冲（单位：chunks）。卸载直径 = 加载直径 + 缓冲。
+    /// 动态加载半径（单位：chunks）。仅在 `is_dynamic = true` 时有效。
+    /// XZ 平面与 Y 方向使用相同半径，形成正圆柱加载范围。
+    pub load_radius_chunks: i32,
+    /// 卸载缓冲（单位：chunks）。卸载半径 = 加载半径 + 缓冲。
     /// 避免玩家小幅移动时频繁加载/卸载。仅在 `is_dynamic = true` 时有效。
     pub unload_buffer_chunks: i32,
 }
@@ -158,7 +158,7 @@ impl Default for WorldGenConfig {
             enable_dual_track: true,
             worker_threads: 4,
             is_dynamic: false,
-            load_diameter_chunks: 4,
+            load_radius_chunks: 4,
             unload_buffer_chunks: 8,
         }
     }
@@ -280,7 +280,7 @@ impl GameConfig {
             max_terrain_height: 512,
             world_gen: WorldGenConfig {
                 is_dynamic: false,
-                load_diameter_chunks: 16,
+                load_radius_chunks: 8,
                 unload_buffer_chunks: 8,
                 worker_batch_chunks: 16,
                 fast_track_max_per_frame: 16,
@@ -522,7 +522,7 @@ impl GameState {
         if !self.config.world_gen.is_dynamic {
             return (Vec::new(), Vec::new());
         }
-        let load_diameter = self.config.world_gen.load_diameter_chunks;
+        let load_radius = self.config.world_gen.load_radius_chunks;
 
         // 玩家跨 region 边界时才触发（region 级判定）
         let player_region = (prx, pry, prz);
@@ -531,14 +531,14 @@ impl GameState {
         }
         self.player_last_region = player_region;
 
-        // 直径 → chunk 半长（向下取整）
-        let xz_half = (load_diameter - 1) / 2;
-        let y_half = (load_diameter - 1) / 2;
+        // 加载半径（region 单位，向上取整）
+        let xz_half = (load_radius + region_size - 1) / region_size;
+        let y_half = (load_radius + region_size - 1) / region_size;
 
-        // 卸载直径 = 加载直径 + 缓冲
-        let unload_diameter = load_diameter + self.config.world_gen.unload_buffer_chunks;
-        let unload_xz_half = (unload_diameter - 1) / 2;
-        let unload_y_half = (unload_diameter - 1) / 2;
+        // 卸载半径 = 加载半径 + 缓冲
+        let unload_radius = load_radius + self.config.world_gen.unload_buffer_chunks;
+        let unload_xz_half = (unload_radius + region_size - 1) / region_size;
+        let unload_y_half = (unload_radius + region_size - 1) / region_size;
 
         // world_cy（chunk 单位），用于 Y 截断
         let world_cy_chunks = self.config.world_height_blocks.div_euclid(CHUNK_SIZE as i32);
