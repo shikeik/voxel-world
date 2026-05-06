@@ -175,7 +175,9 @@ pub struct App {
     video_modes: Vec<(u32, u32, u32)>,
     // FPS 显示历史（每 0.5s 一条，与 HUD 同步）
     fps_display_history: Vec<usize>,
-    /// 帧时间诊断（每 60 帧输出一次各阶段平均耗时）。
+    /// 帧时间诊断开关。
+    frame_diag_enabled: bool,
+    /// 帧时间诊断累加器。
     #[allow(dead_code)]
     frame_diag: FrameDiagnostics,
     /// 世界重生成完成日志是否已打印（防刷屏）。
@@ -298,6 +300,7 @@ impl App {
             video_modes: Vec::new(),
             fps_display_history: Vec::with_capacity(120),
             extreme_mode: false,
+            frame_diag_enabled: true,
             frame_diag: FrameDiagnostics::new(),
             world_regen_logged: false,
             memory_mb: 0,
@@ -993,22 +996,24 @@ impl App {
         let t_apply = t0.elapsed().as_secs_f32() * 1000.0;
 
         // 9. 累加诊断数据并定期报告
-        let t_total = frame_start.elapsed().as_secs_f32() * 1000.0;
-        let diag = &mut self.frame_diag;
-        diag.sample_count += 1;
-        diag.update_acc += t_update;
-        diag.rebuild_acc += t_rebuild;
-        diag.upload_acc += t_upload;
-        diag.begin_render_acc += t_begin;
-        diag.gizmos_acc += t_gizmos;
-        diag.render_world_acc += t_world;
-        diag.egui_acc += t_egui;
-        diag.submit_acc += t_submit;
-        diag.apply_changes_acc += t_apply;
-        diag.total_acc += t_total;
-        if diag.sample_count >= 60 {
-            diag.report();
-            diag.reset();
+        if self.frame_diag_enabled {
+            let t_total = frame_start.elapsed().as_secs_f32() * 1000.0;
+            let diag = &mut self.frame_diag;
+            diag.sample_count += 1;
+            diag.update_acc += t_update;
+            diag.rebuild_acc += t_rebuild;
+            diag.upload_acc += t_upload;
+            diag.begin_render_acc += t_begin;
+            diag.gizmos_acc += t_gizmos;
+            diag.render_world_acc += t_world;
+            diag.egui_acc += t_egui;
+            diag.submit_acc += t_submit;
+            diag.apply_changes_acc += t_apply;
+            diag.total_acc += t_total;
+            if diag.sample_count >= 60 {
+                diag.report();
+                diag.reset();
+            }
         }
 
         // 帧率限制已移至 event loop（WaitUntil），此处不再做 spin_loop/sleep
