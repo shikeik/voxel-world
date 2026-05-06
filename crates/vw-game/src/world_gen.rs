@@ -7,6 +7,20 @@ use vw_mesh::{greedy_mesh_with_neighbors, Neighbors};
 
 use crate::{ChunkState, ColumnOrder, WorldGenConfig};
 
+// 平台特定：后台线程优先级设置
+#[cfg(windows)]
+extern "system" {
+    fn GetCurrentThread() -> *mut std::ffi::c_void;
+    fn SetThreadPriority(hThread: *mut std::ffi::c_void, nPriority: i32) -> i32;
+}
+#[cfg(windows)]
+const THREAD_PRIORITY_BELOW_NORMAL: i32 = -1;
+
+#[cfg(unix)]
+extern "C" {
+    fn nice(inc: i32) -> i32;
+}
+
 // ------------------------------------------------------------------
 // 世界生成器
 // ------------------------------------------------------------------
@@ -113,6 +127,16 @@ impl WorldGenerator {
             self.receiver = Some(rx);
 
             std::thread::spawn(move || {
+                // 降低后台线程优先级，避免与主线程抢 CPU 导致顿帧
+                #[cfg(windows)]
+                unsafe {
+                    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+                }
+                #[cfg(unix)]
+                unsafe {
+                    let _ = nice(10);
+                }
+
                 if gen_config.enable_dual_track {
                     dual_track_generate(
                         world_cx,
@@ -392,6 +416,9 @@ fn dual_track_generate(
                 return;
             }
         }
+
+        // 每批处理完后让出时间片，给主线程喘息机会
+        std::thread::sleep(std::time::Duration::from_millis(1));
     }
 
     // 发送完成信号
