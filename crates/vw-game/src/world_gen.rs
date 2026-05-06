@@ -261,19 +261,44 @@ fn dual_track_generate(
     // 3. 地形数据存储 + 已 meshing 的坐标记录
     let mut grid: HashMap<(i32, i32, i32), Chunk> = HashMap::new();
     let mut pending_send: Vec<ChunkState> = Vec::new();
-    let mut columns_since_send = 0usize;
     // 已慢轨 meshing 的坐标集合（避免同一 chunk 被多个邻居重复触发慢轨）
     let mut slow_tracked: std::collections::HashSet<(i32, i32, i32)> = std::collections::HashSet::new();
 
-    // 阶段1：并行生成所有柱的地形数据（Simplex噪声是纯计算，无共享状态，最耗时）。
-    // meshing阶段仍串行，因为slow_tracked/pending_send是顺序相关的。
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        use rayon::prelude::*;
-        let column_chunks: Vec<Vec<(i32, i32, i32, Chunk)>> = columns
-            .par_iter()
-            .map(|(cx, cz)| {
-                let mut col = Vec::with_capacity(world_cy as usize);
+    let batch_size = gen_config.worker_batch_columns.max(1) as usize;
+
+    // 按 batch 处理：每批并行生成地形 → 串行 meshing → 发送。
+    // 避免一次性生成全部 chunk 导致内存爆炸和主线程饿死。
+    for columns_batch in columns.chunks(batch_size) {
+        // 阶段1：并行生成当前 batch 的所有柱（Simplex 噪声纯计算，无共享状态）。
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            use rayon::prelude::*;
+            let batch_chunks: Vec<Vec<(i32, i32, i32, Chunk)>> = columns_batch
+                .par_iter()
+                .map(|(cx, cz)| {
+                    let mut col = Vec::with_capacity(world_cy as usize);
+                    for &cy in &cy_range {
+                        let mut chunk = Chunk::new(*cx, cy, *cz);
+                        chunk.generate_terrain(
+                            world_type,
+                            max_terrain_height,
+                            world_height_blocks,
+                            noise_config,
+                        );
+                        col.push((*cx, cy, *cz, chunk));
+                    }
+                    col
+                })
+                .collect();
+            for col in batch_chunks {
+                for (cx, cy, cz, chunk) in col {
+                    grid.insert((cx, cy, cz), chunk);
+                }
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            for (cx, cz) in columns_batch {
                 for &cy in &cy_range {
                     let mut chunk = Chunk::new(*cx, cy, *cz);
                     chunk.generate_terrain(
@@ -282,83 +307,55 @@ fn dual_track_generate(
                         world_height_blocks,
                         noise_config,
                     );
-                    col.push((*cx, cy, *cz, chunk));
+                    grid.insert((*cx, *cy, *cz), chunk);
                 }
-                col
-            })
-            .collect();
-        for col in column_chunks {
-            for (cx, cy, cz, chunk) in col {
-                grid.insert((cx, cy, cz), chunk);
             }
-        }
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        for (cx, cz) in &columns {
-            for &cy in &cy_range {
-                let mut chunk = Chunk::new(*cx, cy, *cz);
-                chunk.generate_terrain(
-                    world_type,
-                    max_terrain_height,
-                    world_height_blocks,
-                    noise_config,
-                );
-                grid.insert((*cx, *cy, *cz), chunk);
-            }
-        }
-    }
-
-    // 阶段2：串行 meshing（快轨 + 慢轨 + 分批发送）。
-    for (cx, cz) in columns {
-        // 3a. 快轨 meshing（新柱自身）
-        for &cy in &cy_range {
-            let chunk = grid.get(&(cx, cy, cz)).unwrap();
-            let neighbors =
-                build_neighbors_from_map(&grid, cx, cy, cz, world_cx, world_cy, world_cz);
-            pending_send.push(mesh_chunk_state_no_perf(chunk, neighbors));
-            // 新柱自身的快轨也算作已 meshing，后续邻居不再对其慢轨
-            slow_tracked.insert((cx, cy, cz));
         }
 
-        // 3c. 慢轨 meshing（已存在的 x/z 邻居柱，因为新柱填补了它们缺失的面）
-        for (nx, nz) in [(cx + 1, cz), (cx - 1, cz), (cx, cz + 1), (cx, cz - 1)] {
-            if nx < 0 || nx >= world_cx || nz < 0 || nz >= world_cz {
-                continue;
-            }
-            // 邻居柱是否已完全生成？
-            let neighbor_complete = cy_range.iter().all(|&cy| grid.contains_key(&(nx, cy, nz)));
-            if !neighbor_complete {
-                continue;
-            }
+        // 阶段2：串行 meshing 当前 batch（快轨 + 慢轨）。
+        for &(cx, cz) in columns_batch {
+            // 快轨 meshing（新柱自身）
             for &cy in &cy_range {
-                let key = (nx, cy, nz);
-                // 已慢轨过则跳过，避免重复
-                if slow_tracked.contains(&key) {
+                let chunk = grid.get(&(cx, cy, cz)).unwrap();
+                let neighbors =
+                    build_neighbors_from_map(&grid, cx, cy, cz, world_cx, world_cy, world_cz);
+                pending_send.push(mesh_chunk_state_no_perf(chunk, neighbors));
+                slow_tracked.insert((cx, cy, cz));
+            }
+
+            // 慢轨 meshing（已存在的 x/z 邻居柱）
+            for (nx, nz) in [(cx + 1, cz), (cx - 1, cz), (cx, cz + 1), (cx, cz - 1)] {
+                if nx < 0 || nx >= world_cx || nz < 0 || nz >= world_cz {
                     continue;
                 }
-                let chunk = grid.get(&key).unwrap();
-                let neighbors =
-                    build_neighbors_from_map(&grid, nx, cy, nz, world_cx, world_cy, world_cz);
-                pending_send.push(mesh_chunk_state_no_perf(chunk, neighbors));
-                slow_tracked.insert(key);
+                let neighbor_complete = cy_range.iter().all(|&cy| grid.contains_key(&(nx, cy, nz)));
+                if !neighbor_complete {
+                    continue;
+                }
+                for &cy in &cy_range {
+                    let key = (nx, cy, nz);
+                    if slow_tracked.contains(&key) {
+                        continue;
+                    }
+                    let chunk = grid.get(&key).unwrap();
+                    let neighbors =
+                        build_neighbors_from_map(&grid, nx, cy, nz, world_cx, world_cy, world_cz);
+                    pending_send.push(mesh_chunk_state_no_perf(chunk, neighbors));
+                    slow_tracked.insert(key);
+                }
             }
         }
 
-        columns_since_send += 1;
-        if columns_since_send >= gen_config.worker_batch_columns {
+        // 发送当前 batch
+        if !pending_send.is_empty() {
             let batch = std::mem::take(&mut pending_send);
             if tx.send(Some(batch)).is_err() {
                 return;
             }
-            columns_since_send = 0;
         }
     }
 
-    // 发送剩余
-    if !pending_send.is_empty() {
-        let _ = tx.send(Some(pending_send));
-    }
+    // 发送完成信号
     let _ = tx.send(None);
 }
 

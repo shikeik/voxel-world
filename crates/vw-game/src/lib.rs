@@ -266,8 +266,8 @@ impl GameConfig {
             // Borderless 无边框全屏不受此影响；运行时从 Borderless/Windowed 切换为 Exclusive 也正常。
             window_mode: WindowMode::Borderless,
             region_size: 4,
-            world_cx: 128,
-            world_cz: 128,
+            world_cx: 64,
+            world_cz: 64,
             world_height_blocks: 512,
             max_terrain_height: 512,
             world_gen: WorldGenConfig::default(),
