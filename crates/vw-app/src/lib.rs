@@ -176,6 +176,7 @@ pub struct App {
     // FPS 显示历史（每 0.5s 一条，与 HUD 同步）
     fps_display_history: Vec<usize>,
     /// 帧时间诊断（每 60 帧输出一次各阶段平均耗时）。
+    #[allow(dead_code)]
     frame_diag: FrameDiagnostics,
     /// 世界重生成完成日志是否已打印（防刷屏）。
     world_regen_logged: bool,
@@ -200,6 +201,7 @@ struct FrameDiagnostics {
     total_acc: f32,
 }
 
+#[allow(dead_code)]
 impl FrameDiagnostics {
     fn new() -> Self {
         Self {
@@ -877,29 +879,29 @@ impl App {
     }
 
     fn render_frame(&mut self) {
-        let frame_start = web_time::Instant::now();
+        // let frame_start = web_time::Instant::now();
 
         // 1. 更新帧状态（时间、输入、动画、游戏逻辑、FPS）
         let t0 = web_time::Instant::now();
         let (_dt, _input) = self.update_frame_state();
-        let t_update = t0.elapsed().as_secs_f32() * 1000.0;
+        let _t_update = t0.elapsed().as_secs_f32() * 1000.0;
 
         // 2. 重建 dirty chunk mesh（方块修改后触发）
         let t0 = web_time::Instant::now();
         self.rebuild_dirty_chunk_meshes();
-        let t_rebuild = t0.elapsed().as_secs_f32() * 1000.0;
+        let _t_rebuild = t0.elapsed().as_secs_f32() * 1000.0;
 
         // 3. 区域合批上传（将 dirty region 的 chunk mesh 合并到 GPU）
         let t0 = web_time::Instant::now();
         self.upload_dirty_regions();
-        let t_upload = t0.elapsed().as_secs_f32() * 1000.0;
+        let _t_upload = t0.elapsed().as_secs_f32() * 1000.0;
 
         // 4. 准备渲染目标（Surface → TextureView → CommandEncoder）
         let t0 = web_time::Instant::now();
         let Some((mut encoder, view, output)) = self.begin_render_frame() else {
             return;
         };
-        let t_begin = t0.elapsed().as_secs_f32() * 1000.0;
+        let _t_begin = t0.elapsed().as_secs_f32() * 1000.0;
 
         // 4. 渲染 Gizmos 演示场景（含太阳）
         let t0 = web_time::Instant::now();
@@ -936,7 +938,7 @@ impl App {
                 }
             }
         }
-        let t_gizmos = t0.elapsed().as_secs_f32() * 1000.0;
+        let _t_gizmos = t0.elapsed().as_secs_f32() * 1000.0;
 
         // 5. 渲染世界（阴影 + 主渲染）
         let t0 = web_time::Instant::now();
@@ -944,7 +946,7 @@ impl App {
         if enable_world {
             self.render_world_scene(&mut encoder, &view);
         }
-        let t_world = t0.elapsed().as_secs_f32() * 1000.0;
+        let _t_world = t0.elapsed().as_secs_f32() * 1000.0;
 
         // 6. 渲染 egui UI，收集 world_type_change（可通过诊断开关关闭）
         let t0 = web_time::Instant::now();
@@ -954,36 +956,36 @@ impl App {
         } else {
             None
         };
-        let t_egui = t0.elapsed().as_secs_f32() * 1000.0;
+        let _t_egui = t0.elapsed().as_secs_f32() * 1000.0;
 
         // 7. 提交命令队列并显示到屏幕
         let t0 = web_time::Instant::now();
         self.submit_frame(encoder, output);
-        let t_submit = t0.elapsed().as_secs_f32() * 1000.0;
+        let _t_submit = t0.elapsed().as_secs_f32() * 1000.0;
 
         // 8. 应用待处理的状态变更（世界类型、增量生成、光标、窗口模式）
         let t0 = web_time::Instant::now();
         self.apply_pending_changes(world_type_change);
-        let t_apply = t0.elapsed().as_secs_f32() * 1000.0;
+        let _t_apply = t0.elapsed().as_secs_f32() * 1000.0;
 
-        // 9. 累加诊断数据并定期报告
-        let t_total = frame_start.elapsed().as_secs_f32() * 1000.0;
-        let diag = &mut self.frame_diag;
-        diag.sample_count += 1;
-        diag.update_acc += t_update;
-        diag.rebuild_acc += t_rebuild;
-        diag.upload_acc += t_upload;
-        diag.begin_render_acc += t_begin;
-        diag.gizmos_acc += t_gizmos;
-        diag.render_world_acc += t_world;
-        diag.egui_acc += t_egui;
-        diag.submit_acc += t_submit;
-        diag.apply_changes_acc += t_apply;
-        diag.total_acc += t_total;
-        if diag.sample_count >= 60 {
-            diag.report();
-            diag.reset();
-        }
+        // 9. 累加诊断数据并定期报告（已禁用，减少日志噪音）
+        // let t_total = frame_start.elapsed().as_secs_f32() * 1000.0;
+        // let diag = &mut self.frame_diag;
+        // diag.sample_count += 1;
+        // diag.update_acc += t_update;
+        // diag.rebuild_acc += t_rebuild;
+        // diag.upload_acc += t_upload;
+        // diag.begin_render_acc += t_begin;
+        // diag.gizmos_acc += t_gizmos;
+        // diag.render_world_acc += t_world;
+        // diag.egui_acc += t_egui;
+        // diag.submit_acc += t_submit;
+        // diag.apply_changes_acc += t_apply;
+        // diag.total_acc += t_total;
+        // if diag.sample_count >= 60 {
+        //     diag.report();
+        //     diag.reset();
+        // }
 
         // 帧率限制已移至 event loop（WaitUntil），此处不再做 spin_loop/sleep
     }
@@ -1049,11 +1051,15 @@ impl App {
         self.real_fps_frames += 1;
         self.real_fps_timer += dt;
         const FPS_UPDATE_INTERVAL: f32 = 1.0;
+        const FPS_HISTORY_MAX: usize = 360;
         if self.real_fps_timer >= FPS_UPDATE_INTERVAL {
             self.real_fps_display = (self.real_fps_frames as f32 / self.real_fps_timer) as usize;
             self.real_fps_frames = 0;
             self.real_fps_timer = 0.0;
             self.fps_display_history.push(self.real_fps_display);
+            if self.fps_display_history.len() > FPS_HISTORY_MAX {
+                self.fps_display_history.drain(..self.fps_display_history.len() - FPS_HISTORY_MAX);
+            }
         }
     }
 
@@ -1298,6 +1304,9 @@ impl App {
                     ui_diag,
                     self.extreme_mode,
                     self.memory_mb,
+                    self.loaded_chunk_keys.len(),
+                    self.dirty_regions.len(),
+                    self.fps_display_history.len(),
                 );
             }
         });
@@ -1414,11 +1423,29 @@ impl App {
         if let Some(new_world_type) = world_type_change {
             if let Some(game_state) = &mut self.game_state {
                 if let Some(renderer) = &mut self.renderer {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let mem_before = get_memory_mb();
                     game_state.start_regenerate(new_world_type);
                     renderer.clear_region_meshes();
                     self.dirty_regions.clear();
+                    self.dirty_regions.shrink_to_fit();
                     self.loaded_chunk_keys.clear();
+                    self.loaded_chunk_keys.shrink_to_fit();
                     self.world_regen_logged = false;
+                    #[cfg(not(target_arch = "wasm32"))]
+                    {
+                        let mem_after = get_memory_mb();
+                        log::info!(
+                            "[内存诊断] 重生成前后: {} MB → {} MB (差值 {} MB) | chunks={} pending={} regions={} loaded={} dirty={}",
+                            mem_before, mem_after,
+                            mem_after as i64 - mem_before as i64,
+                            game_state.chunks.len(),
+                            game_state.pending_chunks.len(),
+                            renderer.region_mesh_count(),
+                            self.loaded_chunk_keys.len(),
+                            self.dirty_regions.len(),
+                        );
+                    }
                 }
             }
         }
@@ -1500,7 +1527,24 @@ impl App {
             && game_state.spawn_point_set
             && !self.world_regen_logged
         {
-            log::info!("世界重生成完成");
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let mem = get_memory_mb();
+                log::info!(
+                    "世界重生成完成 | 内存={} MB | chunks={}/{} pending={} regions={} loaded={} dirty={}",
+                    mem,
+                    game_state.chunks.len(),
+                    game_state.chunks.capacity(),
+                    game_state.pending_chunks.len(),
+                    self.renderer.as_ref().map_or(0, |r| r.region_mesh_count()),
+                    self.loaded_chunk_keys.len(),
+                    self.dirty_regions.len(),
+                );
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                log::info!("世界重生成完成");
+            }
             self.world_regen_logged = true;
         }
     }
@@ -1577,6 +1621,9 @@ fn draw_ui(
     ui_diag: vw_render_wgpu::UiDiagnostics,
     extreme_mode: bool,
     memory_mb: u64,
+    loaded_chunks: usize,
+    dirty_regions: usize,
+    fps_history_len: usize,
 ) -> Option<WorldType> {
     let mut world_type_change = None;
 
@@ -1775,9 +1822,29 @@ fn draw_ui(
                             );
                             ui.label(
                                 egui::RichText::new(format!(
-                                    "Chunks: {}/{}",
+                                    "Chunks: {}/{} (cap={})",
                                     perf.non_empty_chunks,
-                                    game_state.chunks.len()
+                                    game_state.chunks.len(),
+                                    game_state.chunks.capacity()
+                                ))
+                                .color(egui::Color32::WHITE)
+                                .size(DEFAULT_HUD_FONT_SIZE),
+                            );
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "Regions: {} | Loaded: {} | Dirty: {}",
+                                    renderer.region_mesh_count(),
+                                    loaded_chunks,
+                                    dirty_regions,
+                                ))
+                                .color(egui::Color32::WHITE)
+                                .size(DEFAULT_HUD_FONT_SIZE),
+                            );
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "Pending: {} | FPS hist: {}",
+                                    game_state.pending_chunks.len(),
+                                    fps_history_len,
                                 ))
                                 .color(egui::Color32::WHITE)
                                 .size(DEFAULT_HUD_FONT_SIZE),

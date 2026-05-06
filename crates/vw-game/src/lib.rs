@@ -148,7 +148,7 @@ impl Default for WorldGenConfig {
             origin_z: 0,
             column_order: ColumnOrder::Radial,
             top_to_bottom: true,
-            worker_batch_columns: 4,
+            worker_batch_columns: 16,
             fast_track_max_per_frame: 16,
             slow_track_max_per_frame: 8,
             enable_dual_track: true,
@@ -460,9 +460,13 @@ impl GameState {
     pub fn start_regenerate(&mut self, world_type: WorldType) {
         self.world_type = world_type;
         self.chunks.clear();
+        self.chunks.shrink_to_fit();
         self.dirty_chunks.clear();
+        self.dirty_chunks.shrink_to_fit();
         self.region_index.clear();
+        self.region_index.shrink_to_fit();
         self.pending_chunks.clear();
+        self.pending_chunks.shrink_to_fit();
         self.spawn_point_set = false;
         self.world_gen.start_generate(world_type, &self.config);
     }

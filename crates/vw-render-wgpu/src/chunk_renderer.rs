@@ -112,5 +112,6 @@ impl WgpuRenderer {
     /// 清空所有区域 mesh。
     pub fn clear_region_meshes(&mut self) {
         self.region_meshes.clear();
+        self.region_meshes.shrink_to_fit();
     }
 }

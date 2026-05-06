@@ -102,7 +102,7 @@ pub fn settings_contents(
             SettingsTab::Game => game_tab(ui, game_state, world_type_change),
             SettingsTab::Display => display_tab(ui, game_state, renderer, video_modes),
             SettingsTab::Performance => performance_tab(ui, game_state, renderer),
-            SettingsTab::World => world_tab(ui, game_state, renderer),
+            SettingsTab::World => world_tab(ui, game_state, renderer, world_type_change),
             SettingsTab::Help => help_tab(ui),
         }
         // 底部安全边距，避免最下方控件被裁切
@@ -474,7 +474,12 @@ fn performance_tab(ui: &mut egui::Ui, game_state: &mut GameState, _renderer: &mu
     }
 }
 
-fn world_tab(ui: &mut egui::Ui, game_state: &mut GameState, renderer: &mut WgpuRenderer) {
+fn world_tab(
+    ui: &mut egui::Ui,
+    game_state: &mut GameState,
+    _renderer: &mut WgpuRenderer,
+    world_type_change: &mut Option<WorldType>,
+) {
     ui.label(egui::RichText::new("世界尺寸:").color(egui::Color32::WHITE));
     ui.horizontal(|ui| {
         ui.label("X 方向区块:");
@@ -590,8 +595,7 @@ fn world_tab(ui: &mut egui::Ui, game_state: &mut GameState, renderer: &mut WgpuR
 
     ui.add_space(8.0);
     if ui.button("应用并重生成").clicked() {
-        game_state.start_regenerate(game_state.world_type);
-        renderer.clear_region_meshes();
+        *world_type_change = Some(game_state.world_type);
     }
 }
 

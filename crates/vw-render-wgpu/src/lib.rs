@@ -1025,6 +1025,11 @@ impl WgpuRenderer {
         &mut self.gizmos
     }
 
+    /// 当前已上传的 region mesh 数量。
+    pub fn region_mesh_count(&self) -> usize {
+        self.region_meshes.len()
+    }
+
     fn build_view_proj_matrix(&self, camera: &Camera) -> [[f32; 4]; 4] {
         let (view, proj) = self.build_view_and_proj(camera);
         (proj * view).to_cols_array_2d()
