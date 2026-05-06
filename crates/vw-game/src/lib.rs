@@ -465,14 +465,20 @@ impl GameState {
     /// 开始异步地形重生成。后台线程生成地形数据 + meshing，主线程分帧上传。
     pub fn start_regenerate(&mut self, world_type: WorldType) {
         self.world_type = world_type;
-        self.chunks.clear();
-        self.chunks.shrink_to_fit();
-        self.dirty_chunks.clear();
-        self.dirty_chunks.shrink_to_fit();
-        self.region_index.clear();
-        self.region_index.shrink_to_fit();
-        self.pending_chunks.clear();
-        self.pending_chunks.shrink_to_fit();
+
+        // 预计算容量，直接重建容器（旧容器被 drop 释放内存，新容器预分配避免 rehash）
+        let world_cy = self.config.world_height_blocks / CHUNK_SIZE as i32;
+        let total_chunks = (self.config.world_cx * world_cy * self.config.world_cz) as usize;
+        let rs = self.config.region_size as i32;
+        let region_count_x = (self.config.world_cx + rs - 1).div_euclid(rs);
+        let region_count_z = (self.config.world_cz + rs - 1).div_euclid(rs);
+        let total_regions = (region_count_x * region_count_z) as usize;
+
+        self.chunks = HashMap::with_capacity(total_chunks);
+        self.dirty_chunks = HashSet::new();
+        self.region_index = HashMap::with_capacity(total_regions);
+        self.pending_chunks = VecDeque::new();
+
         self.spawn_point_set = false;
         // first_spawn_done 不重置：开局传送只做一次，后续重生成不传送玩家
         self.world_gen.start_generate(world_type, &self.config);

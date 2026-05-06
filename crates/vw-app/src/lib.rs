@@ -167,6 +167,8 @@ pub struct App {
     dirty_regions: std::collections::HashSet<(i32, i32)>,
     // 已加载到 game_state.chunks 中的 chunk 坐标集合，用于 O(1) 存在性判断。
     loaded_chunk_keys: std::collections::HashSet<(i32, i32, i32)>,
+    // 每个 region 还有多少 chunk 在 pending_chunks 队列中未消费（region 稳定后才 upload）。
+    pending_region_count: std::collections::HashMap<(i32, i32), usize>,
     // UI 安全边距（物理像素，[left, top, right, bottom]）
     safe_insets: [f32; 4],
     #[cfg(target_os = "android")]
@@ -294,6 +296,7 @@ impl App {
             android_app: None,
             dirty_regions: std::collections::HashSet::new(),
             loaded_chunk_keys: std::collections::HashSet::new(),
+            pending_region_count: std::collections::HashMap::new(),
             safe_insets: [0.0; 4],
             #[cfg(target_os = "android")]
             safe_insets_inited: false,
@@ -874,6 +877,12 @@ impl App {
         let mut player_in_dirty_region = false;
 
         for (rx, rz) in &dirty {
+            // 若该 region 还有 chunk 在 pending 队列中未消费，说明 region 还会变化，先不上传
+            if self.pending_region_count.get(&(*rx, *rz)).copied().unwrap_or(0) > 0 {
+                self.dirty_regions.insert((*rx, *rz));
+                continue;
+            }
+
             let mut meshes = Vec::new();
             // 通过 region_index 直接获取该 region 的 chunk 坐标列表
             if let Some(chunk_keys) = game_state.region_index.get(&(*rx, *rz)) {
@@ -1460,6 +1469,7 @@ impl App {
                     self.dirty_regions.shrink_to_fit();
                     self.loaded_chunk_keys.clear();
                     self.loaded_chunk_keys.shrink_to_fit();
+                    self.pending_region_count.clear();
                     self.world_regen_logged = false;
                     #[cfg(not(target_arch = "wasm32"))]
                     {
@@ -1496,10 +1506,18 @@ impl App {
             return;
         };
 
+        let region_size = game_state.config.region_size as i32;
+
         // 1. 从后台拉取 batch 到 pending 队列
         game_state.world_gen.poll();
         let poll_batch = game_state.world_gen.take_batch(1024);
         if !poll_batch.is_empty() {
+            // 按 region 统计 pending chunk 数量（用于 upload_dirty_regions 判断 region 是否稳定）
+            for cs in &poll_batch {
+                let rx = cs.chunk.cx.div_euclid(region_size);
+                let rz = cs.chunk.cz.div_euclid(region_size);
+                *self.pending_region_count.entry((rx, rz)).or_insert(0) += 1;
+            }
             game_state.pending_chunks.extend(poll_batch);
         }
 
@@ -1508,7 +1526,6 @@ impl App {
         let slow_limit = game_state.config.world_gen.slow_track_max_per_frame;
         let mut fast_done = 0usize;
         let mut slow_done = 0usize;
-        let region_size = game_state.config.region_size as i32;
 
         while let Some(cs) = game_state.pending_chunks.front() {
             let key = (cs.chunk.cx, cs.chunk.cy, cs.chunk.cz);
@@ -1543,6 +1560,14 @@ impl App {
             let rx = key.0.div_euclid(region_size);
             let rz = key.2.div_euclid(region_size);
             self.dirty_regions.insert((rx, rz));
+
+            // 减少该 region 的 pending 计数，归零时移除
+            if let Some(count) = self.pending_region_count.get_mut(&(rx, rz)) {
+                *count -= 1;
+                if *count == 0 {
+                    self.pending_region_count.remove(&(rx, rz));
+                }
+            }
         }
 
         // 3. 开局传送（仅第一次）
