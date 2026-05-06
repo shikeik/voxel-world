@@ -781,17 +781,21 @@ impl App {
         }
     }
 
-    /// 打印 FPS 历史记录（程序退出前调用，每 0.5s 一条，与 HUD 同步）。
+    /// 打印 FPS 历史记录（程序退出前调用，每 1s 一条，与 HUD 同步）。
     fn print_fps_stats(&self) {
         if self.fps_display_history.is_empty() {
             return;
         }
-        log::info!("========== FPS 历史 (每 1s 一条，共 {} 条) ==========", self.fps_display_history.len());
-        for (i, &fps) in self.fps_display_history.iter().enumerate() {
-            let sec = i as f32 * 1.0;
-            log::info!("  [{:>6.1}s] {} FPS", sec, fps);
+        log::info!("[BEGIN] FPS 历史 (共 {} 条)", self.fps_display_history.len());
+        for chunk in self.fps_display_history.chunks(10) {
+            let line = chunk
+                .iter()
+                .map(|&fps| format!("{:>3}", fps))
+                .collect::<Vec<_>>()
+                .join(" ");
+            log::info!("  {}", line);
         }
-        log::info!("=====================================================");
+        log::info!("[END]");
     }
 
     /// 计算 Billboard 朝向：让面片始终面向 `camera_pos`。
