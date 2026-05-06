@@ -260,7 +260,11 @@ impl GameConfig {
             fog_near: 5000.0,
             fog_far: 10000.0,
             shadow_half_size: 500.0,
-            window_mode: WindowMode::Exclusive,
+            // ⚠️ 绝对不能开局就使用 Exclusive 独占全屏！
+            // 在 RTX 3050 Laptop + Vulkan 环境下，若 surface 在窗口创建时就是 Exclusive，
+            // 会导致 wgpu present 效率暴跌（即使后续切回 Windowed 再切 Exclusive 也无效）。
+            // Borderless 无边框全屏不受此影响；运行时从 Borderless/Windowed 切换为 Exclusive 也正常。
+            window_mode: WindowMode::Borderless,
             region_size: 4,
             world_cx: 64,
             world_cz: 64,
