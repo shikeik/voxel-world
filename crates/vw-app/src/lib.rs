@@ -179,6 +179,10 @@ pub struct App {
     frame_diag: FrameDiagnostics,
     /// 世界重生成完成日志是否已打印（防刷屏）。
     world_regen_logged: bool,
+    /// 当前进程内存占用（MB），每 1s 刷新一次。
+    memory_mb: u64,
+    /// 内存刷新计时器。
+    memory_refresh_timer: f32,
 }
 
 /// 帧时间诊断累加器。
@@ -294,6 +298,8 @@ impl App {
             extreme_mode: false,
             frame_diag: FrameDiagnostics::new(),
             world_regen_logged: false,
+            memory_mb: 0,
+            memory_refresh_timer: 0.0,
         }
     }
 
@@ -1009,6 +1015,16 @@ impl App {
             game_state.update(dt, &input);
             self.update_fps_counter(dt);
         }
+
+        // 每 1s 刷新一次内存占用
+        self.memory_refresh_timer += dt;
+        if self.memory_refresh_timer >= 1.0 {
+            self.memory_refresh_timer = 0.0;
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                self.memory_mb = get_memory_mb();
+            }
+        }
         // 窗口标题更新（在 &mut game_state 借用结束后）
         self.update_window_title();
 
@@ -1281,6 +1297,7 @@ impl App {
                     &video_modes,
                     ui_diag,
                     self.extreme_mode,
+                    self.memory_mb,
                 );
             }
         });
@@ -1559,6 +1576,7 @@ fn draw_ui(
     video_modes: &[(u32, u32, u32)],
     ui_diag: vw_render_wgpu::UiDiagnostics,
     extreme_mode: bool,
+    memory_mb: u64,
 ) -> Option<WorldType> {
     let mut world_type_change = None;
 
@@ -1748,6 +1766,12 @@ fn draw_ui(
                                 ))
                                 .color(egui::Color32::WHITE)
                                 .size(DEFAULT_HUD_FONT_SIZE),
+                            );
+                            #[cfg(not(target_arch = "wasm32"))]
+                            ui.label(
+                                egui::RichText::new(format!("内存: {} MB", memory_mb))
+                                    .color(egui::Color32::LIGHT_GREEN)
+                                    .size(DEFAULT_HUD_FONT_SIZE),
                             );
                             ui.label(
                                 egui::RichText::new(format!(
@@ -1943,4 +1967,18 @@ fn build_neighbors_for_states(
         chunks.get(&(cx, cy + 1, cz)).map(|c| &c.chunk),
         chunks.get(&(cx, cy - 1, cz)).map(|c| &c.chunk),
     ]
+}
+
+
+/// 获取当前进程内存占用（MB）。桌面端专用。
+#[cfg(not(target_arch = "wasm32"))]
+fn get_memory_mb() -> u64 {
+    use sysinfo::{get_current_pid, System};
+    let mut sys = System::new();
+    sys.refresh_all();
+    if let Some(process) = sys.process(get_current_pid().unwrap()) {
+        process.memory() / 1024 / 1024
+    } else {
+        0
+    }
 }
