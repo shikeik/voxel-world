@@ -175,6 +175,75 @@ pub struct App {
     video_modes: Vec<(u32, u32, u32)>,
     // FPS 显示历史（每 0.5s 一条，与 HUD 同步）
     fps_display_history: Vec<usize>,
+    /// 帧时间诊断（每 60 帧输出一次各阶段平均耗时）。
+    frame_diag: FrameDiagnostics,
+    /// 世界重生成完成日志是否已打印（防刷屏）。
+    world_regen_logged: bool,
+}
+
+/// 帧时间诊断累加器。
+struct FrameDiagnostics {
+    sample_count: usize,
+    update_acc: f32,
+    rebuild_acc: f32,
+    upload_acc: f32,
+    begin_render_acc: f32,
+    gizmos_acc: f32,
+    render_world_acc: f32,
+    egui_acc: f32,
+    submit_acc: f32,
+    apply_changes_acc: f32,
+    total_acc: f32,
+}
+
+impl FrameDiagnostics {
+    fn new() -> Self {
+        Self {
+            sample_count: 0,
+            update_acc: 0.0,
+            rebuild_acc: 0.0,
+            upload_acc: 0.0,
+            begin_render_acc: 0.0,
+            gizmos_acc: 0.0,
+            render_world_acc: 0.0,
+            egui_acc: 0.0,
+            submit_acc: 0.0,
+            apply_changes_acc: 0.0,
+            total_acc: 0.0,
+        }
+    }
+
+    fn reset(&mut self) {
+        self.sample_count = 0;
+        self.update_acc = 0.0;
+        self.rebuild_acc = 0.0;
+        self.upload_acc = 0.0;
+        self.begin_render_acc = 0.0;
+        self.gizmos_acc = 0.0;
+        self.render_world_acc = 0.0;
+        self.egui_acc = 0.0;
+        self.submit_acc = 0.0;
+        self.apply_changes_acc = 0.0;
+        self.total_acc = 0.0;
+    }
+
+    fn report(&self) {
+        let n = self.sample_count.max(1) as f32;
+        log::info!(
+            "[FrameDiag] avg over {} frames | total={:.2}ms | update={:.2} | rebuild={:.2} | upload={:.2} | begin={:.2} | gizmos={:.2} | world={:.2} | egui={:.2} | submit={:.2} | apply={:.2}",
+            self.sample_count,
+            self.total_acc / n,
+            self.update_acc / n,
+            self.rebuild_acc / n,
+            self.upload_acc / n,
+            self.begin_render_acc / n,
+            self.gizmos_acc / n,
+            self.render_world_acc / n,
+            self.egui_acc / n,
+            self.submit_acc / n,
+            self.apply_changes_acc / n,
+        );
+    }
 }
 
 impl Default for App {
@@ -223,6 +292,8 @@ impl App {
             video_modes: Vec::new(),
             fps_display_history: Vec::with_capacity(120),
             extreme_mode: false,
+            frame_diag: FrameDiagnostics::new(),
+            world_regen_logged: false,
         }
     }
 
@@ -800,23 +871,32 @@ impl App {
     }
 
     fn render_frame(&mut self) {
-        let _frame_start = web_time::Instant::now();
+        let frame_start = web_time::Instant::now();
 
         // 1. 更新帧状态（时间、输入、动画、游戏逻辑、FPS）
+        let t0 = web_time::Instant::now();
         let (_dt, _input) = self.update_frame_state();
+        let t_update = t0.elapsed().as_secs_f32() * 1000.0;
 
         // 2. 重建 dirty chunk mesh（方块修改后触发）
+        let t0 = web_time::Instant::now();
         self.rebuild_dirty_chunk_meshes();
+        let t_rebuild = t0.elapsed().as_secs_f32() * 1000.0;
 
         // 3. 区域合批上传（将 dirty region 的 chunk mesh 合并到 GPU）
+        let t0 = web_time::Instant::now();
         self.upload_dirty_regions();
+        let t_upload = t0.elapsed().as_secs_f32() * 1000.0;
 
         // 4. 准备渲染目标（Surface → TextureView → CommandEncoder）
+        let t0 = web_time::Instant::now();
         let Some((mut encoder, view, output)) = self.begin_render_frame() else {
             return;
         };
+        let t_begin = t0.elapsed().as_secs_f32() * 1000.0;
 
         // 4. 渲染 Gizmos 演示场景（含太阳）
+        let t0 = web_time::Instant::now();
         let enable_gizmos = self.renderer.as_ref().map_or(true, |r| r.diagnostics.enable_gizmos);
         if enable_gizmos {
             self.draw_gizmos_scene(&mut encoder);
@@ -850,26 +930,54 @@ impl App {
                 }
             }
         }
+        let t_gizmos = t0.elapsed().as_secs_f32() * 1000.0;
 
         // 5. 渲染世界（阴影 + 主渲染）
+        let t0 = web_time::Instant::now();
         let enable_world = self.renderer.as_ref().map_or(true, |r| r.diagnostics.enable_world_render);
         if enable_world {
             self.render_world_scene(&mut encoder, &view);
         }
+        let t_world = t0.elapsed().as_secs_f32() * 1000.0;
 
         // 6. 渲染 egui UI，收集 world_type_change（可通过诊断开关关闭）
+        let t0 = web_time::Instant::now();
         let enable_egui = self.renderer.as_ref().map_or(true, |r| r.diagnostics.enable_egui);
         let world_type_change = if enable_egui {
             self.render_egui_ui(&mut encoder, &view)
         } else {
             None
         };
+        let t_egui = t0.elapsed().as_secs_f32() * 1000.0;
 
         // 7. 提交命令队列并显示到屏幕
+        let t0 = web_time::Instant::now();
         self.submit_frame(encoder, output);
+        let t_submit = t0.elapsed().as_secs_f32() * 1000.0;
 
         // 8. 应用待处理的状态变更（世界类型、增量生成、光标、窗口模式）
+        let t0 = web_time::Instant::now();
         self.apply_pending_changes(world_type_change);
+        let t_apply = t0.elapsed().as_secs_f32() * 1000.0;
+
+        // 9. 累加诊断数据并定期报告
+        let t_total = frame_start.elapsed().as_secs_f32() * 1000.0;
+        let diag = &mut self.frame_diag;
+        diag.sample_count += 1;
+        diag.update_acc += t_update;
+        diag.rebuild_acc += t_rebuild;
+        diag.upload_acc += t_upload;
+        diag.begin_render_acc += t_begin;
+        diag.gizmos_acc += t_gizmos;
+        diag.render_world_acc += t_world;
+        diag.egui_acc += t_egui;
+        diag.submit_acc += t_submit;
+        diag.apply_changes_acc += t_apply;
+        diag.total_acc += t_total;
+        if diag.sample_count >= 60 {
+            diag.report();
+            diag.reset();
+        }
 
         // 帧率限制已移至 event loop（WaitUntil），此处不再做 spin_loop/sleep
     }
@@ -1172,6 +1280,7 @@ impl App {
                     self.safe_insets,
                     &video_modes,
                     ui_diag,
+                    self.extreme_mode,
                 );
             }
         });
@@ -1292,6 +1401,7 @@ impl App {
                     renderer.clear_region_meshes();
                     self.dirty_regions.clear();
                     self.loaded_chunk_keys.clear();
+                    self.world_regen_logged = false;
                 }
             }
         }
@@ -1371,8 +1481,10 @@ impl App {
         if game_state.pending_chunks.is_empty()
             && !game_state.world_gen.is_regenerating()
             && game_state.spawn_point_set
+            && !self.world_regen_logged
         {
             log::info!("世界重生成完成");
+            self.world_regen_logged = true;
         }
     }
 
@@ -1446,6 +1558,7 @@ fn draw_ui(
     _safe_insets: [f32; 4],
     video_modes: &[(u32, u32, u32)],
     ui_diag: vw_render_wgpu::UiDiagnostics,
+    extreme_mode: bool,
 ) -> Option<WorldType> {
     let mut world_type_change = None;
 
@@ -1526,7 +1639,7 @@ fn draw_ui(
         egui::Area::new("hud_area".into())
             .anchor(egui::Align2::LEFT_TOP, HUD_POS)
             .show(ctx, |ui| {
-                ui.set_min_width(240.0);
+                ui.set_min_width(340.0);
                 egui::Frame::dark_canvas(ui.style())
                     .fill(egui::Color32::from_rgba_premultiplied(0, 0, 0, 200))
                     .corner_radius(4.0)
@@ -1685,6 +1798,23 @@ fn draw_ui(
                                             .size(DEFAULT_HUD_FONT_SIZE),
                                     );
                                 }
+                            }
+
+                            // 完整配置参数显示（用于排查配置差异）
+                            if ui_diag.show_all_config {
+                                ui.separator();
+                                ui.label(
+                                    egui::RichText::new(format!("极限模式: {}", extreme_mode))
+                                        .color(egui::Color32::YELLOW)
+                                        .size(DEFAULT_HUD_FONT_SIZE),
+                                );
+                                let config_text = format!("{:#?}", game_state.config);
+                                ui.label(
+                                    egui::RichText::new(config_text)
+                                        .color(egui::Color32::LIGHT_GRAY)
+                                        .monospace()
+                                        .size(11.0),
+                                );
                             }
                         }
                     });

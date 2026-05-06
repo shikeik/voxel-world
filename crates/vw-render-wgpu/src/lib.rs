@@ -209,6 +209,8 @@ pub struct UiDiagnostics {
     pub enable_egui_render_pass: bool,
     /// 是否释放过期 texture（free_texture）。
     pub enable_egui_cleanup: bool,
+    /// HUD 上显示完整配置参数（用于排查配置差异）。
+    pub show_all_config: bool,
 }
 
 impl Default for UiDiagnostics {
@@ -229,6 +231,7 @@ impl Default for UiDiagnostics {
             enable_egui_gpu_upload: true,
             enable_egui_render_pass: true,
             enable_egui_cleanup: true,
+            show_all_config: true,
         }
     }
 }
