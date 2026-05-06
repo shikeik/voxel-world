@@ -478,11 +478,11 @@ fn world_tab(ui: &mut egui::Ui, game_state: &mut GameState, renderer: &mut WgpuR
     ui.label(egui::RichText::new("世界尺寸:").color(egui::Color32::WHITE));
     ui.horizontal(|ui| {
         ui.label("X 方向区块:");
-        ui.add(egui::Slider::new(&mut game_state.config.world_cx, 1..=64).text(""));
+        ui.add(egui::Slider::new(&mut game_state.config.world_cx, 1..=128).text(""));
     });
     ui.horizontal(|ui| {
         ui.label("Z 方向区块:");
-        ui.add(egui::Slider::new(&mut game_state.config.world_cz, 1..=64).text(""));
+        ui.add(egui::Slider::new(&mut game_state.config.world_cz, 1..=128).text(""));
     });
     ui.horizontal(|ui| {
         ui.label("高度:");
