@@ -505,7 +505,37 @@ fn world_tab(
     _renderer: &mut WgpuRenderer,
     world_type_change: &mut Option<WorldType>,
 ) {
-    let is_dynamic = game_state.config.world_gen.load_diameter_chunks > 0;
+    let mut is_dynamic = game_state.config.world_gen.is_dynamic;
+
+    // ---- 固定 / 无限 模式切换 ----
+    ui.horizontal(|ui| {
+        ui.label(egui::RichText::new("世界模式:").color(egui::Color32::WHITE));
+        ui.add_space(8.0);
+        let mut dynamic_enabled = is_dynamic;
+        if ui.checkbox(&mut dynamic_enabled, "").changed() {
+            is_dynamic = dynamic_enabled;
+            game_state.config.world_gen.is_dynamic = is_dynamic;
+            // 切到无限模式时赋予默认直径；切回固定时清零
+            game_state.config.world_gen.load_diameter_chunks = if is_dynamic { 16 } else { 0 };
+        }
+        ui.label(
+            egui::RichText::new(if is_dynamic { " 无限世界" } else { " 固定世界" })
+                .color(if is_dynamic { egui::Color32::LIGHT_GREEN } else { egui::Color32::LIGHT_BLUE })
+                .size(14.0),
+        );
+    });
+    ui.label(
+        egui::RichText::new(if is_dynamic {
+            "XZ 方向无限延伸，玩家移动时按需加载/卸载"
+        } else {
+            "开局生成全部区块，范围由 X/Z 尺寸决定"
+        })
+        .color(egui::Color32::GRAY)
+        .size(11.0),
+    );
+
+    ui.add_space(8.0);
+    ui.separator();
     ui.label(egui::RichText::new("世界尺寸:").color(egui::Color32::WHITE));
     if !is_dynamic {
         ui.horizontal(|ui| {
@@ -516,12 +546,6 @@ fn world_tab(
             ui.label("Z 方向区块:");
             ui.add(egui::Slider::new(&mut game_state.config.world_cz, 1..=128).text(""));
         });
-    } else {
-        ui.label(
-            egui::RichText::new("动态无限世界（XZ 无限延伸，由球形半径控制加载范围）")
-                .color(egui::Color32::GRAY)
-                .size(11.0),
-        );
     }
     ui.horizontal(|ui| {
         ui.label("高度:");
@@ -547,15 +571,15 @@ fn world_tab(
     ui.add_space(8.0);
     ui.separator();
     ui.label(egui::RichText::new("加载范围:").color(egui::Color32::WHITE));
-    ui.horizontal(|ui| {
-        ui.label("加载直径:");
-        ui.add(
-            egui::Slider::new(&mut game_state.config.world_gen.load_diameter_chunks, 0..=64)
-                .step_by(1.0)
-                .text("chunks"),
-        );
-    });
     if is_dynamic {
+        ui.horizontal(|ui| {
+            ui.label("加载直径:");
+            ui.add(
+                egui::Slider::new(&mut game_state.config.world_gen.load_diameter_chunks, 4..=64)
+                    .step_by(1.0)
+                    .text("chunks"),
+            );
+        });
         ui.horizontal(|ui| {
             ui.label("卸载缓冲:");
             ui.add(
@@ -564,12 +588,13 @@ fn world_tab(
                     .text("chunks"),
             );
         });
+    } else {
+        ui.label(
+            egui::RichText::new("固定世界模式：加载范围由 X/Z 尺寸决定")
+                .color(egui::Color32::GRAY)
+                .size(11.0),
+        );
     }
-    ui.label(
-        egui::RichText::new("↑ 0 = 固定世界；>0 开启动态无限世界（正圆柱加载）")
-            .color(egui::Color32::GRAY)
-            .size(11.0),
-    );
 
     ui.add_space(8.0);
     ui.separator();

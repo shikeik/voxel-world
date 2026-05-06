@@ -135,11 +135,14 @@ pub struct WorldGenConfig {
     pub enable_dual_track: bool,
     /// 后台地形生成专用 rayon 线程数（1~4，避免抢光 CPU 导致主线程卡顿）。
     pub worker_threads: usize,
-    /// 动态加载直径（单位：chunks）。0 = 固定世界，>0 开启动态无限世界。
+    /// 是否开启动态无限世界（XZ 无限延伸，按需加载/卸载）。
+    /// false = 固定世界（开局全量生成，XZ 有限）。
+    pub is_dynamic: bool,
+    /// 动态加载直径（单位：chunks）。仅在 `is_dynamic = true` 时有效。
     /// XZ 平面与 Y 方向使用相同直径，形成正圆柱加载范围。
     pub load_diameter_chunks: i32,
     /// 卸载缓冲（单位：chunks）。卸载直径 = 加载直径 + 缓冲。
-    /// 避免玩家小幅移动时频繁加载/卸载。
+    /// 避免玩家小幅移动时频繁加载/卸载。仅在 `is_dynamic = true` 时有效。
     pub unload_buffer_chunks: i32,
 }
 
@@ -154,8 +157,7 @@ impl Default for WorldGenConfig {
             slow_track_max_per_frame: 4,
             enable_dual_track: true,
             worker_threads: 4,
-            // 默认 0 = 固定世界模式（开局全量生成）。
-            // >0 开启动态无限世界加载，推荐值 16 chunks 起步。
+            is_dynamic: false,
             load_diameter_chunks: 16,
             unload_buffer_chunks: 4,
         }
@@ -276,7 +278,11 @@ impl GameConfig {
             world_cz: 64,
             world_height_blocks: 512,
             max_terrain_height: 512,
-            world_gen: WorldGenConfig::default(),
+            world_gen: WorldGenConfig {
+                is_dynamic: true,
+                load_diameter_chunks: 32,
+                ..WorldGenConfig::default()
+            },
             ..Default::default()
         }
     }
@@ -508,11 +514,11 @@ impl GameState {
         let pry = pcy.div_euclid(region_size);
         let prz = pcz.div_euclid(region_size);
 
-        // 未配置动态加载时，回退到固定世界
-        let load_diameter = self.config.world_gen.load_diameter_chunks;
-        if load_diameter <= 0 {
+        // 固定世界模式不执行动态加载/卸载
+        if !self.config.world_gen.is_dynamic {
             return (Vec::new(), Vec::new());
         }
+        let load_diameter = self.config.world_gen.load_diameter_chunks;
 
         // 玩家跨 region 边界时才触发（region 级判定）
         let player_region = (prx, pry, prz);

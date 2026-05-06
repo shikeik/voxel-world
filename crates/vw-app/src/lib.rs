@@ -3,7 +3,6 @@
 //! 被 vw-web（WebAssembly）、vw-client（桌面端）和 vw-android（Android）共用。
 //! 平台特定代码（入口、canvas 挂载）由调用方处理。
 
-use std::collections::HashMap;
 use std::sync::Arc;
 use vw_core::WorldType;
 use vw_game::{GameConfig, GameState, WindowMode};
@@ -328,10 +327,16 @@ impl App {
     }
 
     async fn init_async(&mut self, window: Arc<Window>, extreme: bool) {
-        let (config, world_type) = if extreme {
-            (vw_game::GameConfig::extreme_perf_test(), WorldType::Nature)
+        let config = if extreme {
+            vw_game::GameConfig::extreme_perf_test()
         } else {
-            (vw_game::GameConfig::default(), WorldType::Flat)
+            vw_game::GameConfig::default()
+        };
+        // 固定世界默认用 Flat（有限范围、层级清晰），动态无限世界默认用 Nature（噪声地形）
+        let world_type = if config.world_gen.is_dynamic {
+            WorldType::Nature
+        } else {
+            WorldType::Flat
         };
         let mut renderer = WgpuRenderer::new(
                 window.clone(),
@@ -347,32 +352,8 @@ impl App {
         let game_state = GameState::new_with_world_type(config, world_type);
         renderer.set_block_world_size(game_state.config.block_size);
 
-        // 将初始区块按区域合批上传到 GPU
-        let block_size = game_state.config.block_size;
-        let region_size = game_state.config.region_size as i32;
-        let mut region_groups: HashMap<(i32, i32, i32), Vec<(vw_render_api::MeshData, vw_render_api::Transform)>> = HashMap::new();
-        for chunk_state in game_state.chunks.values() {
-            let chunk = &chunk_state.chunk;
-            let Some(mesh) = &chunk_state.mesh else {
-                continue;
-            };
-            if mesh.indices.is_empty() {
-                continue;
-            }
-            let mesh_data = vw_render_api::mesh_to_data(mesh);
-            let transform = Self::chunk_transform(chunk.cx, chunk.cy, chunk.cz, block_size);
-            let rx = chunk.cx.div_euclid(region_size);
-            let ry = chunk.cy.div_euclid(region_size);
-            let rz = chunk.cz.div_euclid(region_size);
-            region_groups.entry((rx, ry, rz)).or_default().push((mesh_data, transform));
-        }
-        for ((rx, ry, rz), meshes) in region_groups {
-            renderer.upload_region_mesh(rx, ry, rz, &meshes);
-        }
-        for chunk_state in game_state.chunks.values() {
-            let c = &chunk_state.chunk;
-            self.loaded_chunk_keys.insert((c.cx, c.cy, c.cz));
-        }
+        // 注：初始 chunk 在后台线程异步生成，同步上传已废弃。
+        // chunk 的 GPU 上传由 consume_pending_chunks → dirty_regions → upload_dirty_regions 负责。
 
         let viewport_id = self.egui_ctx.viewport_id();
         let egui_winit = egui_winit::State::new(
@@ -1541,10 +1522,9 @@ impl App {
         };
 
         let region_size = game_state.config.region_size as i32;
-        let is_dynamic = game_state.config.world_gen.load_diameter_chunks > 0;
 
         // ---- 动态加载/卸载（无限世界模式） ----
-        if is_dynamic {
+        if game_state.config.world_gen.is_dynamic {
             let pos = game_state.camera_controller.position();
             let (to_generate, to_unload) = game_state.update_region_loading(pos);
 
@@ -1662,7 +1642,7 @@ impl App {
         }
 
         // 5. 完成日志（仅固定世界模式）
-        if !is_dynamic
+        if !game_state.config.world_gen.is_dynamic
             && game_state.pending_chunks.is_empty()
             && !game_state.world_gen.is_regenerating()
             && game_state.spawn_point_set
