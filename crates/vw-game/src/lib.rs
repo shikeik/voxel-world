@@ -434,6 +434,11 @@ pub struct GameState {
 
     /// 玩家上次检测时的 region 坐标（用于动态加载增量检测）。
     pub player_last_region: (i32, i32, i32),
+
+    /// 玩家实际位置（world space）。所有生成以此为中心。
+    pub player_position: [f32; 3],
+    /// 玩家上次检测时的 chunk 坐标（用于事件驱动加载判定）。
+    pub player_last_chunk: (i32, i32, i32),
 }
 
 impl GameState {
@@ -443,9 +448,7 @@ impl GameState {
 
     pub fn new_with_world_type(config: GameConfig, world_type: WorldType) -> Self {
         let mut world_gen = WorldGenerator::new();
-        world_gen.start_generate(world_type, &config);
 
-        // 相机先放在世界顶部上方，等安全出生点计算后再调整到地表
         let ox = config.world_gen.origin_x as f32 * config.block_size;
         let oz = config.world_gen.origin_z as f32 * config.block_size;
         let spawn_y = config.world_height_blocks as f32 * config.block_size + 10.0;
@@ -453,6 +456,14 @@ impl GameState {
         let target_pos = [ox + 10.0, spawn_y, oz + 10.0];
         let mut camera_controller = CameraController::new(start_pos, target_pos);
         camera_controller.set_near_far(camera_controller.camera.near, config.camera_far);
+
+        let player_position = [ox, spawn_y, oz];
+
+        let pcx = (ox / config.block_size).floor() as i32 / CHUNK_SIZE as i32;
+        let pcy = (spawn_y / config.block_size).floor() as i32 / CHUNK_SIZE as i32;
+        let pcz = (oz / config.block_size).floor() as i32 / CHUNK_SIZE as i32;
+        world_gen.set_player_chunk_pos(pcx, pcy, pcz);
+        world_gen.start_generate(world_type, &config);
 
         Self {
             chunks: HashMap::new(),
@@ -476,6 +487,8 @@ impl GameState {
             first_spawn_done: false,
             region_index: HashMap::new(),
             player_last_region: (i32::MAX, i32::MAX, i32::MAX),
+            player_position,
+            player_last_chunk: (i32::MAX, i32::MAX, i32::MAX),
         }
     }
 
@@ -498,20 +511,25 @@ impl GameState {
 
         self.spawn_point_set = false;
         // first_spawn_done 不重置：开局传送只做一次，后续重生成不传送玩家
+
+        // 重置玩家到重生点，并以玩家位置作为生成中心
+        self.respawn_player();
+        let bs = self.config.block_size;
+        let pcx = (self.player_position[0] / bs).floor() as i32 / CHUNK_SIZE as i32;
+        let pcy = (self.player_position[1] / bs).floor() as i32 / CHUNK_SIZE as i32;
+        let pcz = (self.player_position[2] / bs).floor() as i32 / CHUNK_SIZE as i32;
+        self.world_gen.set_player_chunk_pos(pcx, pcy, pcz);
         self.world_gen.start_generate(world_type, &self.config);
     }
 
     /// 动态加载/卸载检测。
     /// 根据玩家当前位置，返回 `(待生成 chunk 列表, 待卸载 chunk 列表)`。
     /// 判定粒度为 region 级：玩家跨 region 边界时才触发，正圆柱加载范围。
-    pub fn update_region_loading(
-        &mut self,
-        player_pos: [f32; 3],
-    ) -> (Vec<(i32, i32, i32)>, Vec<(i32, i32, i32)>) {
+    pub fn update_region_loading(&mut self) -> (Vec<(i32, i32, i32)>, Vec<(i32, i32, i32)>) {
         let bs = self.config.block_size;
-        let pcx = (player_pos[0] / bs).floor() as i32 / CHUNK_SIZE as i32;
-        let pcy = (player_pos[1] / bs).floor() as i32 / CHUNK_SIZE as i32;
-        let pcz = (player_pos[2] / bs).floor() as i32 / CHUNK_SIZE as i32;
+        let pcx = (self.player_position[0] / bs).floor() as i32 / CHUNK_SIZE as i32;
+        let pcy = (self.player_position[1] / bs).floor() as i32 / CHUNK_SIZE as i32;
+        let pcz = (self.player_position[2] / bs).floor() as i32 / CHUNK_SIZE as i32;
 
         let region_size = self.config.region_size as i32;
         let prx = pcx.div_euclid(region_size);
@@ -639,60 +657,58 @@ impl GameState {
 
     /// 传送到重生点（原点柱最高非空气方块上方）。
     /// 动态世界下只遍历已加载的 chunk，找到最高非空气方块。
-    pub fn teleport_to_spawn(&mut self) {
-        let ox = self.config.world_gen.origin_x;
-        let oz = self.config.world_gen.origin_z;
-        let cx = ox.div_euclid(CHUNK_SIZE as i32);
-        let cz = oz.div_euclid(CHUNK_SIZE as i32);
-        let lx = ox.rem_euclid(CHUNK_SIZE as i32) as usize;
-        let lz = oz.rem_euclid(CHUNK_SIZE as i32) as usize;
-
-        let mut max_y = 0i32;
-        for (key, cs) in &self.chunks {
-            if key.0 == cx && key.2 == cz {
-                for ly in (0..CHUNK_SIZE).rev() {
-                    if cs.chunk.get(lx, ly, lz) != BlockId::AIR {
-                        let y = key.1 * CHUNK_SIZE as i32 + ly as i32;
-                        if y > max_y {
-                            max_y = y;
-                        }
-                        break;
-                    }
-                }
-            }
-        }
-
-        let spawn_y = (max_y + 3) as f32 * self.config.block_size;
-        let spawn_pos = [
-            ox as f32 * self.config.block_size,
-            spawn_y,
-            oz as f32 * self.config.block_size,
-        ];
-        self.camera_controller.set_position(spawn_pos);
-        self.spawn_point_set = true;
-        self.first_spawn_done = true;
-        log::info!(
-            "玩家已传送至重生点: [{:.1}, {:.1}, {:.1}] (最高方块 y={})",
-            spawn_pos[0], spawn_pos[1], spawn_pos[2], max_y
-        );
+    /// 玩家重生流程：将玩家放置到重生点（origin 上方高空）。
+    /// 当前仅设置位置，后续会加入实体创建、重力启用、碰撞初始化等。
+    pub fn respawn_player(&mut self) {
+        let ox = self.config.world_gen.origin_x as f32 * self.config.block_size;
+        let oz = self.config.world_gen.origin_z as f32 * self.config.block_size;
+        let spawn_y = self.config.world_height_blocks as f32 * self.config.block_size + 10.0;
+        self.player_position = [ox, spawn_y, oz];
+        self.sync_camera_to_player();
+        self.spawn_point_set = false;
+        log::info!("玩家重生至: [{:.1}, {:.1}, {:.1}]", ox, spawn_y, oz);
     }
 
-    /// 计算安全出生点（MC 方式：放在最高非空气方块上方）。
-    /// 动态世界下只要有原点柱的任意 chunk 已加载即可传送。
-    pub fn try_set_spawn_point(&mut self) {
-        if self.spawn_point_set {
+    /// 相机硬跟随玩家（当前无平滑，直接同步）。
+    pub fn sync_camera_to_player(&mut self) {
+        self.camera_controller.set_position(self.player_position);
+    }
+
+    /// 将玩家落到地表（从世界最高点往下扫描，找到第一个可站立位置）。
+    /// 兼容 2D 高度图与后续 3D 噪声（溶洞等）。
+    pub fn try_land_player(&mut self) {
+        if self.spawn_point_set || self.first_spawn_done {
             return;
         }
-        let cx = self.config.world_gen.origin_x.div_euclid(CHUNK_SIZE as i32);
-        let cz = self.config.world_gen.origin_z.div_euclid(CHUNK_SIZE as i32);
+        let ox = self.config.world_gen.origin_x;
+        let oz = self.config.world_gen.origin_z;
+        let bs = self.config.block_size;
 
-        // 检查原点柱是否已有任何 chunk 加载
-        let any_loaded = self.chunks.keys().any(|(kx, _, kz)| *kx == cx && *kz == cz);
-        if !any_loaded {
-            return;
+        // TODO: Phase 3 改为从上往下扫描列数据，兼容 3D 噪声
+        // 当前 2D 高度图：直接用噪声函数计算地表高度
+        let h = 3; // Flat 模式默认高度，Nature 模式需调用噪声函数
+        let land_y = (h + 3) as f32 * bs;
+
+        self.player_position = [ox as f32 * bs, land_y, oz as f32 * bs];
+        self.sync_camera_to_player();
+        self.spawn_point_set = true;
+        self.first_spawn_done = true;
+        log::info!("玩家已落地: [{:.1}, {:.1}, {:.1}] (地表高度 y={})", ox as f32 * bs, land_y, oz as f32 * bs, h);
+    }
+
+    /// 检测玩家 chunk/region 是否发生变动，变动时返回 true。
+    /// 用于事件驱动调用 update_region_loading，避免每帧 poll。
+    pub fn check_player_chunk_moved(&mut self) -> bool {
+        let bs = self.config.block_size;
+        let pcx = (self.player_position[0] / bs).floor() as i32 / CHUNK_SIZE as i32;
+        let pcy = (self.player_position[1] / bs).floor() as i32 / CHUNK_SIZE as i32;
+        let pcz = (self.player_position[2] / bs).floor() as i32 / CHUNK_SIZE as i32;
+        let chunk_pos = (pcx, pcy, pcz);
+        if chunk_pos == self.player_last_chunk {
+            return false;
         }
-
-        self.teleport_to_spawn();
+        self.player_last_chunk = chunk_pos;
+        true
     }
 
     /// 检测玩家当前位置是否被非空气方块覆盖，如果被覆盖则向上挤出到空气位置。

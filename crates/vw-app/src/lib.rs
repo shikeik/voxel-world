@@ -1066,6 +1066,47 @@ impl App {
         // 更新游戏逻辑 + FPS 计数
         if let Some(game_state) = &mut self.game_state {
             game_state.update(dt, &input);
+            // 相机位置同步到玩家位置（当前相机即玩家）
+            game_state.player_position = game_state.camera_controller.position();
+            game_state.sync_camera_to_player();
+
+            // 事件驱动：玩家 chunk/region 变动时触发动态加载/卸载
+            if game_state.config.world_gen.is_dynamic && game_state.check_player_chunk_moved() {
+                let region_size = game_state.config.region_size as i32;
+                let (to_generate, to_unload) = game_state.update_region_loading();
+
+                // 执行卸载
+                if !to_unload.is_empty() {
+                    for key in &to_unload {
+                        game_state.chunks.remove(key);
+                        self.loaded_chunk_keys.remove(key);
+                        let rx = key.0.div_euclid(region_size);
+                        let ry = key.1.div_euclid(region_size);
+                        let rz = key.2.div_euclid(region_size);
+                        if let Some(list) = game_state.region_index.get_mut(&(rx, ry, rz)) {
+                            list.retain(|k| k != key);
+                            if list.is_empty() {
+                                game_state.region_index.remove(&(rx, ry, rz));
+                            }
+                        }
+                        self.dirty_regions.insert((rx, ry, rz));
+                    }
+                }
+
+                // 触发新 chunk 生成（若后台线程空闲）
+                if !to_generate.is_empty() && !game_state.world_gen.is_running() {
+                    let started = game_state.world_gen.generate_chunks(
+                        to_generate.clone(),
+                        game_state.world_type,
+                        &game_state.config,
+                    );
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if started {
+                        log::info!("[动态加载] 启动 {} 个 chunk 生成", to_generate.len());
+                    }
+                }
+            }
+
             self.update_fps_counter(dt);
         }
 
@@ -1524,40 +1565,9 @@ impl App {
         let region_size = game_state.config.region_size as i32;
 
         // ---- 动态加载/卸载（无限世界模式） ----
+        // 事件驱动：由 GameState::check_player_chunk_moved 触发，不再每帧 poll
         if game_state.config.world_gen.is_dynamic {
-            let pos = game_state.camera_controller.position();
-            let (to_generate, to_unload) = game_state.update_region_loading(pos);
-
-            // 执行卸载
-            if !to_unload.is_empty() {
-                for key in &to_unload {
-                    game_state.chunks.remove(key);
-                    self.loaded_chunk_keys.remove(key);
-                    let rx = key.0.div_euclid(region_size);
-                    let ry = key.1.div_euclid(region_size);
-                    let rz = key.2.div_euclid(region_size);
-                    if let Some(list) = game_state.region_index.get_mut(&(rx, ry, rz)) {
-                        list.retain(|k| k != key);
-                        if list.is_empty() {
-                            game_state.region_index.remove(&(rx, ry, rz));
-                        }
-                    }
-                    self.dirty_regions.insert((rx, ry, rz));
-                }
-            }
-
-            // 触发新 chunk 生成（若后台线程空闲）
-            if !to_generate.is_empty() && !game_state.world_gen.is_running() {
-                let started = game_state.world_gen.generate_chunks(
-                    to_generate.clone(),
-                    game_state.world_type,
-                    &game_state.config,
-                );
-                #[cfg(not(target_arch = "wasm32"))]
-                if started {
-                    log::info!("[动态加载] 启动 {} 个 chunk 生成", to_generate.len());
-                }
-            }
+            // 卸载和生成由 update_frame_state 中事件驱动处理，此处只消费 pending
         }
 
         // 1. 从后台拉取 batch 到 pending 队列
@@ -1636,9 +1646,9 @@ impl App {
         game_state.perf_stats.fast_track_chunks = fast_done;
         game_state.perf_stats.slow_track_chunks = slow_done;
 
-        // 4. 开局传送（仅第一次）
+        // 4. 开局落地（仅第一次）
         if !game_state.first_spawn_done {
-            game_state.try_set_spawn_point();
+            game_state.try_land_player();
         }
 
         // 5. 完成日志（仅固定世界模式）

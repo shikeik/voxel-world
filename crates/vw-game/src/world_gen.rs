@@ -37,6 +37,8 @@ pub struct WorldGenerator {
     expected_count: usize,
     /// 已取出的 chunk 数。
     uploaded_count: usize,
+    /// 世界生成中心（chunk 坐标），由 GameState 根据玩家位置传入。
+    player_chunk_pos: (i32, i32, i32),
 }
 
 impl Default for WorldGenerator {
@@ -53,7 +55,13 @@ impl WorldGenerator {
             is_complete: false,
             expected_count: 0,
             uploaded_count: 0,
+            player_chunk_pos: (0, 0, 0),
         }
+    }
+
+    /// 设置世界生成中心（chunk 坐标）。
+    pub fn set_player_chunk_pos(&mut self, cx: i32, cy: i32, cz: i32) {
+        self.player_chunk_pos = (cx, cy, cz);
     }
 
     /// 同步生成完整世界（用于 CLI、测试或小世界）。
@@ -99,9 +107,7 @@ impl WorldGenerator {
         self.is_complete = false;
         self.uploaded_count = 0;
 
-        let origin_cx = config.world_gen.origin_x.div_euclid(CHUNK_SIZE as i32);
-        let origin_cy = config.world_gen.origin_y.div_euclid(CHUNK_SIZE as i32);
-        let origin_cz = config.world_gen.origin_z.div_euclid(CHUNK_SIZE as i32);
+        let (origin_cx, origin_cy, origin_cz) = self.player_chunk_pos;
 
         // 动态世界模式：预生成核心区域（半径 4 chunks ≈ 256 个 chunk），
         // 让玩家立即可玩，远处由 consume_pending_chunks 按需加载。
@@ -120,9 +126,9 @@ impl WorldGenerator {
             self.expected_count = chunks.len();
             self.generate_chunks_internal(
                 chunks,
-                origin_cx,
-                origin_cy,
-                origin_cz,
+                self.player_chunk_pos.0,
+                self.player_chunk_pos.1,
+                self.player_chunk_pos.2,
                 world_type,
                 config,
             );
@@ -173,10 +179,6 @@ impl WorldGenerator {
             return false;
         }
 
-        let origin_cx = config.world_gen.origin_x.div_euclid(CHUNK_SIZE as i32);
-        let origin_cy = config.world_gen.origin_y.div_euclid(CHUNK_SIZE as i32);
-        let origin_cz = config.world_gen.origin_z.div_euclid(CHUNK_SIZE as i32);
-
         self.ready_batches.clear();
         self.is_complete = false;
         self.uploaded_count = 0;
@@ -184,9 +186,9 @@ impl WorldGenerator {
 
         self.generate_chunks_internal(
             chunks,
-            origin_cx,
-            origin_cy,
-            origin_cz,
+            self.player_chunk_pos.0,
+            self.player_chunk_pos.1,
+            self.player_chunk_pos.2,
             world_type,
             config,
         );
