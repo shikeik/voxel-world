@@ -265,20 +265,53 @@ fn dual_track_generate(
     // 已慢轨 meshing 的坐标集合（避免同一 chunk 被多个邻居重复触发慢轨）
     let mut slow_tracked: std::collections::HashSet<(i32, i32, i32)> = std::collections::HashSet::new();
 
-    for (cx, cz) in columns {
-        // 3a. 生成该柱的所有 chunk 地形数据
-        for &cy in &cy_range {
-            let mut chunk = Chunk::new(cx, cy, cz);
-            chunk.generate_terrain(
-                world_type,
-                max_terrain_height,
-                world_height_blocks,
-                noise_config,
-            );
-            grid.insert((cx, cy, cz), chunk);
+    // 阶段1：并行生成所有柱的地形数据（Simplex噪声是纯计算，无共享状态，最耗时）。
+    // meshing阶段仍串行，因为slow_tracked/pending_send是顺序相关的。
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use rayon::prelude::*;
+        let column_chunks: Vec<Vec<(i32, i32, i32, Chunk)>> = columns
+            .par_iter()
+            .map(|(cx, cz)| {
+                let mut col = Vec::with_capacity(world_cy as usize);
+                for &cy in &cy_range {
+                    let mut chunk = Chunk::new(*cx, cy, *cz);
+                    chunk.generate_terrain(
+                        world_type,
+                        max_terrain_height,
+                        world_height_blocks,
+                        noise_config,
+                    );
+                    col.push((*cx, cy, *cz, chunk));
+                }
+                col
+            })
+            .collect();
+        for col in column_chunks {
+            for (cx, cy, cz, chunk) in col {
+                grid.insert((cx, cy, cz), chunk);
+            }
         }
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        for (cx, cz) in &columns {
+            for &cy in &cy_range {
+                let mut chunk = Chunk::new(*cx, cy, *cz);
+                chunk.generate_terrain(
+                    world_type,
+                    max_terrain_height,
+                    world_height_blocks,
+                    noise_config,
+                );
+                grid.insert((*cx, *cy, *cz), chunk);
+            }
+        }
+    }
 
-        // 3b. 快轨 meshing（新柱自身）
+    // 阶段2：串行 meshing（快轨 + 慢轨 + 分批发送）。
+    for (cx, cz) in columns {
+        // 3a. 快轨 meshing（新柱自身）
         for &cy in &cy_range {
             let chunk = grid.get(&(cx, cy, cz)).unwrap();
             let neighbors =

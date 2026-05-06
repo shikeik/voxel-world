@@ -1,4 +1,5 @@
 # 开发待办
+- [ ] v键放大镜电影视角(就像mc的一样)
 - [ ] 实体化动态方块
 - [ ] 重力下落动画而不是直接跳变数据
 - [ ] ui的文字可以被选区却不能被ctrl+c复制
@@ -38,10 +39,28 @@
 - [ ] 性能监控与优化
   - [x] 空区块跳过
   - [x] 异步区块生成
-  - [ ] 后台多线程并行生成
-  - [ ] drawcalls优化
-    - [x] drawcalls合批
+  - [x] 后台单线程批量生成(worker_batch_columns: 32)
+  - [x] 后台地形生成并行化（rayon 并行柱生成，meshing 仍串行）
+  - [x] drawcalls优化
+    - [x] drawcalls合批(region mesh 按区域合并为单次 draw call)
   - [x] 视锥体剔除
+    - [x] 修复视锥体 AABB 测试方向(最近点法→最远点法)
+  - [x] 距离裁剪
+    - [x] 主渲染 pass: fog_far 距离裁剪(AABB中心)
+    - [x] 阴影 pass: shadow_max_distance 距离裁剪
+  - [x] 核心数据结构重构
+    - [x] chunks: Vec→HashMap, O(n)扫描→O(1)查找
+    - [x] dirty_chunks: Vec→HashSet, 去重防重复重建
+    - [x] region_index: HashMap反向索引, upload从O(n×m)→O(k)
+    - [x] non_air_count: ChunkState缓存, 避免运行时重复统计
+  - [x] 双轨重建优化
+    - [x] 快轨限流阀: fast_track_max_per_frame=16
+    - [x] 慢轨去重: rebuilt_columns HashSet避免重复计算
+  - [x] 帧内CPU耗时诊断
+    - [x] update/rebuild/upload/begin_render/gizmos/world/egui/submit分阶段计时
+    - [x] 每60帧输出平均耗时日志
+  - [x] 配置绑定优化
+    - [x] max_terrain_height slider上限动态绑定world_height_blocks
   - [ ] 遮挡剔除
 
 
