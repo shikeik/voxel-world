@@ -886,9 +886,17 @@ impl App {
         let mut total_meshes = 0usize;
         let mut player_in_dirty_region = false;
 
+        let is_dynamic = game_state.config.world_gen.load_radius_blocks > 0;
         for (rx, rz) in &dirty {
-            // 若该 region 还有 chunk 在 pending 队列中未消费，说明 region 还会变化，先不上传
-            if self.pending_region_count.get(&(*rx, *rz)).copied().unwrap_or(0) > 0 {
+            // 固定世界模式：若该 region 还有 chunk 在 pending 队列中未消费，先不上传
+            // 动态世界模式：放宽条件，允许有少量 pending 的 region 上传（避免永远延迟）
+            let pending = self.pending_region_count.get(&(*rx, *rz)).copied().unwrap_or(0);
+            if !is_dynamic && pending > 0 {
+                self.dirty_regions.insert((*rx, *rz));
+                continue;
+            }
+            // 动态模式下玩家所在 region 严格要求稳定（避免闪烁）
+            if is_dynamic && pending > 0 && *rx == player_rx && *rz == player_rz {
                 self.dirty_regions.insert((*rx, *rz));
                 continue;
             }
@@ -1560,11 +1568,15 @@ impl App {
 
             // 触发新 chunk 生成（若后台线程空闲）
             if !to_generate.is_empty() && !game_state.world_gen.is_running() {
-                let _ = game_state.world_gen.generate_chunks(
-                    to_generate,
+                let started = game_state.world_gen.generate_chunks(
+                    to_generate.clone(),
                     game_state.world_type,
                     &game_state.config,
                 );
+                #[cfg(not(target_arch = "wasm32"))]
+                if started {
+                    log::info!("[动态加载] 启动 {} 个 chunk 生成", to_generate.len());
+                }
             }
         }
 

@@ -277,10 +277,13 @@ impl WorldGenerator {
                         Some(batch) => self.ready_batches.push(batch),
                         None => {
                             self.is_complete = true;
-                            self.receiver = None;
                             break;
                         }
                     }
+                }
+                // 后台已完成且所有 batch 已被取出，清理 receiver
+                if self.is_complete && self.ready_batches.is_empty() {
+                    self.receiver = None;
                 }
             }
         }
@@ -604,25 +607,6 @@ fn build_neighbors<'a>(
         } else {
             None
         },
-    ]
-}
-
-fn build_neighbors_from_map<'a>(
-    grid: &'a HashMap<(i32, i32, i32), Chunk>,
-    cx: i32,
-    cy: i32,
-    cz: i32,
-    world_cx: i32,
-    world_cy: i32,
-    world_cz: i32,
-) -> Neighbors<'a> {
-    [
-        if cz + 1 < world_cz { grid.get(&(cx, cy, cz + 1)) } else { None },
-        if cz > 0 { grid.get(&(cx, cy, cz - 1)) } else { None },
-        if cx + 1 < world_cx { grid.get(&(cx + 1, cy, cz)) } else { None },
-        if cx > 0 { grid.get(&(cx - 1, cy, cz)) } else { None },
-        if cy + 1 < world_cy { grid.get(&(cx, cy + 1, cz)) } else { None },
-        if cy > 0 { grid.get(&(cx, cy - 1, cz)) } else { None },
     ]
 }
 
