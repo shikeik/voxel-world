@@ -279,9 +279,12 @@ impl GameConfig {
             world_height_blocks: 512,
             max_terrain_height: 512,
             world_gen: WorldGenConfig {
-                is_dynamic: true,
-                load_diameter_chunks: 32,
+                is_dynamic: false,
+                load_diameter_chunks: 16,
                 unload_buffer_chunks: 8,
+                worker_batch_chunks: 16,
+                fast_track_max_per_frame: 16,
+                slow_track_max_per_frame: 8,
                 ..WorldGenConfig::default()
             },
             ..Default::default()
