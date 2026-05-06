@@ -141,6 +141,8 @@ pub struct WorldGenConfig {
     pub enable_dual_track: bool,
     /// 后台地形生成专用 rayon 线程数（1~4，避免抢光 CPU 导致主线程卡顿）。
     pub worker_threads: usize,
+    /// 球形加载半径（单位：blocks）。0 = 不限制（加载整个世界）。
+    pub load_radius_blocks: i32,
 }
 
 impl Default for WorldGenConfig {
@@ -155,6 +157,7 @@ impl Default for WorldGenConfig {
             slow_track_max_per_frame: 8,
             enable_dual_track: true,
             worker_threads: 2,
+            load_radius_blocks: 0,
         }
     }
 }

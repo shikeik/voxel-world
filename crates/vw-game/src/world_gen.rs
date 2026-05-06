@@ -267,16 +267,59 @@ fn dual_track_generate(
 ) {
     let origin_cx = gen_config.origin_x.div_euclid(CHUNK_SIZE as i32);
     let origin_cz = gen_config.origin_z.div_euclid(CHUNK_SIZE as i32);
+    let origin_cy = world_cy / 2;
 
-    // 1. 确定柱顺序
-    let columns = match gen_config.column_order {
-        ColumnOrder::Radial => columns_radial(origin_cx, origin_cz, world_cx, world_cz),
-        ColumnOrder::SquareRing => columns_square_ring(origin_cx, origin_cz, world_cx, world_cz),
-        ColumnOrder::Scanline => columns_scanline(world_cx, world_cz),
+    // 球形加载半径（chunk 单位），0 = 不限制
+    let radius_chunks = if gen_config.load_radius_blocks > 0 {
+        (gen_config.load_radius_blocks + CHUNK_SIZE as i32 - 1).div_euclid(CHUNK_SIZE as i32)
+    } else {
+        i32::MAX
+    };
+    let radius_sq = radius_chunks.saturating_mul(radius_chunks);
+    let spherical = gen_config.load_radius_blocks > 0;
+
+    // 1. 确定柱顺序（球形加载时过滤并排序）
+    let columns: Vec<(i32, i32, i32)> = {
+        let base = match gen_config.column_order {
+            ColumnOrder::Radial => columns_radial(origin_cx, origin_cz, world_cx, world_cz),
+            ColumnOrder::SquareRing => columns_square_ring(origin_cx, origin_cz, world_cx, world_cz),
+            ColumnOrder::Scanline => columns_scanline(world_cx, world_cz),
+        };
+        let mut cols: Vec<_> = base
+            .into_iter()
+            .filter_map(|(cx, cz)| {
+                let dx = cx - origin_cx;
+                let dz = cz - origin_cz;
+                let dist_sq = dx * dx + dz * dz;
+                if spherical && dist_sq > radius_sq {
+                    return None;
+                }
+                Some((cx, cz, dist_sq))
+            })
+            .collect();
+        // 按水平距离排序（从中心向外）
+        cols.sort_by_key(|(_, _, dist_sq)| *dist_sq);
+        cols
     };
 
     // 2. 柱内 Y 层顺序
-    let cy_range: Vec<i32> = if gen_config.top_to_bottom {
+    let cy_range: Vec<i32> = if spherical {
+        // 球形加载：从 origin_y 向上下扩散（近处优先）
+        let mut range = Vec::with_capacity(world_cy as usize);
+        for dy in 0..world_cy {
+            let cy_up = origin_cy + dy;
+            if cy_up >= 0 && cy_up < world_cy {
+                range.push(cy_up);
+            }
+            if dy > 0 {
+                let cy_down = origin_cy - dy;
+                if cy_down >= 0 && cy_down < world_cy {
+                    range.push(cy_down);
+                }
+            }
+        }
+        range
+    } else if gen_config.top_to_bottom {
         (0..world_cy).rev().collect()
     } else {
         (0..world_cy).collect()
@@ -307,9 +350,15 @@ fn dual_track_generate(
             let batch_chunks: Vec<Vec<(i32, i32, i32, Chunk)>> = pool.install(|| {
                 columns_batch
                     .par_iter()
-                    .map(|(cx, cz)| {
+                    .map(|(cx, cz, dist_sq)| {
                         let mut col = Vec::with_capacity(world_cy as usize);
                         for &cy in &cy_range {
+                            if spherical {
+                                let dy = cy - origin_cy;
+                                if dist_sq + dy * dy > radius_sq {
+                                    continue;
+                                }
+                            }
                             let mut chunk = Chunk::new(*cx, cy, *cz);
                             chunk.generate_terrain(
                                 world_type,
@@ -331,8 +380,14 @@ fn dual_track_generate(
         }
         #[cfg(target_arch = "wasm32")]
         {
-            for (cx, cz) in columns_batch {
+            for (cx, cz, dist_sq) in columns_batch {
                 for &cy in &cy_range {
+                    if spherical {
+                        let dy = cy - origin_cy;
+                        if dist_sq + dy * dy > radius_sq {
+                            continue;
+                        }
+                    }
                     let mut chunk = Chunk::new(*cx, cy, *cz);
                     chunk.generate_terrain(
                         world_type,
@@ -340,7 +395,7 @@ fn dual_track_generate(
                         world_height_blocks,
                         noise_config,
                     );
-                    grid.insert((*cx, *cy, *cz), chunk);
+                    grid.insert((*cx, cy, *cz), chunk);
                 }
             }
         }
@@ -352,9 +407,15 @@ fn dual_track_generate(
             let fast_results: Vec<Vec<(i32, i32, i32, ChunkState)>> = pool.install(|| {
                 columns_batch
                     .par_iter()
-                    .map(|(cx, cz)| {
+                    .map(|(cx, cz, dist_sq)| {
                         let mut col = Vec::with_capacity(world_cy as usize);
                         for &cy in &cy_range {
+                            if spherical {
+                                let dy = cy - origin_cy;
+                                if dist_sq + dy * dy > radius_sq {
+                                    continue;
+                                }
+                            }
                             let chunk = grid.get(&(*cx, cy, *cz)).unwrap();
                             let neighbors = build_neighbors_from_map(
                                 &grid, *cx, cy, *cz, world_cx, world_cy, world_cz,
@@ -374,8 +435,14 @@ fn dual_track_generate(
         }
         #[cfg(target_arch = "wasm32")]
         {
-            for &(cx, cz) in columns_batch {
+            for &(cx, cz, dist_sq) in columns_batch {
                 for &cy in &cy_range {
+                    if spherical {
+                        let dy = cy - origin_cy;
+                        if dist_sq + dy * dy > radius_sq {
+                            continue;
+                        }
+                    }
                     let chunk = grid.get(&(cx, cy, cz)).unwrap();
                     let neighbors =
                         build_neighbors_from_map(&grid, cx, cy, cz, world_cx, world_cy, world_cz);
@@ -386,16 +453,34 @@ fn dual_track_generate(
         }
 
         // 阶段2b：串行慢轨 meshing（涉及 slow_tracked 共享状态，保持串行）。
-        for &(cx, cz) in columns_batch {
+        for &(cx, cz, _) in columns_batch {
             for (nx, nz) in [(cx + 1, cz), (cx - 1, cz), (cx, cz + 1), (cx, cz - 1)] {
                 if nx < 0 || nx >= world_cx || nz < 0 || nz >= world_cz {
                     continue;
                 }
-                let neighbor_complete = cy_range.iter().all(|&cy| grid.contains_key(&(nx, cy, nz)));
+                let neighbor_complete = cy_range.iter().all(|&cy| {
+                    if spherical {
+                        let dy = cy - origin_cy;
+                        let dx = nx - origin_cx;
+                        let dz = nz - origin_cz;
+                        if dx * dx + dy * dy + dz * dz > radius_sq {
+                            return true; // 球外的 chunk 视为"已完成"
+                        }
+                    }
+                    grid.contains_key(&(nx, cy, nz))
+                });
                 if !neighbor_complete {
                     continue;
                 }
                 for &cy in &cy_range {
+                    if spherical {
+                        let dy = cy - origin_cy;
+                        let dx = nx - origin_cx;
+                        let dz = nz - origin_cz;
+                        if dx * dx + dy * dy + dz * dz > radius_sq {
+                            continue;
+                        }
+                    }
                     let key = (nx, cy, nz);
                     if slow_tracked.contains(&key) {
                         continue;
