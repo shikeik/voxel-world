@@ -890,7 +890,7 @@ impl App {
         let mut total_meshes = 0usize;
         let mut player_in_dirty_region = false;
 
-        let is_dynamic = game_state.config.world_gen.load_radius_chunks > 0;
+        let is_dynamic = game_state.config.world_gen.load_diameter_chunks > 0;
         for (rx, ry, rz) in &dirty {
             // 固定世界模式：若该 region 还有 chunk 在 pending 队列中未消费，先不上传
             // 动态世界模式：放宽条件，允许有少量 pending 的 region 上传（避免永远延迟）
@@ -1547,12 +1547,12 @@ impl App {
         };
 
         let region_size = game_state.config.region_size as i32;
-        let is_dynamic = game_state.config.world_gen.load_radius_chunks > 0;
+        let is_dynamic = game_state.config.world_gen.load_diameter_chunks > 0;
 
         // ---- 动态加载/卸载（无限世界模式） ----
         if is_dynamic {
             let pos = game_state.camera_controller.position();
-            let (to_generate, to_unload) = game_state.update_chunk_loading(pos);
+            let (to_generate, to_unload) = game_state.update_region_loading(pos);
 
             // 执行卸载
             if !to_unload.is_empty() {

@@ -105,7 +105,7 @@ impl WorldGenerator {
 
         // 动态世界模式：预生成核心区域（半径 4 chunks ≈ 256 个 chunk），
         // 让玩家立即可玩，远处由 consume_pending_chunks 按需加载。
-        if config.world_gen.load_radius_chunks > 0 {
+        if config.world_gen.load_diameter_chunks > 0 {
             let core_radius = 4i32;
             let mut chunks = Vec::with_capacity(300);
             for dx in -core_radius..=core_radius {

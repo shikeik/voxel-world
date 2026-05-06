@@ -505,7 +505,7 @@ fn world_tab(
     _renderer: &mut WgpuRenderer,
     world_type_change: &mut Option<WorldType>,
 ) {
-    let is_dynamic = game_state.config.world_gen.load_radius_chunks > 0;
+    let is_dynamic = game_state.config.world_gen.load_diameter_chunks > 0;
     ui.label(egui::RichText::new("世界尺寸:").color(egui::Color32::WHITE));
     if !is_dynamic {
         ui.horizontal(|ui| {
@@ -548,15 +548,25 @@ fn world_tab(
     ui.separator();
     ui.label(egui::RichText::new("加载范围:").color(egui::Color32::WHITE));
     ui.horizontal(|ui| {
-        ui.label("球形半径:");
+        ui.label("加载直径:");
         ui.add(
-            egui::Slider::new(&mut game_state.config.world_gen.load_radius_chunks, 0..=64)
+            egui::Slider::new(&mut game_state.config.world_gen.load_diameter_chunks, 0..=64)
                 .step_by(1.0)
                 .text("chunks"),
         );
     });
+    if is_dynamic {
+        ui.horizontal(|ui| {
+            ui.label("卸载缓冲:");
+            ui.add(
+                egui::Slider::new(&mut game_state.config.world_gen.unload_buffer_chunks, 1..=32)
+                    .step_by(1.0)
+                    .text("chunks"),
+            );
+        });
+    }
     ui.label(
-        egui::RichText::new("↑ 0 = 固定世界（加载整个有限世界）；>0 开启动态无限世界")
+        egui::RichText::new("↑ 0 = 固定世界；>0 开启动态无限世界（正圆柱加载）")
             .color(egui::Color32::GRAY)
             .size(11.0),
     );

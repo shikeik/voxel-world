@@ -135,8 +135,12 @@ pub struct WorldGenConfig {
     pub enable_dual_track: bool,
     /// 后台地形生成专用 rayon 线程数（1~4，避免抢光 CPU 导致主线程卡顿）。
     pub worker_threads: usize,
-    /// 球形加载半径（单位：chunks）。0 = 固定世界（不限制），>0 时只加载球体内 chunk。
-    pub load_radius_chunks: i32,
+    /// 动态加载直径（单位：chunks）。0 = 固定世界，>0 开启动态无限世界。
+    /// XZ 平面与 Y 方向使用相同直径，形成正圆柱加载范围。
+    pub load_diameter_chunks: i32,
+    /// 卸载缓冲（单位：chunks）。卸载直径 = 加载直径 + 缓冲。
+    /// 避免玩家小幅移动时频繁加载/卸载。
+    pub unload_buffer_chunks: i32,
 }
 
 impl Default for WorldGenConfig {
@@ -151,8 +155,9 @@ impl Default for WorldGenConfig {
             enable_dual_track: true,
             worker_threads: 4,
             // 默认 0 = 固定世界模式（开局全量生成）。
-            // >0 开启动态无限世界加载，推荐值 128~256 blocks。
-            load_radius_chunks: 0,
+            // >0 开启动态无限世界加载，推荐值 16 chunks 起步。
+            load_diameter_chunks: 16,
+            unload_buffer_chunks: 4,
         }
     }
 }
@@ -417,8 +422,8 @@ pub struct GameState {
     /// region 反向索引（region_x, region_y, region_z）→ chunk 坐标列表，供渲染器快速查找。
     pub region_index: HashMap<(i32, i32, i32), Vec<(i32, i32, i32)>>,
 
-    /// 玩家上次检测时的 chunk 坐标（用于动态加载增量检测）。
-    pub player_last_chunk: (i32, i32, i32),
+    /// 玩家上次检测时的 region 坐标（用于动态加载增量检测）。
+    pub player_last_region: (i32, i32, i32),
 }
 
 impl GameState {
@@ -460,7 +465,7 @@ impl GameState {
             spawn_point_set: false,
             first_spawn_done: false,
             region_index: HashMap::new(),
-            player_last_chunk: (i32::MAX, i32::MAX, i32::MAX),
+            player_last_region: (i32::MAX, i32::MAX, i32::MAX),
         }
     }
 
@@ -488,7 +493,8 @@ impl GameState {
 
     /// 动态加载/卸载检测。
     /// 根据玩家当前位置，返回 `(待生成 chunk 列表, 待卸载 chunk 列表)`。
-    pub fn update_chunk_loading(
+    /// 判定粒度为 region 级：玩家跨 region 边界时才触发，正圆柱加载范围。
+    pub fn update_region_loading(
         &mut self,
         player_pos: [f32; 3],
     ) -> (Vec<(i32, i32, i32)>, Vec<(i32, i32, i32)>) {
@@ -497,55 +503,105 @@ impl GameState {
         let pcy = (player_pos[1] / bs).floor() as i32 / CHUNK_SIZE as i32;
         let pcz = (player_pos[2] / bs).floor() as i32 / CHUNK_SIZE as i32;
 
-        let player_chunk = (pcx, pcy, pcz);
-        self.player_last_chunk = player_chunk;
+        let region_size = self.config.region_size as i32;
+        let prx = pcx.div_euclid(region_size);
+        let pry = pcy.div_euclid(region_size);
+        let prz = pcz.div_euclid(region_size);
 
-        let load_radius_chunks = self.config.world_gen.load_radius_chunks;
-        // 未配置球形加载时，回退到固定世界（不触发动态加载）
-        if load_radius_chunks <= 0 {
+        // 未配置动态加载时，回退到固定世界
+        let load_diameter = self.config.world_gen.load_diameter_chunks;
+        if load_diameter <= 0 {
             return (Vec::new(), Vec::new());
         }
 
-        let load_radius_sq = load_radius_chunks.saturating_mul(load_radius_chunks);
+        // 玩家跨 region 边界时才触发（region 级判定）
+        let player_region = (prx, pry, prz);
+        if player_region == self.player_last_region {
+            return (Vec::new(), Vec::new());
+        }
+        self.player_last_region = player_region;
 
-        // 卸载半径 = 加载半径 + 2 chunk 缓冲
-        let unload_radius_chunks = load_radius_chunks + 2;
-        let unload_radius_sq = unload_radius_chunks.saturating_mul(unload_radius_chunks);
+        // 直径 → chunk 半长（向下取整）
+        let xz_half = (load_diameter - 1) / 2;
+        let y_half = (load_diameter - 1) / 2;
+
+        // 卸载直径 = 加载直径 + 缓冲
+        let unload_diameter = load_diameter + self.config.world_gen.unload_buffer_chunks;
+        let unload_xz_half = (unload_diameter - 1) / 2;
+        let unload_y_half = (unload_diameter - 1) / 2;
+
+        // world_cy（chunk 单位），用于 Y 截断
+        let world_cy_chunks = self.config.world_height_blocks.div_euclid(CHUNK_SIZE as i32);
 
         // 1. 扫描已加载 chunk，找出需要卸载的
         let mut to_unload: Vec<(i32, i32, i32)> = Vec::new();
         for &key in self.chunks.keys() {
-            let dx = key.0 - pcx;
-            let dy = key.1 - pcy;
-            let dz = key.2 - pcz;
-            if dx * dx + dy * dy + dz * dz > unload_radius_sq {
+            let rcx = key.0.div_euclid(region_size);
+            let rcy = key.1.div_euclid(region_size);
+            let rcz = key.2.div_euclid(region_size);
+
+            let dx = rcx - prx;
+            let dy = rcy - pry;
+            let dz = rcz - prz;
+
+            // 圆柱形卸载判断：XZ 圆 + Y 范围
+            let in_unload_xz = dx * dx + dz * dz <= unload_xz_half * unload_xz_half;
+            let in_unload_y = dy >= -unload_y_half && dy <= unload_y_half;
+
+            if !in_unload_xz || !in_unload_y {
                 to_unload.push(key);
             }
         }
 
-        // 2. 扫描加载球，找出缺失的 chunk
+        // 2. 扫描加载圆柱内的 region，生成该 region 内所有缺失的 chunk
         let mut to_generate: Vec<(i32, i32, i32)> = Vec::new();
-        for dx in -load_radius_chunks..=load_radius_chunks {
-            for dy in -load_radius_chunks..=load_radius_chunks {
-                for dz in -load_radius_chunks..=load_radius_chunks {
-                    let dist_sq = dx * dx + dy * dy + dz * dz;
-                    if dist_sq > load_radius_sq {
+        for drx in -xz_half..=xz_half {
+            for drz in -xz_half..=xz_half {
+                // XZ 圆形判断
+                if drx * drx + drz * drz > xz_half * xz_half {
+                    continue;
+                }
+                for dry in -y_half..=y_half {
+                    let rcx = prx + drx;
+                    let rcy = pry + dry;
+                    let rcz_target = prz + drz;
+
+                    // Y 截断到有效 world 高度（region 单位）
+                    let min_rcy = 0i32;
+                    let max_rcy = (world_cy_chunks + region_size - 1).div_euclid(region_size) - 1;
+                    if rcy < min_rcy || rcy > max_rcy {
                         continue;
                     }
-                    let key = (pcx + dx, pcy + dy, pcz + dz);
-                    // 不在已加载中，也不在 pending 中
-                    if !self.chunks.contains_key(&key)
-                        && !self.pending_chunks.iter().any(|cs| {
-                            (cs.chunk.cx, cs.chunk.cy, cs.chunk.cz) == key
-                        })
-                    {
-                        to_generate.push(key);
+
+                    // 生成该 region 内所有 chunk
+                    let cx_start = rcx * region_size;
+                    let cy_start = rcy * region_size;
+                    let cz_start = rcz_target * region_size;
+
+                    for cx in cx_start..cx_start + region_size {
+                        for cy in cy_start..cy_start + region_size {
+                            for cz in cz_start..cz_start + region_size {
+                                // Y 截断到 world_cy_chunks
+                                if cy < 0 || cy >= world_cy_chunks {
+                                    continue;
+                                }
+
+                                let key = (cx, cy, cz);
+                                if !self.chunks.contains_key(&key)
+                                    && !self.pending_chunks.iter().any(|cs| {
+                                        (cs.chunk.cx, cs.chunk.cy, cs.chunk.cz) == key
+                                    })
+                                {
+                                    to_generate.push(key);
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
 
-        // 按距离排序（近的优先）
+        // 按 chunk 到玩家的距离排序（近的优先）
         to_generate.sort_by_key(|(cx, cy, cz)| {
             let dx = cx - pcx;
             let dy = cy - pcy;
