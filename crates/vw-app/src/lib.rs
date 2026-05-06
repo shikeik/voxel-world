@@ -846,6 +846,7 @@ impl App {
 
     /// 将 dirty region 内所有 chunk mesh 合并上传为单个 GPU buffer。
     /// 每帧处理所有标记为 dirty 的区域。
+    /// 若玩家位于刚上传的 region 内，会触发防覆盖检测。
     fn upload_dirty_regions(&mut self) {
         let (Some(game_state), Some(renderer)) = (&mut self.game_state, &mut self.renderer) else {
             return;
@@ -855,10 +856,19 @@ impl App {
         }
 
         let block_size = game_state.config.block_size;
+        let region_size = game_state.config.region_size as i32;
+
+        // 玩家当前所在 region（提前计算，避免循环中重复算）
+        let pos = game_state.camera_controller.position();
+        let player_cx = (pos[0] / block_size).floor() as i32 / vw_core::CHUNK_SIZE as i32;
+        let player_cz = (pos[2] / block_size).floor() as i32 / vw_core::CHUNK_SIZE as i32;
+        let player_rx = player_cx.div_euclid(region_size);
+        let player_rz = player_cz.div_euclid(region_size);
 
         // 取出所有 dirty region，避免迭代时修改集合
         let dirty: Vec<(i32, i32)> = self.dirty_regions.drain().collect();
         let mut total_meshes = 0usize;
+        let mut player_in_dirty_region = false;
 
         for (rx, rz) in &dirty {
             let mut meshes = Vec::new();
@@ -878,7 +888,17 @@ impl App {
             }
             total_meshes += meshes.len();
             renderer.upload_region_mesh(*rx, *rz, &meshes);
+
+            // 若玩家位于本 region，标记需要防覆盖检查
+            if *rx == player_rx && *rz == player_rz {
+                player_in_dirty_region = true;
+            }
         }
+
+        if player_in_dirty_region {
+            game_state.resolve_player_overlap();
+        }
+
         log::debug!("[RegionBatch] 本帧重建 {} 个 region，共 {} 个 chunk mesh", dirty.len(), total_meshes);
     }
 
@@ -1520,11 +1540,10 @@ impl App {
             self.dirty_regions.insert((rx, rz));
         }
 
-        // 3. 开局传送 / 防覆盖
+        // 3. 开局传送（仅第一次）
         if !game_state.first_spawn_done {
             game_state.try_set_spawn_point();
         }
-        game_state.resolve_player_overlap();
 
         // 4. 完成日志
         if game_state.pending_chunks.is_empty()
