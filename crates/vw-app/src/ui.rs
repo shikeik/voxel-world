@@ -521,6 +521,27 @@ fn world_tab(ui: &mut egui::Ui, game_state: &mut GameState, renderer: &mut WgpuR
             .color(egui::Color32::GRAY)
             .size(11.0),
     );
+    ui.horizontal(|ui| {
+        ui.label("快轨/帧:");
+        ui.add(
+            egui::Slider::new(&mut game_state.config.world_gen.fast_track_max_per_frame, 1..=128)
+                .step_by(1.0)
+                .text("chunk"),
+        );
+    });
+    ui.horizontal(|ui| {
+        ui.label("慢轨/帧:");
+        ui.add(
+            egui::Slider::new(&mut game_state.config.world_gen.slow_track_max_per_frame, 1..=64)
+                .step_by(1.0)
+                .text("chunk"),
+        );
+    });
+    ui.label(
+        egui::RichText::new("↑ 主线程每帧消费速度，直接决定区块柱出现快慢")
+            .color(egui::Color32::GRAY)
+            .size(11.0),
+    );
 
     ui.add_space(8.0);
     ui.separator();
