@@ -410,6 +410,8 @@ pub struct GameState {
     pub pending_chunks: VecDeque<ChunkState>,
     /// 是否已设置安全出生点。
     pub spawn_point_set: bool,
+    /// 是否已完成首次出生传送（true = 不再是开局，后续重生成不传送玩家）。
+    pub first_spawn_done: bool,
 
     /// region 反向索引（region_x, region_z）→ chunk 坐标列表，供渲染器快速查找。
     pub region_index: HashMap<(i32, i32), Vec<(i32, i32, i32)>>,
@@ -452,6 +454,7 @@ impl GameState {
             perf_stats: PerfStats::new(),
             pending_chunks: VecDeque::new(),
             spawn_point_set: false,
+            first_spawn_done: false,
             region_index: HashMap::new(),
         }
     }
@@ -468,6 +471,7 @@ impl GameState {
         self.pending_chunks.clear();
         self.pending_chunks.shrink_to_fit();
         self.spawn_point_set = false;
+        // first_spawn_done 不重置：开局传送只做一次，后续重生成不传送玩家
         self.world_gen.start_generate(world_type, &self.config);
     }
 
@@ -486,26 +490,15 @@ impl GameState {
         self.world_gen.is_regenerating() || !self.pending_chunks.is_empty()
     }
 
-    /// 计算安全出生点（MC 方式：放在最高非空气方块上方）。
-    /// 需要原点柱的所有 chunk 都已加载。
-    pub fn try_set_spawn_point(&mut self) {
-        if self.spawn_point_set {
-            return;
-        }
+    /// 传送到重生点（原点柱最高非空气方块上方）。
+    /// 调用方需确保原点柱已加载。
+    pub fn teleport_to_spawn(&mut self) {
         let ox = self.config.world_gen.origin_x;
         let oz = self.config.world_gen.origin_z;
         let cx = ox.div_euclid(CHUNK_SIZE as i32);
         let cz = oz.div_euclid(CHUNK_SIZE as i32);
         let world_cy = self.config.world_height_blocks / CHUNK_SIZE as i32;
 
-        // 检查原点柱是否已全部加载
-        for cy in 0..world_cy {
-            if !self.chunks.contains_key(&(cx, cy, cz)) {
-                return;
-            }
-        }
-
-        // 找到最高非空气方块
         let mut max_y = 0i32;
         'outer: for cy in (0..world_cy).rev() {
             if let Some(cs) = self.chunks.get(&(cx, cy, cz)) {
@@ -528,10 +521,75 @@ impl GameState {
         ];
         self.camera_controller.set_position(spawn_pos);
         self.spawn_point_set = true;
+        self.first_spawn_done = true;
         log::info!(
-            "安全出生点已设置: [{:.1}, {:.1}, {:.1}] (最高方块 y={})",
+            "玩家已传送至重生点: [{:.1}, {:.1}, {:.1}] (最高方块 y={})",
             spawn_pos[0], spawn_pos[1], spawn_pos[2], max_y
         );
+    }
+
+    /// 计算安全出生点（MC 方式：放在最高非空气方块上方）。
+    /// 仅在原点柱全部加载后执行一次传送。
+    pub fn try_set_spawn_point(&mut self) {
+        if self.spawn_point_set {
+            return;
+        }
+        let cx = self.config.world_gen.origin_x.div_euclid(CHUNK_SIZE as i32);
+        let cz = self.config.world_gen.origin_z.div_euclid(CHUNK_SIZE as i32);
+        let world_cy = self.config.world_height_blocks / CHUNK_SIZE as i32;
+
+        // 检查原点柱是否已全部加载
+        for cy in 0..world_cy {
+            if !self.chunks.contains_key(&(cx, cy, cz)) {
+                return;
+            }
+        }
+
+        self.teleport_to_spawn();
+    }
+
+    /// 检测玩家当前位置是否被非空气方块覆盖，如果被覆盖则向上挤出到空气位置。
+    pub fn resolve_player_overlap(&mut self) {
+        let pos = self.camera_controller.position();
+        let bs = self.config.block_size;
+        let bx = (pos[0] / bs).floor() as i32;
+        let by = (pos[1] / bs).floor() as i32;
+        let bz = (pos[2] / bs).floor() as i32;
+
+        let cx = bx.div_euclid(CHUNK_SIZE as i32);
+        let cy = by.div_euclid(CHUNK_SIZE as i32);
+        let cz = bz.div_euclid(CHUNK_SIZE as i32);
+
+        let lx = bx.rem_euclid(CHUNK_SIZE as i32) as usize;
+        let ly = by.rem_euclid(CHUNK_SIZE as i32) as usize;
+        let lz = bz.rem_euclid(CHUNK_SIZE as i32) as usize;
+
+        // 检查脚底方块是否存在且为非空气
+        let Some(cs) = self.chunks.get(&(cx, cy, cz)) else { return };
+        if cs.chunk.get(lx, ly, lz) == BlockId::AIR {
+            return;
+        }
+
+        // 被覆盖了：向上搜索最近的空气位置
+        let max_height = self.config.world_height_blocks;
+        for search_y in (by + 1)..max_height {
+            let scy = search_y.div_euclid(CHUNK_SIZE as i32);
+            let sly = search_y.rem_euclid(CHUNK_SIZE as i32) as usize;
+            if let Some(cs) = self.chunks.get(&(cx, scy, cz)) {
+                if cs.chunk.get(lx, sly, lz) == BlockId::AIR {
+                    let new_y = search_y as f32 * bs + 1.0;
+                    self.camera_controller.set_position([pos[0], new_y, pos[2]]);
+                    log::info!(
+                        "玩家被地形覆盖，向上挤出: [{:.1}, {:.1}, {:.1}] → [{:.1}, {:.1}, {:.1}]",
+                        pos[0], pos[1], pos[2], pos[0], new_y, pos[2]
+                    );
+                    return;
+                }
+            } else {
+                // 上方 chunk 未加载，无法确定安全位置，直接跳出
+                break;
+            }
+        }
     }
 
     // ------------------------------------------------------------------

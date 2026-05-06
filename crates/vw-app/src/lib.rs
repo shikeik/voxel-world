@@ -1520,10 +1520,11 @@ impl App {
             self.dirty_regions.insert((rx, rz));
         }
 
-        // 3. 安全出生点
-        if !game_state.spawn_point_set {
+        // 3. 开局传送 / 防覆盖
+        if !game_state.first_spawn_done {
             game_state.try_set_spawn_point();
         }
+        game_state.resolve_player_overlap();
 
         // 4. 完成日志
         if game_state.pending_chunks.is_empty()
