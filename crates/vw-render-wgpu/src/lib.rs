@@ -46,7 +46,7 @@ pub struct WgpuRenderer {
     #[allow(dead_code)]
     light_buffer: wgpu::Buffer,
     camera_bind_group: wgpu::BindGroup,
-    region_meshes: HashMap<(i32, i32), GpuRegionMesh>,
+    region_meshes: HashMap<(i32, i32, i32), GpuRegionMesh>,
     depth_texture: wgpu::Texture,
     depth_view: wgpu::TextureView,
 

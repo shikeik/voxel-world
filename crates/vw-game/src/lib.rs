@@ -414,8 +414,8 @@ pub struct GameState {
     /// 是否已完成首次出生传送（true = 不再是开局，后续重生成不传送玩家）。
     pub first_spawn_done: bool,
 
-    /// region 反向索引（region_x, region_z）→ chunk 坐标列表，供渲染器快速查找。
-    pub region_index: HashMap<(i32, i32), Vec<(i32, i32, i32)>>,
+    /// region 反向索引（region_x, region_y, region_z）→ chunk 坐标列表，供渲染器快速查找。
+    pub region_index: HashMap<(i32, i32, i32), Vec<(i32, i32, i32)>>,
 
     /// 玩家上次检测时的 chunk 坐标（用于动态加载增量检测）。
     pub player_last_chunk: (i32, i32, i32),
@@ -899,9 +899,10 @@ impl GameState {
     /// 向 region_index 插入 chunk 坐标（chunk 新增时调用）。
     pub fn insert_region_index(&mut self, cx: i32, cy: i32, cz: i32, region_size: i32) {
         let rx = cx.div_euclid(region_size);
+        let ry = cy.div_euclid(region_size);
         let rz = cz.div_euclid(region_size);
         let key = (cx, cy, cz);
-        let entry = self.region_index.entry((rx, rz)).or_default();
+        let entry = self.region_index.entry((rx, ry, rz)).or_default();
         if !entry.contains(&key) {
             entry.push(key);
         }
@@ -910,11 +911,12 @@ impl GameState {
     /// 从 region_index 移除 chunk 坐标（chunk 删除时调用）。
     pub fn remove_region_index(&mut self, cx: i32, cy: i32, cz: i32, region_size: i32) {
         let rx = cx.div_euclid(region_size);
+        let ry = cy.div_euclid(region_size);
         let rz = cz.div_euclid(region_size);
-        if let Some(list) = self.region_index.get_mut(&(rx, rz)) {
+        if let Some(list) = self.region_index.get_mut(&(rx, ry, rz)) {
             list.retain(|&k| k != (cx, cy, cz));
             if list.is_empty() {
-                self.region_index.remove(&(rx, rz));
+                self.region_index.remove(&(rx, ry, rz));
             }
         }
     }
@@ -924,8 +926,9 @@ impl GameState {
         self.region_index.clear();
         for (&key, cs) in &self.chunks {
             let rx = cs.chunk.cx.div_euclid(region_size);
+            let ry = cs.chunk.cy.div_euclid(region_size);
             let rz = cs.chunk.cz.div_euclid(region_size);
-            self.region_index.entry((rx, rz)).or_default().push(key);
+            self.region_index.entry((rx, ry, rz)).or_default().push(key);
         }
     }
 }

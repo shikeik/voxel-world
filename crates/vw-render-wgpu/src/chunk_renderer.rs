@@ -1,6 +1,6 @@
 //! Chunk mesh GPU 资源管理 — 区域合批上传、删除、清空。
 //!
-//! 将 region_size × region_size 根柱内的所有 chunk mesh 合并为单个 GPU buffer，
+//! 将 region_size × region_size × region_size 个 chunk 的 mesh 合并为单个 GPU buffer，
 //! 每区域只需 1 次 draw call。
 
 use wgpu::util::DeviceExt;
@@ -12,17 +12,18 @@ use crate::{GpuRegionMesh, WgpuRenderer};
 impl WgpuRenderer {
     /// 上传一个区域（region）的合并 mesh 到 GPU。
     ///
-    /// `region_x`, `region_z` 为区域坐标（由 chunk 坐标除以 region_size 得到）。
+    /// `region_x`, `region_y`, `region_z` 为区域坐标（由 chunk 坐标除以 region_size 得到）。
     /// `meshes` 为区域内所有非空 chunk 的 (MeshData, Transform) 列表。
     /// 空 mesh 会被自动跳过。
     pub fn upload_region_mesh(
         &mut self,
         region_x: i32,
+        region_y: i32,
         region_z: i32,
         meshes: &[(MeshData, Transform)],
     ) {
         if meshes.is_empty() {
-            self.remove_region_mesh(region_x, region_z);
+            self.remove_region_mesh(region_x, region_y, region_z);
             return;
         }
 
@@ -71,7 +72,7 @@ impl WgpuRenderer {
         }
 
         if all_indices.is_empty() {
-            self.remove_region_mesh(region_x, region_z);
+            self.remove_region_mesh(region_x, region_y, region_z);
             return;
         }
 
@@ -94,7 +95,7 @@ impl WgpuRenderer {
         let aabb = vw_render_api::AABB::new(global_aabb_min, global_aabb_max);
 
         self.region_meshes.insert(
-            (region_x, region_z),
+            (region_x, region_y, region_z),
             GpuRegionMesh {
                 vertex_buffer,
                 index_buffer,
@@ -105,8 +106,8 @@ impl WgpuRenderer {
     }
 
     /// 移除指定区域的 mesh。
-    pub fn remove_region_mesh(&mut self, region_x: i32, region_z: i32) {
-        self.region_meshes.remove(&(region_x, region_z));
+    pub fn remove_region_mesh(&mut self, region_x: i32, region_y: i32, region_z: i32) {
+        self.region_meshes.remove(&(region_x, region_y, region_z));
     }
 
     /// 清空所有区域 mesh。

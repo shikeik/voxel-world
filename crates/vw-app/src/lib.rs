@@ -164,11 +164,11 @@ pub struct App {
     android_app: Option<android_activity::AndroidApp>,
 
     // 需要重建区域合批 mesh 的区域坐标集合（region_x, region_z）。
-    dirty_regions: std::collections::HashSet<(i32, i32)>,
+    dirty_regions: std::collections::HashSet<(i32, i32, i32)>,
     // 已加载到 game_state.chunks 中的 chunk 坐标集合，用于 O(1) 存在性判断。
     loaded_chunk_keys: std::collections::HashSet<(i32, i32, i32)>,
     // 每个 region 还有多少 chunk 在 pending_chunks 队列中未消费（region 稳定后才 upload）。
-    pending_region_count: std::collections::HashMap<(i32, i32), usize>,
+    pending_region_count: std::collections::HashMap<(i32, i32, i32), usize>,
     // UI 安全边距（物理像素，[left, top, right, bottom]）
     safe_insets: [f32; 4],
     #[cfg(target_os = "android")]
@@ -350,7 +350,7 @@ impl App {
         // 将初始区块按区域合批上传到 GPU
         let block_size = game_state.config.block_size;
         let region_size = game_state.config.region_size as i32;
-        let mut region_groups: HashMap<(i32, i32), Vec<(vw_render_api::MeshData, vw_render_api::Transform)>> = HashMap::new();
+        let mut region_groups: HashMap<(i32, i32, i32), Vec<(vw_render_api::MeshData, vw_render_api::Transform)>> = HashMap::new();
         for chunk_state in game_state.chunks.values() {
             let chunk = &chunk_state.chunk;
             let Some(mesh) = &chunk_state.mesh else {
@@ -362,11 +362,12 @@ impl App {
             let mesh_data = vw_render_api::mesh_to_data(mesh);
             let transform = Self::chunk_transform(chunk.cx, chunk.cy, chunk.cz, block_size);
             let rx = chunk.cx.div_euclid(region_size);
+            let ry = chunk.cy.div_euclid(region_size);
             let rz = chunk.cz.div_euclid(region_size);
-            region_groups.entry((rx, rz)).or_default().push((mesh_data, transform));
+            region_groups.entry((rx, ry, rz)).or_default().push((mesh_data, transform));
         }
-        for ((rx, rz), meshes) in region_groups {
-            renderer.upload_region_mesh(rx, rz, &meshes);
+        for ((rx, ry, rz), meshes) in region_groups {
+            renderer.upload_region_mesh(rx, ry, rz, &meshes);
         }
         for chunk_state in game_state.chunks.values() {
             let c = &chunk_state.chunk;
@@ -844,9 +845,10 @@ impl App {
             let cs = game_state.chunks.get_mut(&(*cx, *cy, *cz)).unwrap();
             cs.mesh = Some(mesh);
             let rx = cx.div_euclid(region_size);
+            let ry = cy.div_euclid(region_size);
             let rz = cz.div_euclid(region_size);
-            self.dirty_regions.insert((rx, rz));
-            dirty_region_set.insert((rx, rz));
+            self.dirty_regions.insert((rx, ry, rz));
+            dirty_region_set.insert((rx, ry, rz));
         }
         if !to_rebuild.is_empty() {
             log::info!(
@@ -877,33 +879,35 @@ impl App {
         // 玩家当前所在 region（提前计算，避免循环中重复算）
         let pos = game_state.camera_controller.position();
         let player_cx = (pos[0] / block_size).floor() as i32 / vw_core::CHUNK_SIZE as i32;
+        let player_cy = (pos[1] / block_size).floor() as i32 / vw_core::CHUNK_SIZE as i32;
         let player_cz = (pos[2] / block_size).floor() as i32 / vw_core::CHUNK_SIZE as i32;
+        let player_ry = player_cy.div_euclid(region_size);
         let player_rx = player_cx.div_euclid(region_size);
         let player_rz = player_cz.div_euclid(region_size);
 
         // 取出所有 dirty region，避免迭代时修改集合
-        let dirty: Vec<(i32, i32)> = self.dirty_regions.drain().collect();
+        let dirty: Vec<(i32, i32, i32)> = self.dirty_regions.drain().collect();
         let mut total_meshes = 0usize;
         let mut player_in_dirty_region = false;
 
         let is_dynamic = game_state.config.world_gen.load_radius_chunks > 0;
-        for (rx, rz) in &dirty {
+        for (rx, ry, rz) in &dirty {
             // 固定世界模式：若该 region 还有 chunk 在 pending 队列中未消费，先不上传
             // 动态世界模式：放宽条件，允许有少量 pending 的 region 上传（避免永远延迟）
-            let pending = self.pending_region_count.get(&(*rx, *rz)).copied().unwrap_or(0);
+            let pending = self.pending_region_count.get(&(*rx, *ry, *rz)).copied().unwrap_or(0);
             if !is_dynamic && pending > 0 {
-                self.dirty_regions.insert((*rx, *rz));
+                self.dirty_regions.insert((*rx, *ry, *rz));
                 continue;
             }
             // 动态模式下玩家所在 region 严格要求稳定（避免闪烁）
-            if is_dynamic && pending > 0 && *rx == player_rx && *rz == player_rz {
-                self.dirty_regions.insert((*rx, *rz));
+            if is_dynamic && pending > 0 && *rx == player_rx && *ry == player_ry && *rz == player_rz {
+                self.dirty_regions.insert((*rx, *ry, *rz));
                 continue;
             }
 
             let mut meshes = Vec::new();
             // 通过 region_index 直接获取该 region 的 chunk 坐标列表
-            if let Some(chunk_keys) = game_state.region_index.get(&(*rx, *rz)) {
+            if let Some(chunk_keys) = game_state.region_index.get(&(*rx, *ry, *rz)) {
                 for &key in chunk_keys {
                     if let Some(cs) = game_state.chunks.get(&key) {
                         if let Some(mesh) = &cs.mesh {
@@ -917,10 +921,10 @@ impl App {
                 }
             }
             total_meshes += meshes.len();
-            renderer.upload_region_mesh(*rx, *rz, &meshes);
+            renderer.upload_region_mesh(*rx, *ry, *rz, &meshes);
 
             // 若玩家位于本 region，标记需要防覆盖检查
-            if *rx == player_rx && *rz == player_rz {
+            if *rx == player_rx && *ry == player_ry && *rz == player_rz {
                 player_in_dirty_region = true;
             }
         }
@@ -1390,8 +1394,9 @@ impl App {
             let region_size = game_state.config.region_size as i32;
             for cs in game_state.chunks.values() {
                 let rx = cs.chunk.cx.div_euclid(region_size);
+                let ry = cs.chunk.cy.div_euclid(region_size);
                 let rz = cs.chunk.cz.div_euclid(region_size);
-                self.dirty_regions.insert((rx, rz));
+                self.dirty_regions.insert((rx, ry, rz));
             }
             game_state.rebuild_region_index(region_size);
             log::info!("[RegionBatch] region_size {} → {}，标记 {} 个 chunk 为 dirty", old_region_size, region_size, game_state.chunks.len());
@@ -1555,14 +1560,15 @@ impl App {
                     game_state.chunks.remove(key);
                     self.loaded_chunk_keys.remove(key);
                     let rx = key.0.div_euclid(region_size);
+                    let ry = key.1.div_euclid(region_size);
                     let rz = key.2.div_euclid(region_size);
-                    if let Some(list) = game_state.region_index.get_mut(&(rx, rz)) {
+                    if let Some(list) = game_state.region_index.get_mut(&(rx, ry, rz)) {
                         list.retain(|k| k != key);
                         if list.is_empty() {
-                            game_state.region_index.remove(&(rx, rz));
+                            game_state.region_index.remove(&(rx, ry, rz));
                         }
                     }
-                    self.dirty_regions.insert((rx, rz));
+                    self.dirty_regions.insert((rx, ry, rz));
                 }
             }
 
@@ -1586,8 +1592,9 @@ impl App {
         if !poll_batch.is_empty() {
             for cs in &poll_batch {
                 let rx = cs.chunk.cx.div_euclid(region_size);
+                let ry = cs.chunk.cy.div_euclid(region_size);
                 let rz = cs.chunk.cz.div_euclid(region_size);
-                *self.pending_region_count.entry((rx, rz)).or_insert(0) += 1;
+                *self.pending_region_count.entry((rx, ry, rz)).or_insert(0) += 1;
             }
             game_state.pending_chunks.extend(poll_batch);
         }
@@ -1639,13 +1646,14 @@ impl App {
             }
 
             let rx = key.0.div_euclid(region_size);
+            let ry = key.1.div_euclid(region_size);
             let rz = key.2.div_euclid(region_size);
-            self.dirty_regions.insert((rx, rz));
+            self.dirty_regions.insert((rx, ry, rz));
 
-            if let Some(count) = self.pending_region_count.get_mut(&(rx, rz)) {
+            if let Some(count) = self.pending_region_count.get_mut(&(rx, ry, rz)) {
                 *count -= 1;
                 if *count == 0 {
-                    self.pending_region_count.remove(&(rx, rz));
+                    self.pending_region_count.remove(&(rx, ry, rz));
                 }
             }
         }
