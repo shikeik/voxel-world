@@ -570,6 +570,40 @@ fn world_tab(
 
     ui.add_space(8.0);
     ui.separator();
+    ui.label(egui::RichText::new("生成原点（重生点）:").color(egui::Color32::WHITE));
+    let max_h = game_state.config.world_height_blocks;
+    ui.horizontal(|ui| {
+        ui.label("X:");
+        ui.add(
+            egui::Slider::new(&mut game_state.config.world_gen.origin_x, -2048..=2048)
+                .step_by(1.0)
+                .text("blocks"),
+        );
+    });
+    ui.horizontal(|ui| {
+        ui.label("Y:");
+        ui.add(
+            egui::Slider::new(&mut game_state.config.world_gen.origin_y, 0..=max_h)
+                .step_by(1.0)
+                .text("blocks"),
+        );
+    });
+    ui.horizontal(|ui| {
+        ui.label("Z:");
+        ui.add(
+            egui::Slider::new(&mut game_state.config.world_gen.origin_z, -2048..=2048)
+                .step_by(1.0)
+                .text("blocks"),
+        );
+    });
+    ui.label(
+        egui::RichText::new("↑ 动态世界：加载中心；固定世界：重生点所在列")
+            .color(egui::Color32::GRAY)
+            .size(11.0),
+    );
+
+    ui.add_space(8.0);
+    ui.separator();
     ui.label(egui::RichText::new("加载范围:").color(egui::Color32::WHITE));
     if is_dynamic {
         ui.horizontal(|ui| {
