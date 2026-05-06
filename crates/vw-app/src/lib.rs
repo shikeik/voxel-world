@@ -1652,12 +1652,13 @@ fn draw_ui(
                                     .size(DEFAULT_HUD_FONT_SIZE),
                             );
                             let pos = game_state.camera().position;
+                            let bs = game_state.config.block_size;
                             ui.label(
                                 egui::RichText::new(format!(
                                     "玩家: [{:.1} {:.1} {:.1}] {} | {:.0}°/{:.0}°",
-                                    pos[0],
-                                    pos[1],
-                                    pos[2],
+                                    pos[0] / bs,
+                                    pos[1] / bs,
+                                    pos[2] / bs,
                                     game_state.compass(),
                                     game_state.yaw().to_degrees(),
                                     game_state.pitch().to_degrees(),
@@ -1737,10 +1738,16 @@ fn draw_ui(
                                     .color(egui::Color32::WHITE)
                                     .size(DEFAULT_HUD_FONT_SIZE),
                             );
+                            let total_voxels = game_state.chunks.len() * vw_core::CHUNK_VOLUME;
                             ui.label(
-                                egui::RichText::new(format!("Voxels: {}", perf.voxel_count))
-                                    .color(egui::Color32::WHITE)
-                                    .size(DEFAULT_HUD_FONT_SIZE),
+                                egui::RichText::new(format!(
+                                    "体素: {} / {} ({}% 空气)",
+                                    perf.voxel_count,
+                                    total_voxels,
+                                    100 - (perf.voxel_count * 100 / total_voxels.max(1)),
+                                ))
+                                .color(egui::Color32::WHITE)
+                                .size(DEFAULT_HUD_FONT_SIZE),
                             );
                             ui.label(
                                 egui::RichText::new(format!(
