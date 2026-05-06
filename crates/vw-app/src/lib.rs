@@ -300,7 +300,7 @@ impl App {
             video_modes: Vec::new(),
             fps_display_history: Vec::with_capacity(120),
             extreme_mode: false,
-            frame_diag_enabled: true,
+            frame_diag_enabled: false,
             frame_diag: FrameDiagnostics::new(),
             world_regen_logged: false,
             memory_mb: 0,
