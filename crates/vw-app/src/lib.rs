@@ -1570,7 +1570,11 @@ impl App {
             }
         }
 
-        // 3. 开局传送（仅第一次）
+        // 3. 更新性能统计
+        game_state.perf_stats.fast_track_chunks = fast_done;
+        game_state.perf_stats.slow_track_chunks = slow_done;
+
+        // 4. 开局传送（仅第一次）
         if !game_state.first_spawn_done {
             game_state.try_set_spawn_point();
         }
@@ -1901,6 +1905,14 @@ fn draw_ui(
                                     fps_history_len,
                                 ))
                                 .color(egui::Color32::WHITE)
+                                .size(DEFAULT_HUD_FONT_SIZE),
+                            );
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "Fast: {} | Slow: {}",
+                                    perf.fast_track_chunks, perf.slow_track_chunks
+                                ))
+                                .color(egui::Color32::LIGHT_BLUE)
                                 .size(DEFAULT_HUD_FONT_SIZE),
                             );
                             ui.label(

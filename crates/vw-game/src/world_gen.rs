@@ -325,11 +325,10 @@ fn dual_track_generate(
         (0..world_cy).collect()
     };
 
-    // 3. 地形数据存储 + 已 meshing 的坐标记录
+    // 3. 地形数据存储 + 已最终慢轨 meshing 的柱记录
     let mut grid: HashMap<(i32, i32, i32), Chunk> = HashMap::new();
     let mut pending_send: Vec<ChunkState> = Vec::new();
-    // 已慢轨 meshing 的坐标集合（避免同一 chunk 被多个邻居重复触发慢轨）
-    let mut slow_tracked: std::collections::HashSet<(i32, i32, i32)> = std::collections::HashSet::new();
+    let mut slow_tracked_columns: std::collections::HashSet<(i32, i32)> = std::collections::HashSet::new();
 
     let batch_size = gen_config.worker_batch_columns.max(1) as usize;
 
@@ -450,46 +449,58 @@ fn dual_track_generate(
             }
         }
 
-        // 阶段2b：串行慢轨 meshing（涉及 slow_tracked 共享状态，保持串行）。
+        // 阶段2b：串行慢轨 meshing（最终版）。
+        // 每根柱只进行一次最终慢轨，条件是全部 4 个水平邻居都已在 grid 中。
+        // 候选柱 = 当前 batch 的柱 + 它们的直接邻居（这些柱的邻居完成状态可能因本 batch 而改变）。
+        let mut candidates: std::collections::HashSet<(i32, i32)> = std::collections::HashSet::new();
         for &(cx, cz, _) in columns_batch {
+            candidates.insert((cx, cz));
             for (nx, nz) in [(cx + 1, cz), (cx - 1, cz), (cx, cz + 1), (cx, cz - 1)] {
-                if nx < 0 || nx >= world_cx || nz < 0 || nz >= world_cz {
-                    continue;
-                }
-                let neighbor_complete = cy_range.iter().all(|&cy| {
-                    if spherical {
-                        let dy = cy - origin_cy;
-                        let dx = nx - origin_cx;
-                        let dz = nz - origin_cz;
-                        if dx * dx + dy * dy + dz * dz > radius_sq {
-                            return true; // 球外的 chunk 视为"已完成"
-                        }
-                    }
-                    grid.contains_key(&(nx, cy, nz))
-                });
-                if !neighbor_complete {
-                    continue;
-                }
-                for &cy in &cy_range {
-                    if spherical {
-                        let dy = cy - origin_cy;
-                        let dx = nx - origin_cx;
-                        let dz = nz - origin_cz;
-                        if dx * dx + dy * dy + dz * dz > radius_sq {
-                            continue;
-                        }
-                    }
-                    let key = (nx, cy, nz);
-                    if slow_tracked.contains(&key) {
-                        continue;
-                    }
-                    let chunk = grid.get(&key).unwrap();
-                    let neighbors =
-                        build_neighbors_from_map(&grid, nx, cy, nz, world_cx, world_cy, world_cz);
-                    pending_send.push(mesh_chunk_state_no_perf(chunk, neighbors));
-                    slow_tracked.insert(key);
+                if nx >= 0 && nx < world_cx && nz >= 0 && nz < world_cz {
+                    candidates.insert((nx, nz));
                 }
             }
+        }
+        for (cx, cz) in candidates {
+            if slow_tracked_columns.contains(&(cx, cz)) {
+                continue;
+            }
+            let all_neighbors_ready = [(cx + 1, cz), (cx - 1, cz), (cx, cz + 1), (cx, cz - 1)]
+                .iter()
+                .all(|(nx, nz)| {
+                    if *nx < 0 || *nx >= world_cx || *nz < 0 || *nz >= world_cz {
+                        return true;
+                    }
+                    cy_range.iter().all(|&cy| {
+                        if spherical {
+                            let dy = cy - origin_cy;
+                            let dx = nx - origin_cx;
+                            let dz = nz - origin_cz;
+                            if dx * dx + dy * dy + dz * dz > radius_sq {
+                                return true; // 球外视为已完成
+                            }
+                        }
+                        grid.contains_key(&(*nx, cy, *nz))
+                    })
+                });
+            if !all_neighbors_ready {
+                continue;
+            }
+            for &cy in &cy_range {
+                if spherical {
+                    let dy = cy - origin_cy;
+                    let dx = cx - origin_cx;
+                    let dz = cz - origin_cz;
+                    if dx * dx + dy * dy + dz * dz > radius_sq {
+                        continue;
+                    }
+                }
+                let chunk = grid.get(&(cx, cy, cz)).unwrap();
+                let neighbors =
+                    build_neighbors_from_map(&grid, cx, cy, cz, world_cx, world_cy, world_cz);
+                pending_send.push(mesh_chunk_state_no_perf(chunk, neighbors));
+            }
+            slow_tracked_columns.insert((cx, cz));
         }
 
         // 发送当前 batch

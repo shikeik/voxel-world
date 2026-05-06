@@ -30,6 +30,10 @@ pub struct PerfStats {
     pub voxel_count: usize,
     /// 含非空气方块的 chunk 数（惰性刷新）。
     pub non_empty_chunks: usize,
+    /// 本帧新增 chunk 数（快轨）。
+    pub fast_track_chunks: usize,
+    /// 本帧替换 chunk 数（慢轨）。
+    pub slow_track_chunks: usize,
     /// 体素统计上次刷新时间。
     last_cache_time: web_time::Instant,
 }
@@ -48,6 +52,8 @@ impl PerfStats {
             triangles: 0,
             voxel_count: 0,
             non_empty_chunks: 0,
+            fast_track_chunks: 0,
+            slow_track_chunks: 0,
             last_cache_time: web_time::Instant::now(),
         }
     }
@@ -56,6 +62,8 @@ impl PerfStats {
     pub fn reset_frame(&mut self) {
         self.draw_calls = 0;
         self.triangles = 0;
+        self.fast_track_chunks = 0;
+        self.slow_track_chunks = 0;
     }
 
     /// 惰性刷新体素统计（每 500ms 最多一次）。
