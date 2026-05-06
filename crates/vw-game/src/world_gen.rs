@@ -427,9 +427,8 @@ fn dual_track_generate(
                     .collect()
             });
             for col in fast_results {
-                for (cx, cy, cz, cs) in col {
+                for (_, _, _, cs) in col {
                     pending_send.push(cs);
-                    slow_tracked.insert((cx, cy, cz));
                 }
             }
         }
@@ -447,7 +446,6 @@ fn dual_track_generate(
                     let neighbors =
                         build_neighbors_from_map(&grid, cx, cy, cz, world_cx, world_cy, world_cz);
                     pending_send.push(mesh_chunk_state_no_perf(chunk, neighbors));
-                    slow_tracked.insert((cx, cy, cz));
                 }
             }
         }
