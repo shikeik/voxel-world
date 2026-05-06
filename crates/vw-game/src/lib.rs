@@ -116,31 +116,17 @@ pub enum WindowMode {
 // 世界生成配置
 // ------------------------------------------------------------------
 
-/// 柱扩散顺序模式。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum ColumnOrder {
-    /// 径向扩散：按欧氏距离从中心向外排序（视觉效果近似圆形/扇形）。
-    #[default]
-    Radial,
-    /// 正方形环层：按同心正方形层从中心向外遍历（类似螺旋但被边界裁剪后易退化为扫描线）。
-    SquareRing,
-    /// 扫描线顺序（cx 优先，然后 cz）。
-    Scanline,
-}
-
 /// 世界生成配置（独立配置结构）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WorldGenConfig {
     /// 出生点方块坐标 X（生成原点）。
     pub origin_x: i32,
+    /// 出生点方块坐标 Y（生成原点）。
+    pub origin_y: i32,
     /// 出生点方块坐标 Z（生成原点）。
     pub origin_z: i32,
-    /// 柱扩散顺序。
-    pub column_order: ColumnOrder,
-    /// 柱内是否从上到下生成（true = 顶优先，false = 底优先）。
-    pub top_to_bottom: bool,
-    /// 后台线程每批发送多少根柱（1 = 逐柱即时发送）。
-    pub worker_batch_columns: usize,
+    /// 后台线程每批发送多少个 chunk。
+    pub worker_batch_chunks: usize,
     /// 快轨限流阀：每帧最多上传多少新 chunk。
     pub fast_track_max_per_frame: usize,
     /// 慢轨限流阀：每帧最多替换多少已有 chunk。
@@ -157,10 +143,9 @@ impl Default for WorldGenConfig {
     fn default() -> Self {
         Self {
             origin_x: 0,
+            origin_y: 128,
             origin_z: 0,
-            column_order: ColumnOrder::Radial,
-            top_to_bottom: true,
-            worker_batch_columns: 8,
+            worker_batch_chunks: 128,
             fast_track_max_per_frame: 8,
             slow_track_max_per_frame: 4,
             enable_dual_track: true,

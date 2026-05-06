@@ -569,11 +569,11 @@ fn world_tab(
             .size(11.0),
     );
     ui.horizontal(|ui| {
-        ui.label("并行柱数:");
+        ui.label("并行 Chunk 数:");
         ui.add(
-            egui::Slider::new(&mut game_state.config.world_gen.worker_batch_columns, 1..=64)
+            egui::Slider::new(&mut game_state.config.world_gen.worker_batch_chunks, 1..=1024)
                 .step_by(1.0)
-                .text("柱/batch"),
+                .text("chunk/batch"),
         );
     });
     ui.label(

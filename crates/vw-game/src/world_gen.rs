@@ -5,7 +5,7 @@ use std::sync::mpsc;
 use vw_core::{Chunk, WorldType, CHUNK_SIZE};
 use vw_mesh::{greedy_mesh_with_neighbors, Neighbors};
 
-use crate::{ChunkState, ColumnOrder, WorldGenConfig};
+use crate::{ChunkState, WorldGenConfig};
 
 // 平台特定：后台线程优先级设置
 #[cfg(windows)]
@@ -266,8 +266,8 @@ fn dual_track_generate(
     tx: mpsc::Sender<Option<Vec<ChunkState>>>,
 ) {
     let origin_cx = gen_config.origin_x.div_euclid(CHUNK_SIZE as i32);
+    let origin_cy = gen_config.origin_y.div_euclid(CHUNK_SIZE as i32);
     let origin_cz = gen_config.origin_z.div_euclid(CHUNK_SIZE as i32);
-    let origin_cy = world_cy / 2;
 
     // 球形加载半径（chunk 单位），0 = 不限制
     let radius_chunks = if gen_config.load_radius_blocks > 0 {
@@ -278,59 +278,33 @@ fn dual_track_generate(
     let radius_sq = radius_chunks.saturating_mul(radius_chunks);
     let spherical = gen_config.load_radius_blocks > 0;
 
-    // 1. 确定柱顺序（球形加载时过滤并排序）
-    let columns: Vec<(i32, i32, i32)> = {
-        let base = match gen_config.column_order {
-            ColumnOrder::Radial => columns_radial(origin_cx, origin_cz, world_cx, world_cz),
-            ColumnOrder::SquareRing => columns_square_ring(origin_cx, origin_cz, world_cx, world_cz),
-            ColumnOrder::Scanline => columns_scanline(world_cx, world_cz),
-        };
-        let mut cols: Vec<_> = base
-            .into_iter()
-            .filter_map(|(cx, cz)| {
+    // 1. 生成所有 chunk 坐标，按 3D 距离排序（从中心向外）
+    let mut all_chunks: Vec<(i32, i32, i32, i32)> = Vec::new();
+    for cx in 0..world_cx {
+        for cz in 0..world_cz {
+            for cy in 0..world_cy {
                 let dx = cx - origin_cx;
+                let dy = cy - origin_cy;
                 let dz = cz - origin_cz;
-                let dist_sq = dx * dx + dz * dz;
+                let dist_sq = dx * dx + dy * dy + dz * dz;
                 if spherical && dist_sq > radius_sq {
-                    return None;
+                    continue;
                 }
-                Some((cx, cz, dist_sq))
-            })
-            .collect();
-        // 按水平距离排序（从中心向外）
-        cols.sort_by_key(|(_, _, dist_sq)| *dist_sq);
-        cols
-    };
-
-    // 2. 柱内 Y 层顺序
-    let cy_range: Vec<i32> = if spherical {
-        // 球形加载：从 origin_y 向上下扩散（近处优先）
-        let mut range = Vec::with_capacity(world_cy as usize);
-        for dy in 0..world_cy {
-            let cy_up = origin_cy + dy;
-            if cy_up >= 0 && cy_up < world_cy {
-                range.push(cy_up);
-            }
-            if dy > 0 {
-                let cy_down = origin_cy - dy;
-                if cy_down >= 0 && cy_down < world_cy {
-                    range.push(cy_down);
-                }
+                all_chunks.push((cx, cy, cz, dist_sq));
             }
         }
-        range
-    } else if gen_config.top_to_bottom {
-        (0..world_cy).rev().collect()
-    } else {
-        (0..world_cy).collect()
-    };
+    }
+    if spherical {
+        all_chunks.sort_by_key(|(_, _, _, dist_sq)| *dist_sq);
+    }
 
-    // 3. 地形数据存储 + 已最终慢轨 meshing 的柱记录
+    // 2. 地形数据存储 + 已最终慢轨 meshing 的 chunk 记录
     let mut grid: HashMap<(i32, i32, i32), Chunk> = HashMap::new();
     let mut pending_send: Vec<ChunkState> = Vec::new();
-    let mut slow_tracked_columns: std::collections::HashSet<(i32, i32)> = std::collections::HashSet::new();
+    let mut slow_tracked_chunks: std::collections::HashSet<(i32, i32, i32)> =
+        std::collections::HashSet::new();
 
-    let batch_size = gen_config.worker_batch_columns.max(1) as usize;
+    let batch_size = gen_config.worker_batch_chunks.max(1);
 
     // 创建专用 rayon 线程池，限制并行度，避免抢光 CPU 导致主线程卡顿。
     #[cfg(not(target_arch = "wasm32"))]
@@ -340,167 +314,140 @@ fn dual_track_generate(
         .unwrap();
 
     // 按 batch 处理：每批并行生成地形 → 串行 meshing → 发送。
-    // 避免一次性生成全部 chunk 导致内存爆炸和主线程饿死。
-    for columns_batch in columns.chunks(batch_size) {
-        // 阶段1：并行生成当前 batch 的所有柱（Simplex 噪声纯计算，无共享状态）。
+    for chunk_batch in all_chunks.chunks(batch_size) {
+        // 阶段1：并行生成当前 batch 的所有 chunk（Simplex 噪声纯计算，无共享状态）。
         #[cfg(not(target_arch = "wasm32"))]
         {
             use rayon::prelude::*;
-            let batch_chunks: Vec<Vec<(i32, i32, i32, Chunk)>> = pool.install(|| {
-                columns_batch
+            let batch_results: Vec<(i32, i32, i32, Chunk)> = pool.install(|| {
+                chunk_batch
                     .par_iter()
-                    .map(|(cx, cz, dist_sq)| {
-                        let mut col = Vec::with_capacity(world_cy as usize);
-                        for &cy in &cy_range {
-                            if spherical {
-                                let dy = cy - origin_cy;
-                                if dist_sq + dy * dy > radius_sq {
-                                    continue;
-                                }
-                            }
-                            let mut chunk = Chunk::new(*cx, cy, *cz);
-                            chunk.generate_terrain(
-                                world_type,
-                                max_terrain_height,
-                                world_height_blocks,
-                                noise_config,
-                            );
-                            col.push((*cx, cy, *cz, chunk));
-                        }
-                        col
+                    .map(|(cx, cy, cz, _)| {
+                        let mut chunk = Chunk::new(*cx, *cy, *cz);
+                        chunk.generate_terrain(
+                            world_type,
+                            max_terrain_height,
+                            world_height_blocks,
+                            noise_config,
+                        );
+                        (*cx, *cy, *cz, chunk)
                     })
                     .collect()
             });
-            for col in batch_chunks {
-                for (cx, cy, cz, chunk) in col {
-                    grid.insert((cx, cy, cz), chunk);
-                }
+            for (cx, cy, cz, chunk) in batch_results {
+                grid.insert((cx, cy, cz), chunk);
             }
         }
         #[cfg(target_arch = "wasm32")]
         {
-            for (cx, cz, dist_sq) in columns_batch {
-                for &cy in &cy_range {
-                    if spherical {
-                        let dy = cy - origin_cy;
-                        if dist_sq + dy * dy > radius_sq {
-                            continue;
-                        }
-                    }
-                    let mut chunk = Chunk::new(*cx, cy, *cz);
-                    chunk.generate_terrain(
-                        world_type,
-                        max_terrain_height,
-                        world_height_blocks,
-                        noise_config,
-                    );
-                    grid.insert((*cx, cy, *cz), chunk);
-                }
+            for (cx, cy, cz, _) in chunk_batch {
+                let mut chunk = Chunk::new(*cx, *cy, *cz);
+                chunk.generate_terrain(
+                    world_type,
+                    max_terrain_height,
+                    world_height_blocks,
+                    noise_config,
+                );
+                grid.insert((*cx, *cy, *cz), chunk);
             }
         }
 
-        // 阶段2a：并行快轨 meshing（每个柱独立，只读 grid，线程安全）。
+        // 阶段2a：并行快轨 meshing（每个 chunk 独立，只读 grid，线程安全）。
         #[cfg(not(target_arch = "wasm32"))]
         {
             use rayon::prelude::*;
-            let fast_results: Vec<Vec<(i32, i32, i32, ChunkState)>> = pool.install(|| {
-                columns_batch
+            let fast_results: Vec<(i32, i32, i32, ChunkState)> = pool.install(|| {
+                chunk_batch
                     .par_iter()
-                    .map(|(cx, cz, dist_sq)| {
-                        let mut col = Vec::with_capacity(world_cy as usize);
-                        for &cy in &cy_range {
-                            if spherical {
-                                let dy = cy - origin_cy;
-                                if dist_sq + dy * dy > radius_sq {
-                                    continue;
-                                }
-                            }
-                            let chunk = grid.get(&(*cx, cy, *cz)).unwrap();
-                            let neighbors = build_neighbors_from_map(
-                                &grid, *cx, cy, *cz, world_cx, world_cy, world_cz,
-                            );
-                            col.push((*cx, cy, *cz, mesh_chunk_state_no_perf(chunk, neighbors)));
-                        }
-                        col
+                    .map(|(cx, cy, cz, _)| {
+                        let chunk = grid.get(&(*cx, *cy, *cz)).unwrap();
+                        let neighbors = build_neighbors_from_map(
+                            &grid, *cx, *cy, *cz, world_cx, world_cy, world_cz,
+                        );
+                        (*cx, *cy, *cz, mesh_chunk_state_no_perf(chunk, neighbors))
                     })
                     .collect()
             });
-            for col in fast_results {
-                for (_, _, _, cs) in col {
-                    pending_send.push(cs);
-                }
+            for (_, _, _, cs) in fast_results {
+                pending_send.push(cs);
             }
         }
         #[cfg(target_arch = "wasm32")]
         {
-            for &(cx, cz, dist_sq) in columns_batch {
-                for &cy in &cy_range {
-                    if spherical {
-                        let dy = cy - origin_cy;
-                        if dist_sq + dy * dy > radius_sq {
-                            continue;
-                        }
-                    }
-                    let chunk = grid.get(&(cx, cy, cz)).unwrap();
-                    let neighbors =
-                        build_neighbors_from_map(&grid, cx, cy, cz, world_cx, world_cy, world_cz);
-                    pending_send.push(mesh_chunk_state_no_perf(chunk, neighbors));
-                }
+            for (cx, cy, cz, _) in chunk_batch {
+                let chunk = grid.get(&(*cx, *cy, *cz)).unwrap();
+                let neighbors = build_neighbors_from_map(
+                    &grid, *cx, *cy, *cz, world_cx, world_cy, world_cz,
+                );
+                pending_send.push(mesh_chunk_state_no_perf(chunk, neighbors));
             }
         }
 
-        // 阶段2b：串行慢轨 meshing（最终版）。
-        // 每根柱只进行一次最终慢轨，条件是全部 4 个水平邻居都已在 grid 中。
-        // 候选柱 = 当前 batch 的柱 + 它们的直接邻居（这些柱的邻居完成状态可能因本 batch 而改变）。
-        let mut candidates: std::collections::HashSet<(i32, i32)> = std::collections::HashSet::new();
-        for &(cx, cz, _) in columns_batch {
-            candidates.insert((cx, cz));
-            for (nx, nz) in [(cx + 1, cz), (cx - 1, cz), (cx, cz + 1), (cx, cz - 1)] {
-                if nx >= 0 && nx < world_cx && nz >= 0 && nz < world_cz {
-                    candidates.insert((nx, nz));
+        // 阶段2b：串行慢轨 meshing（chunk 级最终版）。
+        // 每个 chunk 只进行一次最终慢轨，条件是全部 6 个邻居都已在 grid 中。
+        // 候选 chunk = 当前 batch 的所有 chunk + 它们的 6 个直接邻居。
+        let mut candidates: std::collections::HashSet<(i32, i32, i32)> =
+            std::collections::HashSet::new();
+        for (cx, cy, cz, _) in chunk_batch {
+            candidates.insert((*cx, *cy, *cz));
+            for (nx, ny, nz) in [
+                (cx + 1, *cy, *cz),
+                (cx - 1, *cy, *cz),
+                (*cx, cy + 1, *cz),
+                (*cx, cy - 1, *cz),
+                (*cx, *cy, cz + 1),
+                (*cx, *cy, cz - 1),
+            ] {
+                if nx >= 0 && nx < world_cx && ny >= 0 && ny < world_cy && nz >= 0 && nz < world_cz
+                {
+                    candidates.insert((nx, ny, nz));
                 }
             }
         }
-        for (cx, cz) in candidates {
-            if slow_tracked_columns.contains(&(cx, cz)) {
+        for (cx, cy, cz) in candidates {
+            if slow_tracked_chunks.contains(&(cx, cy, cz)) {
                 continue;
             }
-            let all_neighbors_ready = [(cx + 1, cz), (cx - 1, cz), (cx, cz + 1), (cx, cz - 1)]
-                .iter()
-                .all(|(nx, nz)| {
-                    if *nx < 0 || *nx >= world_cx || *nz < 0 || *nz >= world_cz {
-                        return true;
+            // 检查 6 个邻居是否都已完成（或球外）
+            let all_neighbors_ready = [
+                (cx + 1, cy, cz),
+                (cx - 1, cy, cz),
+                (cx, cy + 1, cz),
+                (cx, cy - 1, cz),
+                (cx, cy, cz + 1),
+                (cx, cy, cz - 1),
+            ]
+            .iter()
+            .all(|(nx, ny, nz)| {
+                if *nx < 0 || *nx >= world_cx || *ny < 0 || *ny >= world_cy || *nz < 0 || *nz >= world_cz {
+                    return true;
+                }
+                if spherical {
+                    let dx = nx - origin_cx;
+                    let dy = ny - origin_cy;
+                    let dz = nz - origin_cz;
+                    if dx * dx + dy * dy + dz * dz > radius_sq {
+                        return true; // 球外视为已完成
                     }
-                    cy_range.iter().all(|&cy| {
-                        if spherical {
-                            let dy = cy - origin_cy;
-                            let dx = nx - origin_cx;
-                            let dz = nz - origin_cz;
-                            if dx * dx + dy * dy + dz * dz > radius_sq {
-                                return true; // 球外视为已完成
-                            }
-                        }
-                        grid.contains_key(&(*nx, cy, *nz))
-                    })
-                });
+                }
+                grid.contains_key(&(*nx, *ny, *nz))
+            });
             if !all_neighbors_ready {
                 continue;
             }
-            for &cy in &cy_range {
-                if spherical {
-                    let dy = cy - origin_cy;
-                    let dx = cx - origin_cx;
-                    let dz = cz - origin_cz;
-                    if dx * dx + dy * dy + dz * dz > radius_sq {
-                        continue;
-                    }
+            if spherical {
+                let dx = cx - origin_cx;
+                let dy = cy - origin_cy;
+                let dz = cz - origin_cz;
+                if dx * dx + dy * dy + dz * dz > radius_sq {
+                    continue;
                 }
-                let chunk = grid.get(&(cx, cy, cz)).unwrap();
-                let neighbors =
-                    build_neighbors_from_map(&grid, cx, cy, cz, world_cx, world_cy, world_cz);
-                pending_send.push(mesh_chunk_state_no_perf(chunk, neighbors));
             }
-            slow_tracked_columns.insert((cx, cz));
+            let chunk = grid.get(&(cx, cy, cz)).unwrap();
+            let neighbors =
+                build_neighbors_from_map(&grid, cx, cy, cz, world_cx, world_cy, world_cz);
+            pending_send.push(mesh_chunk_state_no_perf(chunk, neighbors));
+            slow_tracked_chunks.insert((cx, cy, cz));
         }
 
         // 发送当前 batch
@@ -517,79 +464,6 @@ fn dual_track_generate(
 
     // 发送完成信号
     let _ = tx.send(None);
-}
-
-// ------------------------------------------------------------------
-// 柱排序算法
-// ------------------------------------------------------------------
-
-fn columns_radial(
-    center_cx: i32,
-    center_cz: i32,
-    world_cx: i32,
-    world_cz: i32,
-) -> Vec<(i32, i32)> {
-    let mut cols: Vec<(i32, i32)> = (0..world_cx)
-        .flat_map(|cx| (0..world_cz).map(move |cz| (cx, cz)))
-        .collect();
-    cols.sort_by_key(|(cx, cz)| {
-        let dx = cx - center_cx;
-        let dz = cz - center_cz;
-        dx * dx + dz * dz
-    });
-    cols
-}
-
-fn columns_square_ring(
-    center_cx: i32,
-    center_cz: i32,
-    world_cx: i32,
-    world_cz: i32,
-) -> Vec<(i32, i32)> {
-    let mut result = Vec::with_capacity((world_cx * world_cz) as usize);
-    let max_radius = world_cx.max(world_cz) as i32;
-
-    if center_cx >= 0 && center_cx < world_cx && center_cz >= 0 && center_cz < world_cz {
-        result.push((center_cx, center_cz));
-    }
-
-    for radius in 1..=max_radius {
-        // 上边缘（从右到左）
-        let z = center_cz - radius;
-        for x in (center_cx - radius)..=(center_cx + radius) {
-            if x >= 0 && x < world_cx && z >= 0 && z < world_cz {
-                result.push((x, z));
-            }
-        }
-        // 左边缘（从上到下）
-        let x = center_cx - radius;
-        for z in (center_cz - radius + 1)..=(center_cz + radius) {
-            if x >= 0 && x < world_cx && z >= 0 && z < world_cz {
-                result.push((x, z));
-            }
-        }
-        // 下边缘（从左到右）
-        let z = center_cz + radius;
-        for x in (center_cx - radius + 1)..=(center_cx + radius) {
-            if x >= 0 && x < world_cx && z >= 0 && z < world_cz {
-                result.push((x, z));
-            }
-        }
-        // 右边缘（从下到上）
-        let x = center_cx + radius;
-        for z in (center_cz - radius)..=(center_cz + radius - 1) {
-            if x >= 0 && x < world_cx && z >= 0 && z < world_cz {
-                result.push((x, z));
-            }
-        }
-    }
-    result
-}
-
-fn columns_scanline(world_cx: i32, world_cz: i32) -> Vec<(i32, i32)> {
-    (0..world_cx)
-        .flat_map(|cx| (0..world_cz).map(move |cz| (cx, cz)))
-        .collect()
 }
 
 // ------------------------------------------------------------------
@@ -727,98 +601,4 @@ fn build_neighbors_from_map<'a>(
     ]
 }
 
-// ------------------------------------------------------------------
-// 可视化测试 — 三种柱排序算法的加载路径
-// ------------------------------------------------------------------
 
-#[cfg(test)]
-mod visual_tests {
-    use super::*;
-
-    fn print_order_grid(cols: &[(i32, i32)], world_cx: i32, world_cz: i32, name: &str) {
-        let mut grid = vec![vec![0usize; world_cx as usize]; world_cz as usize];
-        for (i, (cx, cz)) in cols.iter().enumerate() {
-            grid[*cz as usize][*cx as usize] = i + 1;
-        }
-        println!("\n========== {} ({}×{}, origin=0,0) ==========", name, world_cx, world_cz);
-        for z in 0..world_cz {
-            for x in 0..world_cx {
-                let v = grid[z as usize][x as usize];
-                if v == 0 {
-                    print!("  . ");
-                } else if v <= 9 {
-                    print!("  {} ", v);
-                } else if v <= 99 {
-                    print!(" {} ", v);
-                } else {
-                    print!("{:3} ", v);
-                }
-            }
-            println!();
-        }
-    }
-
-    fn print_heatmap(cols: &[(i32, i32)], world_cx: i32, world_cz: i32, name: &str) {
-        let total = cols.len();
-        let mut grid = vec![vec![0usize; world_cx as usize]; world_cz as usize];
-        for (i, (cx, cz)) in cols.iter().enumerate() {
-            grid[*cz as usize][*cx as usize] = i + 1;
-        }
-        println!("\n========== {} 热力图 (步数/总数) ==========", name);
-        for z in 0..world_cz {
-            for x in 0..world_cx {
-                let v = grid[z as usize][x as usize];
-                let ratio = v as f32 / total as f32;
-                let ch = if ratio == 0.0 {
-                    ' '
-                } else if ratio < 0.1 {
-                    '░'
-                } else if ratio < 0.2 {
-                    '▒'
-                } else if ratio < 0.4 {
-                    '▓'
-                } else {
-                    '█'
-                };
-                print!("{}", ch);
-            }
-            println!();
-        }
-    }
-
-    #[test]
-    fn debug_column_orders_8x8() {
-        let world_cx = 8;
-        let world_cz = 8;
-        let origin_cx = 0;
-        let origin_cz = 0;
-
-        let spiral = columns_square_ring(origin_cx, origin_cz, world_cx, world_cz);
-        let distance = columns_radial(origin_cx, origin_cz, world_cx, world_cz);
-        let scanline = columns_scanline(world_cx, world_cz);
-
-        print_order_grid(&spiral, world_cx, world_cz, "SquareRing (正方形层)");
-        print_order_grid(&distance, world_cx, world_cz, "Radial (欧氏距离)");
-        print_order_grid(&scanline, world_cx, world_cz, "Scanline (扫描线)");
-
-        print_heatmap(&spiral, world_cx, world_cz, "Spiral");
-        print_heatmap(&distance, world_cx, world_cz, "Distance");
-        print_heatmap(&scanline, world_cx, world_cz, "Scanline");
-    }
-
-    #[test]
-    fn debug_column_orders_16x16() {
-        let world_cx = 16;
-        let world_cz = 16;
-        let origin_cx = 0;
-        let origin_cz = 0;
-
-        let spiral = columns_square_ring(origin_cx, origin_cz, world_cx, world_cz);
-        let distance = columns_radial(origin_cx, origin_cz, world_cx, world_cz);
-        let scanline = columns_scanline(world_cx, world_cz);
-
-        print_heatmap(&spiral, world_cx, world_cz, "SquareRing 16×16");
-        print_heatmap(&distance, world_cx, world_cz, "Radial 16×16");
-        print_heatmap(&scanline, world_cx, world_cz, "Scanline 16×16");
-    }
-}
