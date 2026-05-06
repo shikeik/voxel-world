@@ -834,8 +834,10 @@ impl WgpuRenderer {
             let frustum = frustum::Frustum::from_vp(vp);
             let cam_pos = glam::Vec3::from(camera.position);
             let fog_far_sq = self.fog_far * self.fog_far;
+
+            // 收集可见 region 并按距离排序（从近到远），减少 overdraw
+            let mut visible: Vec<(&GpuRegionMesh, f32)> = Vec::new();
             for mesh in self.region_meshes.values().take(max_regions) {
-                // 距离裁剪：雾外不渲染
                 let center = glam::Vec3::new(
                     (mesh.aabb.min[0] + mesh.aabb.max[0]) * 0.5,
                     (mesh.aabb.min[1] + mesh.aabb.max[1]) * 0.5,
@@ -847,6 +849,12 @@ impl WgpuRenderer {
                 if !frustum.contains_aabb(&mesh.aabb) {
                     continue;
                 }
+                let dist_sq = (cam_pos - center).length_squared();
+                visible.push((mesh, dist_sq));
+            }
+            visible.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
+
+            for (mesh, _) in visible {
                 render_pass.set_vertex_buffer(0, mesh.vertex_buffer.slice(..));
                 render_pass
                     .set_index_buffer(mesh.index_buffer.slice(..), wgpu::IndexFormat::Uint32);

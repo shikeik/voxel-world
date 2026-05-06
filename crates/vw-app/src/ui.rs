@@ -392,7 +392,7 @@ fn display_tab(
     }
 }
 
-fn performance_tab(ui: &mut egui::Ui, game_state: &mut GameState, _renderer: &mut WgpuRenderer) {
+fn performance_tab(ui: &mut egui::Ui, game_state: &mut GameState, renderer: &mut WgpuRenderer) {
     ui.label(egui::RichText::new("渲染合批:").color(egui::Color32::WHITE));
     ui.horizontal(|ui| {
         ui.label("区域大小:");
@@ -472,6 +472,31 @@ fn performance_tab(ui: &mut egui::Ui, game_state: &mut GameState, _renderer: &mu
                 }
             });
     }
+
+    ui.add_space(8.0);
+    ui.separator();
+    ui.label(egui::RichText::new("诊断开关（逐个关闭排查帧率瓶颈）:").color(egui::Color32::WHITE));
+
+    let diag = &mut renderer.diagnostics;
+    ui.checkbox(&mut diag.enable_shadow_pass, "Shadow Pass");
+    ui.checkbox(&mut diag.enable_world_render, "World Render");
+    ui.checkbox(&mut diag.enable_gizmos, "Gizmos");
+    ui.checkbox(&mut diag.simple_fragment, "Simple Fragment（跳过光照/阴影/雾）");
+
+    ui.add_space(4.0);
+    ui.label(egui::RichText::new("限制渲染 region 数:").color(egui::Color32::LIGHT_GRAY));
+    ui.horizontal(|ui| {
+        let mut limit_enabled = diag.max_draw_chunks.is_some();
+        ui.checkbox(&mut limit_enabled, "启用限制");
+        if limit_enabled {
+            let current = diag.max_draw_chunks.unwrap_or(64);
+            let mut new_val = current as i32;
+            ui.add(egui::Slider::new(&mut new_val, 1..=256).text("regions"));
+            diag.max_draw_chunks = Some(new_val as usize);
+        } else {
+            diag.max_draw_chunks = None;
+        }
+    });
 }
 
 fn world_tab(
