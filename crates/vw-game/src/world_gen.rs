@@ -129,16 +129,18 @@ impl WorldGenerator {
             return;
         }
 
-        // 固定世界模式：全量生成
+        // 固定世界模式：全量生成，以 (0,0) 为中心向 ± 扩散
         let world_cx = config.world_cx;
         let world_cz = config.world_cz;
         let world_cy = config.world_height_blocks / CHUNK_SIZE as i32;
         let total = (world_cx * world_cy * world_cz) as usize;
         self.expected_count = total;
 
+        let x_min = -world_cx / 2;
+        let z_min = -world_cz / 2;
         let mut chunks = Vec::with_capacity(total);
-        for cx in 0..world_cx {
-            for cz in 0..world_cz {
+        for cx in x_min..x_min + world_cx {
+            for cz in z_min..z_min + world_cz {
                 for cy in 0..world_cy {
                     chunks.push((cx, cy, cz));
                 }
@@ -528,13 +530,16 @@ fn build_chunk_grid(
     world_height_blocks: i32,
     noise_config: &vw_core::noise::TerrainNoiseConfig,
 ) -> Vec<Vec<Vec<Chunk>>> {
+    // 固定世界以 (0,0) 为中心向 ± 扩散，与动态世界原点一致
+    let x_min = -world_cx / 2;
+    let z_min = -world_cz / 2;
     let mut chunk_grid = Vec::with_capacity(world_cy as usize);
     for cy in 0..world_cy {
         let mut z_layer = Vec::with_capacity(world_cz as usize);
         for cz in 0..world_cz {
             let mut row = Vec::with_capacity(world_cx as usize);
             for cx in 0..world_cx {
-                let mut chunk = Chunk::new(cx, cy, cz);
+                let mut chunk = Chunk::new(cx + x_min, cy, cz + z_min);
                 chunk.generate_terrain(
                     world_type,
                     max_terrain_height,
