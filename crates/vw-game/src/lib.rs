@@ -573,23 +573,25 @@ impl GameState {
     }
 
     /// 传送到重生点（原点柱最高非空气方块上方）。
-    /// 调用方需确保原点柱已加载。
+    /// 动态世界下只遍历已加载的 chunk，找到最高非空气方块。
     pub fn teleport_to_spawn(&mut self) {
         let ox = self.config.world_gen.origin_x;
         let oz = self.config.world_gen.origin_z;
         let cx = ox.div_euclid(CHUNK_SIZE as i32);
         let cz = oz.div_euclid(CHUNK_SIZE as i32);
-        let world_cy = self.config.world_height_blocks / CHUNK_SIZE as i32;
+        let lx = ox.rem_euclid(CHUNK_SIZE as i32) as usize;
+        let lz = oz.rem_euclid(CHUNK_SIZE as i32) as usize;
 
         let mut max_y = 0i32;
-        'outer: for cy in (0..world_cy).rev() {
-            if let Some(cs) = self.chunks.get(&(cx, cy, cz)) {
-                let lx = ox.rem_euclid(CHUNK_SIZE as i32) as usize;
-                let lz = oz.rem_euclid(CHUNK_SIZE as i32) as usize;
+        for (key, cs) in &self.chunks {
+            if key.0 == cx && key.2 == cz {
                 for ly in (0..CHUNK_SIZE).rev() {
                     if cs.chunk.get(lx, ly, lz) != BlockId::AIR {
-                        max_y = cy * CHUNK_SIZE as i32 + ly as i32;
-                        break 'outer;
+                        let y = key.1 * CHUNK_SIZE as i32 + ly as i32;
+                        if y > max_y {
+                            max_y = y;
+                        }
+                        break;
                     }
                 }
             }
@@ -611,20 +613,18 @@ impl GameState {
     }
 
     /// 计算安全出生点（MC 方式：放在最高非空气方块上方）。
-    /// 仅在原点柱全部加载后执行一次传送。
+    /// 动态世界下只要有原点柱的任意 chunk 已加载即可传送。
     pub fn try_set_spawn_point(&mut self) {
         if self.spawn_point_set {
             return;
         }
         let cx = self.config.world_gen.origin_x.div_euclid(CHUNK_SIZE as i32);
         let cz = self.config.world_gen.origin_z.div_euclid(CHUNK_SIZE as i32);
-        let world_cy = self.config.world_height_blocks / CHUNK_SIZE as i32;
 
-        // 检查原点柱是否已全部加载
-        for cy in 0..world_cy {
-            if !self.chunks.contains_key(&(cx, cy, cz)) {
-                return;
-            }
+        // 检查原点柱是否已有任何 chunk 加载
+        let any_loaded = self.chunks.keys().any(|(kx, _, kz)| *kx == cx && *kz == cz);
+        if !any_loaded {
+            return;
         }
 
         self.teleport_to_spawn();
