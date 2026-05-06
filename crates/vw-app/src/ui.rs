@@ -314,6 +314,14 @@ fn display_tab(
                 .text(""),
         );
     });
+    ui.horizontal(|ui| {
+        ui.label("阴影距离:");
+        ui.add(
+            egui::Slider::new(&mut game_state.config.shadow_max_distance, 100.0..=5000.0)
+                .step_by(100.0)
+                .text("blocks"),
+        );
+    });
     // ---- 窗口模式（仅桌面端） ----
     #[cfg(not(target_os = "android"))]
     {
@@ -484,10 +492,16 @@ fn world_tab(ui: &mut egui::Ui, game_state: &mut GameState, renderer: &mut WgpuR
                 .text("blocks"),
         );
     });
+    let max_h = game_state.config.world_height_blocks;
+    if game_state.config.max_terrain_height > max_h {
+        game_state.config.max_terrain_height = max_h;
+    }
     ui.horizontal(|ui| {
         ui.label("最大地形高度:");
         ui.add(
-            egui::Slider::new(&mut game_state.config.max_terrain_height, 16..=400).text("blocks"),
+            egui::Slider::new(&mut game_state.config.max_terrain_height, 16..=max_h)
+                .step_by(16.0)
+                .text("blocks"),
         );
     });
 

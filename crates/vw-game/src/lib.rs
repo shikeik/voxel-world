@@ -204,6 +204,9 @@ pub struct GameConfig {
     pub shadow_bias: f32,
     /// 相机远裁剪面（单位：world units）
     pub camera_far: f32,
+    /// 阴影渲染最大距离（单位：blocks），超过此距离的物体不投射阴影。
+    /// 减小此值可显著提升大世界的 FPS。
+    pub shadow_max_distance: f32,
     /// 世界生成配置
     pub world_gen: WorldGenConfig,
     /// 区域合批大小（每 region_size × region_size 根柱合并为一个 draw call）
@@ -223,7 +226,7 @@ impl Default for GameConfig {
             world_cx: 4,
             world_cz: 4,
             world_height_blocks: 128,
-            max_terrain_height: 96,
+            max_terrain_height: 128,
             move_speed: 8.0,
             raycast_max_dist: 25.0,
             block_size: 5.0,
@@ -231,6 +234,7 @@ impl Default for GameConfig {
             shadow_map_size: 2048,
             shadow_bias: 0.001,
             camera_far: 1000.0,
+            shadow_max_distance: 500.0,
             region_size: 4,
             window_mode: WindowMode::Windowed,
             exclusive_video_mode: None,
@@ -252,6 +256,7 @@ impl GameConfig {
             move_speed: 60.0,
             raycast_max_dist: 200.0,
             camera_far: 10000.0,
+            shadow_max_distance: 2000.0,
             fog_near: 2500.0,
             fog_far: 10000.0,
             shadow_half_size: 500.0,

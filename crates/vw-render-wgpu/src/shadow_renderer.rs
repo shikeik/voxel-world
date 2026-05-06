@@ -54,8 +54,9 @@ impl WgpuRenderer {
     pub(crate) fn shadow_pass(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
-        _camera: &vw_render_api::Camera,
+        camera: &vw_render_api::Camera,
         light_mvp: [[f32; 4]; 4],
+        shadow_max_distance: f32,
     ) {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("shadow_pass"),
@@ -77,7 +78,17 @@ impl WgpuRenderer {
 
         let frustum = crate::frustum::Frustum::from_vp(light_mvp);
 
+        let cam_pos = glam::Vec3::from(camera.position);
+        let max_dist_sq = shadow_max_distance * shadow_max_distance;
         for mesh in self.region_meshes.values() {
+            let center = glam::Vec3::new(
+                (mesh.aabb.min[0] + mesh.aabb.max[0]) * 0.5,
+                (mesh.aabb.min[1] + mesh.aabb.max[1]) * 0.5,
+                (mesh.aabb.min[2] + mesh.aabb.max[2]) * 0.5,
+            );
+            if (cam_pos - center).length_squared() > max_dist_sq {
+                continue;
+            }
             if !frustum.contains_aabb(&mesh.aabb) {
                 continue;
             }

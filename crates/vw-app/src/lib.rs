@@ -1100,6 +1100,7 @@ impl App {
         renderer.set_shadow_half_size(game_state.config.shadow_half_size);
         renderer.set_shadow_bias(game_state.config.shadow_bias);
         renderer.set_shadow_map_size(game_state.config.shadow_map_size);
+        renderer.set_shadow_max_distance(game_state.config.shadow_max_distance);
         renderer.render_world(encoder, game_state.camera(), view);
 
         let (draw_calls, triangles) = renderer.take_frame_stats();

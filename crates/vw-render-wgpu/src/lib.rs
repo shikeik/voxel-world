@@ -86,6 +86,8 @@ pub struct WgpuRenderer {
     shadow_bias: f32,
     // 阴影贴图分辨率
     shadow_map_size: u32,
+    // 阴影最大渲染距离（blocks）
+    shadow_max_distance: f32,
     // shadow_map_bind_group_layout（分辨率变化时需重建 bind group）
     shadow_map_bind_group_layout: wgpu::BindGroupLayout,
     // 世界高度（用于 chunk 边界线贯通高度）
@@ -669,6 +671,7 @@ impl WgpuRenderer {
             shadow_half_size,
             shadow_bias,
             shadow_map_size,
+            shadow_max_distance: 500.0,
             shadow_map_bind_group_layout,
             world_height_blocks: 128,
             diagnostics: RenderDiagnostics::default(),
@@ -788,7 +791,7 @@ impl WgpuRenderer {
 
         // 1. Shadow pass（只渲染阴影范围内的 chunk，统计在 shadow_pass 内部累加）
         if self.diagnostics.enable_shadow_pass {
-            self.shadow_pass(encoder, camera, light_mvp);
+            self.shadow_pass(encoder, camera, light_mvp, self.shadow_max_distance);
         }
 
         // 2. Main pass
@@ -826,7 +829,18 @@ impl WgpuRenderer {
 
             let max_regions = self.diagnostics.max_draw_chunks.unwrap_or(usize::MAX);
             let frustum = frustum::Frustum::from_vp(vp);
+            let cam_pos = glam::Vec3::from(camera.position);
+            let fog_far_sq = self.fog_far * self.fog_far;
             for mesh in self.region_meshes.values().take(max_regions) {
+                // 距离裁剪：雾外不渲染
+                let center = glam::Vec3::new(
+                    (mesh.aabb.min[0] + mesh.aabb.max[0]) * 0.5,
+                    (mesh.aabb.min[1] + mesh.aabb.max[1]) * 0.5,
+                    (mesh.aabb.min[2] + mesh.aabb.max[2]) * 0.5,
+                );
+                if (cam_pos - center).length_squared() > fog_far_sq {
+                    continue;
+                }
                 if !frustum.contains_aabb(&mesh.aabb) {
                     continue;
                 }
@@ -953,6 +967,10 @@ impl WgpuRenderer {
 
     pub fn set_shadow_bias(&mut self, bias: f32) {
         self.shadow_bias = bias;
+    }
+
+    pub fn set_shadow_max_distance(&mut self, distance: f32) {
+        self.shadow_max_distance = distance;
     }
 
     /// 修改 shadow map 分辨率（如 512/1024/2048/4096）。
