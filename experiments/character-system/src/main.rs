@@ -151,6 +151,10 @@ impl App {
         let (grid_verts, grid_idxs) = mesh::generate_grid_mesh(20.0, 40, 0.0);
         renderer.set_grid(grid_verts, grid_idxs);
 
+        // 生成焦点调试游标（红色空心立方线框）
+        let (cursor_verts, cursor_idxs) = mesh::generate_focus_cursor(0.15);
+        renderer.set_focus_cursor(cursor_verts, cursor_idxs);
+
         // 计算默认骨骼并应用到部位
         let skeleton = default_idle_skeleton();
         let computed = compute_skeleton(&skeleton, Mat4::IDENTITY, &skeleton::SkeletonAttr::default());
@@ -240,7 +244,7 @@ impl ApplicationHandler for App {
                     let dx = x - self.last_mouse_pos.0;
                     let dy = y - self.last_mouse_pos.1;
                     self.camera.yaw -= dx as f32 * 0.005;
-                    self.camera.pitch += dy as f32 * 0.005;
+                    self.camera.pitch -= dy as f32 * 0.005;
                     self.camera.pitch = self.camera.pitch.clamp(
                         -std::f32::consts::FRAC_PI_2 + 0.01,
                         std::f32::consts::FRAC_PI_2 - 0.01,

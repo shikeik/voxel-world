@@ -52,9 +52,10 @@ fn push_face(
     bone_idx: u32,
 ) {
     let s = 0.5; // 半尺寸（体素中心在原点，边长为 1）
+    // 法线同样做 Z-up → Y-up 转换
     let nx = FACE_NORMALS[face_idx].0 as f32;
-    let ny = FACE_NORMALS[face_idx].1 as f32;
-    let nz = FACE_NORMALS[face_idx].2 as f32;
+    let ny = FACE_NORMALS[face_idx].2 as f32;
+    let nz = -FACE_NORMALS[face_idx].1 as f32;
     let normal = [nx, ny, nz];
 
     // 根据面方向确定 4 个顶点
@@ -155,18 +156,19 @@ pub fn vox_model_to_mesh(model: &VoxModel, bone_idx: u32, scale: f32) -> FigureM
         let vy = v.y as i32;
         let vz = v.z as i32;
 
-        // 获取颜色（palette 索引从 1 开始，0 表示无颜色）
-        let color = if v.color_index > 0 && (v.color_index as usize) <= model.palette.len() {
-            let c = model.palette[v.color_index as usize - 1];
+        // 获取颜色（dot_vox 已将 palette 索引转为 0-based）
+        let color = if (v.color_index as usize) < model.palette.len() {
+            let c = model.palette[v.color_index as usize];
             [c.r as f32 / 255.0, c.g as f32 / 255.0, c.b as f32 / 255.0]
         } else {
             [1.0, 0.0, 1.0] // 错误颜色：紫色
         };
 
-        // 世界坐标（居中 + 缩放）
+        // MagicaVoxel 是 Z-up 坐标系，转换为 wgpu Y-up
+        // X → X, Y → -Z, Z → Y
         let wx = (v.x as f32 - cx) * scale;
-        let wy = (v.y as f32 - cy) * scale;
-        let wz = (v.z as f32 - cz) * scale;
+        let wy = (v.z as f32 - cz) * scale;
+        let wz = -(v.y as f32 - cy) * scale;
 
         // 6 个方向检查邻居，暴露的面生成四边形
         if !get_occupied(vx + 1, vy, vz) {
@@ -221,6 +223,36 @@ pub fn generate_grid_mesh(size: f32, divisions: u32, y: f32) -> (Vec<FigureVerte
         idxs.push(base);
         idxs.push(base + 1);
     }
+
+    (verts, idxs)
+}
+
+/// 生成焦点调试游标（红色空心立方线框）
+pub fn generate_focus_cursor(size: f32) -> (Vec<FigureVertex>, Vec<u32>) {
+    let s = size * 0.5;
+    let color = [1.0, 0.0, 0.0]; // 红色
+    let bone_idx = 0u32;
+    let normal = [0.0, 0.0, 0.0];
+
+    let verts = vec![
+        FigureVertex { position: [-s, -s, -s], normal, color, bone_idx },
+        FigureVertex { position: [ s, -s, -s], normal, color, bone_idx },
+        FigureVertex { position: [ s,  s, -s], normal, color, bone_idx },
+        FigureVertex { position: [-s,  s, -s], normal, color, bone_idx },
+        FigureVertex { position: [-s, -s,  s], normal, color, bone_idx },
+        FigureVertex { position: [ s, -s,  s], normal, color, bone_idx },
+        FigureVertex { position: [ s,  s,  s], normal, color, bone_idx },
+        FigureVertex { position: [-s,  s,  s], normal, color, bone_idx },
+    ];
+
+    let idxs = vec![
+        // 底面
+        0,1, 1,2, 2,3, 3,0,
+        // 顶面
+        4,5, 5,6, 6,7, 7,4,
+        // 竖边
+        0,4, 1,5, 2,6, 3,7,
+    ];
 
     (verts, idxs)
 }

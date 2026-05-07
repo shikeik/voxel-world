@@ -170,6 +170,30 @@ impl Default for SkeletonAttr {
     }
 }
 
+/// 将 Veloren Z-up 矩阵转换为 wgpu Y-up 矩阵
+///
+/// MagicaVoxel / Veloren 使用右手 Z-up 坐标系：
+///   X=右, Y=前, Z=上
+/// wgpu/glam 使用右手 Y-up 坐标系：
+///   X=右, Y=上, Z=后（相机看向 -Z）
+/// 转换：X→X, Y→-Z, Z→Y
+pub fn zup_to_yup(mat: Mat4) -> Mat4 {
+    // 坐标转换矩阵 C：将 Z-up 点转为 Y-up 点
+    // C = [1, 0, 0, 0]
+    //     [0, 0, 1, 0]
+    //     [0,-1, 0, 0]
+    //     [0, 0, 0, 1]
+    // M_yup = C * M_zup * C^{-1}
+    let c = Mat4::from_cols_array_2d(&[
+        [1.0,  0.0, 0.0, 0.0],
+        [0.0,  0.0, 1.0, 0.0],
+        [0.0, -1.0, 0.0, 0.0],
+        [0.0,  0.0, 0.0, 1.0],
+    ]);
+    let c_inv = c.transpose(); // C 是正交矩阵，逆 = 转置
+    c * mat * c_inv
+}
+
 /// 计算骨骼世界矩阵
 ///
 /// 层级结构（与 Veloren 一致）：
@@ -211,22 +235,22 @@ pub fn compute_skeleton(
     let control_r_mat = control_mat * skeleton.control_r.to_mat4();
 
     ComputedCharacterSkeleton {
-        head: chest_mat * skeleton.head.to_mat4(),
-        chest: chest_mat,
-        belt: chest_mat * skeleton.belt.to_mat4(),
-        back: chest_mat * skeleton.back.to_mat4(),
-        shorts: chest_mat * skeleton.shorts.to_mat4(),
-        hand_l: control_l_mat * skeleton.hand_l.to_mat4(),
-        hand_r: control_r_mat * skeleton.hand_r.to_mat4(),
-        foot_l: torso_mat * skeleton.foot_l.to_mat4(),
-        foot_r: torso_mat * skeleton.foot_r.to_mat4(),
-        shoulder_l: chest_mat * skeleton.shoulder_l.to_mat4(),
-        shoulder_r: chest_mat * skeleton.shoulder_r.to_mat4(),
-        glider: chest_mat * skeleton.glider.to_mat4(),
-        main: control_l_mat * skeleton.main.to_mat4(),
-        second: control_r_mat * skeleton.second.to_mat4(),
-        lantern: torso_mat * skeleton.lantern.to_mat4(),
-        hold: control_l_mat * skeleton.hold.to_mat4(),
+        head: zup_to_yup(chest_mat * skeleton.head.to_mat4()),
+        chest: zup_to_yup(chest_mat),
+        belt: zup_to_yup(chest_mat * skeleton.belt.to_mat4()),
+        back: zup_to_yup(chest_mat * skeleton.back.to_mat4()),
+        shorts: zup_to_yup(chest_mat * skeleton.shorts.to_mat4()),
+        hand_l: zup_to_yup(control_l_mat * skeleton.hand_l.to_mat4()),
+        hand_r: zup_to_yup(control_r_mat * skeleton.hand_r.to_mat4()),
+        foot_l: zup_to_yup(torso_mat * skeleton.foot_l.to_mat4()),
+        foot_r: zup_to_yup(torso_mat * skeleton.foot_r.to_mat4()),
+        shoulder_l: zup_to_yup(chest_mat * skeleton.shoulder_l.to_mat4()),
+        shoulder_r: zup_to_yup(chest_mat * skeleton.shoulder_r.to_mat4()),
+        glider: zup_to_yup(chest_mat * skeleton.glider.to_mat4()),
+        main: zup_to_yup(control_l_mat * skeleton.main.to_mat4()),
+        second: zup_to_yup(control_r_mat * skeleton.second.to_mat4()),
+        lantern: zup_to_yup(torso_mat * skeleton.lantern.to_mat4()),
+        hold: zup_to_yup(control_l_mat * skeleton.hold.to_mat4()),
     }
 }
 

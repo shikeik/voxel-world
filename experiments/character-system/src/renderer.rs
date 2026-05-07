@@ -83,6 +83,11 @@ pub struct Renderer {
     grid_vertex_buffer: Option<wgpu::Buffer>,
     grid_index_buffer: Option<wgpu::Buffer>,
     grid_index_count: u32,
+    cursor_vertex_buffer: Option<wgpu::Buffer>,
+    cursor_index_buffer: Option<wgpu::Buffer>,
+    cursor_index_count: u32,
+    cursor_locals_buffer: wgpu::Buffer,
+    cursor_bind_group: wgpu::BindGroup,
 }
 
 impl Renderer {
@@ -325,6 +330,27 @@ impl Renderer {
             cache: None,
         });
 
+        let cursor_locals_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("cursor_locals"),
+            size: std::mem::size_of::<LocalsUniform>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let cursor_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("cursor_bind_group"),
+            layout: &locals_bind_group_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: cursor_locals_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: bones_buffer.as_entire_binding(),
+                },
+            ],
+        });
+
         let renderer = Self {
             device,
             queue,
@@ -341,6 +367,11 @@ impl Renderer {
             grid_vertex_buffer: None,
             grid_index_buffer: None,
             grid_index_count: 0,
+            cursor_vertex_buffer: None,
+            cursor_index_buffer: None,
+            cursor_index_count: 0,
+            cursor_locals_buffer,
+            cursor_bind_group,
         };
 
         // 初始化默认光源
@@ -430,6 +461,28 @@ impl Renderer {
             usage: wgpu::BufferUsages::INDEX,
         }));
         self.grid_index_count = indices.len() as u32;
+    }
+
+    /// 设置焦点调试游标
+    pub fn set_focus_cursor(&mut self, vertices: Vec<FigureVertex>, indices: Vec<u32>) {
+        self.cursor_vertex_buffer = Some(self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("cursor_vertices"),
+            contents: bytemuck::cast_slice(&vertices),
+            usage: wgpu::BufferUsages::VERTEX,
+        }));
+        self.cursor_index_buffer = Some(self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("cursor_indices"),
+            contents: bytemuck::cast_slice(&indices),
+            usage: wgpu::BufferUsages::INDEX,
+        }));
+        self.cursor_index_count = indices.len() as u32;
+
+        // 设置游标位置到 focus 点 (0, 0.8, 0)
+        let cursor_mat = Mat4::from_translation(Vec3::new(0.0, 0.8, 0.0));
+        let locals = LocalsUniform {
+            model_mat: cursor_mat.to_cols_array_2d(),
+        };
+        self.queue.write_buffer(&self.cursor_locals_buffer, 0, bytemuck::cast_slice(&[locals]));
     }
 
     /// 更新相机
@@ -559,13 +612,23 @@ impl Renderer {
             if let (Some(vb), Some(ib)) = (&self.grid_vertex_buffer, &self.grid_index_buffer) {
                 render_pass.set_pipeline(&self.line_pipeline);
                 render_pass.set_bind_group(0, &self.camera_bind_group, &[]);
-                // 网格使用最后一个部位的 bind group（其 model_mat 应为 identity）
+                // 网格使用 identity model_mat
                 if let Some(last) = self.parts.last() {
                     render_pass.set_bind_group(1, &last.bind_group, &[]);
                 }
                 render_pass.set_vertex_buffer(0, vb.slice(..));
                 render_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
                 render_pass.draw_indexed(0..self.grid_index_count, 0, 0..1);
+            }
+
+            // 绘制焦点调试游标（红色空心立方）
+            if let (Some(vb), Some(ib)) = (&self.cursor_vertex_buffer, &self.cursor_index_buffer) {
+                render_pass.set_pipeline(&self.line_pipeline);
+                render_pass.set_bind_group(0, &self.camera_bind_group, &[]);
+                render_pass.set_bind_group(1, &self.cursor_bind_group, &[]);
+                render_pass.set_vertex_buffer(0, vb.slice(..));
+                render_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
+                render_pass.draw_indexed(0..self.cursor_index_count, 0, 0..1);
             }
         }
 
