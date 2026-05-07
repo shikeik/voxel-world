@@ -1105,66 +1105,71 @@ impl App {
                     || game_state.check_player_chunk_moved()
                     || shape_changed
                     || mode_changed);
+            // PerChunk 模式下，每帧都处理积压的卸载队列（不依赖 should_update）
+            let is_per_chunk = game_state.config.world_gen.render_mode == vw_game::RenderMode::PerChunk;
+            if is_per_chunk && !self.pending_unload.is_empty() {
+                let region_size = game_state.config.region_size as i32;
+                // 过滤掉已回到范围内的 chunk
+                {
+                    let bs = game_state.config.block_size;
+                    let pcx = (game_state.player_position[0] / bs).floor() as i32 / vw_core::CHUNK_SIZE as i32;
+                    let pcy = (game_state.player_position[1] / bs).floor() as i32 / vw_core::CHUNK_SIZE as i32;
+                    let pcz = (game_state.player_position[2] / bs).floor() as i32 / vw_core::CHUNK_SIZE as i32;
+                    let unload_r = game_state.config.world_gen.load_radius_chunks
+                        + game_state.config.world_gen.unload_buffer_chunks;
+                    let shape = game_state.config.world_gen.load_shape;
+                    self.pending_unload.retain(|key| {
+                        if !game_state.chunks.contains_key(key) {
+                            return false;
+                        }
+                        let dx = key.0 - pcx;
+                        let dy = key.1 - pcy;
+                        let dz = key.2 - pcz;
+                        match shape {
+                            vw_game::LoadShape::Cylinder => {
+                                dx * dx + dz * dz > unload_r * unload_r || dy.abs() > unload_r
+                            }
+                            vw_game::LoadShape::Cube => {
+                                dx.abs() > unload_r || dy.abs() > unload_r || dz.abs() > unload_r
+                            }
+                        }
+                    });
+                }
+                // 每帧最多卸载 unload_limit 个 chunk
+                let unload_limit = game_state.config.world_gen.fast_track_max_per_frame as usize;
+                let mut unloaded = 0usize;
+                while unloaded < unload_limit {
+                    let Some(key) = self.pending_unload.pop_front() else { break; };
+                    if !game_state.chunks.contains_key(&key) {
+                        continue;
+                    }
+                    game_state.chunks.remove(&key);
+                    self.loaded_chunk_keys.remove(&key);
+                    let rx = key.0.div_euclid(region_size);
+                    let ry = key.1.div_euclid(region_size);
+                    let rz = key.2.div_euclid(region_size);
+                    if let Some(list) = game_state.region_index.get_mut(&(rx, ry, rz)) {
+                        list.retain(|k| *k != key);
+                        if list.is_empty() {
+                            game_state.region_index.remove(&(rx, ry, rz));
+                        }
+                    }
+                    self.dirty_regions.insert((rx, ry, rz));
+                    unloaded += 1;
+                }
+            }
+
             if should_update {
                 let region_size = game_state.config.region_size as i32;
                 let (to_generate, to_unload) = game_state.update_region_loading();
 
                 // 执行卸载
-                let is_per_chunk = game_state.config.world_gen.render_mode == vw_game::RenderMode::PerChunk;
                 if is_per_chunk {
-                    // PerChunk 模式：待卸载 chunk 加入队列，限流逐帧处理
+                    // PerChunk 模式：新产生的待卸载 chunk 加入队列
                     for key in to_unload {
                         if !self.pending_unload.contains(&key) {
                             self.pending_unload.push_back(key);
                         }
-                    }
-                    // 过滤掉已回到范围内的 chunk（玩家可能往回走了）
-                    {
-                        let bs = game_state.config.block_size;
-                        let pcx = (game_state.player_position[0] / bs).floor() as i32 / vw_core::CHUNK_SIZE as i32;
-                        let pcy = (game_state.player_position[1] / bs).floor() as i32 / vw_core::CHUNK_SIZE as i32;
-                        let pcz = (game_state.player_position[2] / bs).floor() as i32 / vw_core::CHUNK_SIZE as i32;
-                        let unload_r = game_state.config.world_gen.load_radius_chunks
-                            + game_state.config.world_gen.unload_buffer_chunks;
-                        let shape = game_state.config.world_gen.load_shape;
-                        self.pending_unload.retain(|key| {
-                            if !game_state.chunks.contains_key(key) {
-                                return false;
-                            }
-                            let dx = key.0 - pcx;
-                            let dy = key.1 - pcy;
-                            let dz = key.2 - pcz;
-                            match shape {
-                                vw_game::LoadShape::Cylinder => {
-                                    dx * dx + dz * dz > unload_r * unload_r || dy.abs() > unload_r
-                                }
-                                vw_game::LoadShape::Cube => {
-                                    dx.abs() > unload_r || dy.abs() > unload_r || dz.abs() > unload_r
-                                }
-                            }
-                        });
-                    }
-                    // 每帧最多卸载 unload_limit 个 chunk（与快轨对称）
-                    let unload_limit = game_state.config.world_gen.fast_track_max_per_frame as usize;
-                    let mut unloaded = 0usize;
-                    while unloaded < unload_limit {
-                        let Some(key) = self.pending_unload.pop_front() else { break; };
-                        if !game_state.chunks.contains_key(&key) {
-                            continue; // 可能已经通过其他途径移除了
-                        }
-                        game_state.chunks.remove(&key);
-                        self.loaded_chunk_keys.remove(&key);
-                        let rx = key.0.div_euclid(region_size);
-                        let ry = key.1.div_euclid(region_size);
-                        let rz = key.2.div_euclid(region_size);
-                        if let Some(list) = game_state.region_index.get_mut(&(rx, ry, rz)) {
-                            list.retain(|k| *k != key);
-                            if list.is_empty() {
-                                game_state.region_index.remove(&(rx, ry, rz));
-                            }
-                        }
-                        self.dirty_regions.insert((rx, ry, rz));
-                        unloaded += 1;
                     }
                 } else {
                     // PerRegion 模式：一次性卸载所有待卸载 chunk
