@@ -12,6 +12,7 @@ members = [
     "bins/vw-android",
     "bins/vw-cli",
     "experiments/chunk-meshing",
+    "experiments/character-system",
 ]
 
 [workspace.package]

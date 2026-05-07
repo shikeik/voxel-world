@@ -1,0 +1,31 @@
+[package]
+name = "character-system"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "character-system"
+path = "src/main.rs"
+
+[dependencies]
+# 窗口与渲染
+winit = "0.30"
+wgpu = "24.0"
+pollster = "0.4"
+
+# 数学
+glam = "0.29"
+
+# .vox 文件加载
+dot_vox = "5.0"
+
+# 日志
+log = "0.4"
+env_logger = "0.11"
+
+# 其他
+bytemuck = { version = "1", features = ["derive"] }
