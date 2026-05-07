@@ -1118,6 +1118,32 @@ impl App {
                             self.pending_unload.push_back(key);
                         }
                     }
+                    // 过滤掉已回到范围内的 chunk（玩家可能往回走了）
+                    {
+                        let bs = game_state.config.block_size;
+                        let pcx = (game_state.player_position[0] / bs).floor() as i32 / vw_core::CHUNK_SIZE as i32;
+                        let pcy = (game_state.player_position[1] / bs).floor() as i32 / vw_core::CHUNK_SIZE as i32;
+                        let pcz = (game_state.player_position[2] / bs).floor() as i32 / vw_core::CHUNK_SIZE as i32;
+                        let unload_r = game_state.config.world_gen.load_radius_chunks
+                            + game_state.config.world_gen.unload_buffer_chunks;
+                        let shape = game_state.config.world_gen.load_shape;
+                        self.pending_unload.retain(|key| {
+                            if !game_state.chunks.contains_key(key) {
+                                return false;
+                            }
+                            let dx = key.0 - pcx;
+                            let dy = key.1 - pcy;
+                            let dz = key.2 - pcz;
+                            match shape {
+                                vw_game::LoadShape::Cylinder => {
+                                    dx * dx + dz * dz > unload_r * unload_r || dy.abs() > unload_r
+                                }
+                                vw_game::LoadShape::Cube => {
+                                    dx.abs() > unload_r || dy.abs() > unload_r || dz.abs() > unload_r
+                                }
+                            }
+                        });
+                    }
                     // 每帧最多卸载 unload_limit 个 chunk（与快轨对称）
                     let unload_limit = game_state.config.world_gen.fast_track_max_per_frame as usize;
                     let mut unloaded = 0usize;

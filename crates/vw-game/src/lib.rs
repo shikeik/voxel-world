@@ -689,12 +689,20 @@ impl GameState {
             }
         }
 
-        // 按 chunk 到玩家的距离排序（近的优先）
+        // 加载：按 chunk 到玩家的距离排序（近的优先）
         to_generate.sort_by_key(|(cx, cy, cz)| {
             let dx = cx - pcx;
             let dy = cy - pcy;
             let dz = cz - pcz;
             dx * dx + dy * dy + dz * dz
+        });
+
+        // 卸载：按距离从远到近排序（远的优先卸载）
+        to_unload.sort_by_key(|(cx, cy, cz)| {
+            let dx = cx - pcx;
+            let dy = cy - pcy;
+            let dz = cz - pcz;
+            -(dx * dx + dy * dy + dz * dz)
         });
 
         (to_generate, to_unload)
