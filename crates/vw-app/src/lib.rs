@@ -187,6 +187,8 @@ pub struct App {
     memory_mb: u64,
     /// 内存刷新计时器。
     memory_refresh_timer: f32,
+    /// 上一帧的加载形状（用于检测 UI 切换后强制刷新）。
+    last_load_shape: vw_game::LoadShape,
 }
 
 /// 帧时间诊断累加器。
@@ -307,6 +309,7 @@ impl App {
             world_regen_logged: false,
             memory_mb: 0,
             memory_refresh_timer: 0.0,
+            last_load_shape: vw_game::LoadShape::Cylinder,
         }
     }
 
@@ -1070,9 +1073,15 @@ impl App {
             game_state.player_position = game_state.camera_controller.position();
             game_state.sync_camera_to_player();
 
-            // 动态加载/卸载触发：每帧检测 或 chunk 跨越事件驱动
+            // 动态加载/卸载触发：每帧检测 / chunk 跨越事件驱动 / 加载形状切换
+            let shape_changed = game_state.config.world_gen.load_shape != self.last_load_shape;
+            if shape_changed {
+                self.last_load_shape = game_state.config.world_gen.load_shape;
+            }
             let should_update = game_state.config.world_gen.is_dynamic
-                && (game_state.config.world_gen.load_every_frame || game_state.check_player_chunk_moved());
+                && (game_state.config.world_gen.load_every_frame
+                    || game_state.check_player_chunk_moved()
+                    || shape_changed);
             if should_update {
                 let region_size = game_state.config.region_size as i32;
                 let (to_generate, to_unload) = game_state.update_region_loading();
