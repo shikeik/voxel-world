@@ -116,6 +116,15 @@ pub enum WindowMode {
 // 世界生成配置
 // ------------------------------------------------------------------
 
+/// 动态加载形状。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoadShape {
+    /// 精确圆柱：XZ 圆 + Y 高，对角线距离正确。
+    Cylinder,
+    /// 纯立方体：|dx|≤r && |dy|≤r && |dz|≤r，无对角线过滤，角落多加载约 27%。
+    Cube,
+}
+
 /// 世界生成配置（独立配置结构）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WorldGenConfig {
@@ -144,9 +153,12 @@ pub struct WorldGenConfig {
     /// 卸载缓冲（单位：chunks）。卸载半径 = 加载半径 + 缓冲。
     /// 避免玩家小幅移动时频繁加载/卸载。仅在 `is_dynamic = true` 时有效。
     pub unload_buffer_chunks: i32,
-    /// 加载触发模式：true = 每帧都执行完整加载/卸载扫描（跳过 region 边界优化，便于诊断）；
-    /// false = 仅在玩家跨 region 边界时触发（性能更好）。
+    /// 加载触发模式：true = 每帧都执行完整加载/卸载扫描（便于诊断）；
+    /// false = 仅在玩家跨 chunk 边界时触发（性能更好）。
     pub load_every_frame: bool,
+    /// 动态加载形状：Cylinder（精确圆柱）或 Cube（纯立方体）。
+    /// Cylinder 对角线距离正确；Cube 无过滤问题但角落多加载。
+    pub load_shape: LoadShape,
 }
 
 impl Default for WorldGenConfig {
@@ -163,7 +175,8 @@ impl Default for WorldGenConfig {
             is_dynamic: false,
             load_radius_chunks: 4,
             unload_buffer_chunks: 8,
-            load_every_frame: true,
+            load_every_frame: false,
+            load_shape: LoadShape::Cylinder,
         }
     }
 }
@@ -527,106 +540,65 @@ impl GameState {
 
     /// 动态加载/卸载检测。
     /// 根据玩家当前位置，返回 `(待生成 chunk 列表, 待卸载 chunk 列表)`。
-    /// 判定粒度为 region 级：玩家跨 region 边界时才触发，正圆柱加载范围。
+    /// 直接在 chunk 级别扫描，支持 Cylinder（精确圆柱）和 Cube（纯立方体）两种形状。
     pub fn update_region_loading(&mut self) -> (Vec<(i32, i32, i32)>, Vec<(i32, i32, i32)>) {
+        if !self.config.world_gen.is_dynamic {
+            return (Vec::new(), Vec::new());
+        }
+
         let bs = self.config.block_size;
         let pcx = (self.player_position[0] / bs).floor() as i32 / CHUNK_SIZE as i32;
         let pcy = (self.player_position[1] / bs).floor() as i32 / CHUNK_SIZE as i32;
         let pcz = (self.player_position[2] / bs).floor() as i32 / CHUNK_SIZE as i32;
 
-        let region_size = self.config.region_size as i32;
-        let prx = pcx.div_euclid(region_size);
-        let pry = pcy.div_euclid(region_size);
-        let prz = pcz.div_euclid(region_size);
+        let load_r = self.config.world_gen.load_radius_chunks;
+        let unload_r = load_r + self.config.world_gen.unload_buffer_chunks;
+        let world_cy = self.config.world_height_blocks.div_euclid(CHUNK_SIZE as i32);
+        let shape = self.config.world_gen.load_shape;
 
-        // 固定世界模式不执行动态加载/卸载
-        if !self.config.world_gen.is_dynamic {
-            return (Vec::new(), Vec::new());
-        }
-        let load_radius = self.config.world_gen.load_radius_chunks;
-
-        // region 级判定：非每帧模式下，跨 region 才触发（性能优化）
-        let player_region = (prx, pry, prz);
-        if !self.config.world_gen.load_every_frame && player_region == self.player_last_region {
-            return (Vec::new(), Vec::new());
-        }
-        self.player_last_region = player_region;
-
-        // 加载半径（region 单位，向上取整）
-        let xz_half = (load_radius + region_size - 1) / region_size;
-        let y_half = (load_radius + region_size - 1) / region_size;
-
-        // 卸载半径 = 加载半径 + 缓冲
-        let unload_radius = load_radius + self.config.world_gen.unload_buffer_chunks;
-        let unload_xz_half = (unload_radius + region_size - 1) / region_size;
-        let unload_y_half = (unload_radius + region_size - 1) / region_size;
-
-        // world_cy（chunk 单位），用于 Y 截断
-        let world_cy_chunks = self.config.world_height_blocks.div_euclid(CHUNK_SIZE as i32);
-
-        // 1. 扫描已加载 chunk，找出需要卸载的
-        let mut to_unload: Vec<(i32, i32, i32)> = Vec::new();
+        // 1. 卸载：遍历所有已加载 chunk，按形状判断是否超出范围
+        let mut to_unload = Vec::new();
         for &key in self.chunks.keys() {
-            let rcx = key.0.div_euclid(region_size);
-            let rcy = key.1.div_euclid(region_size);
-            let rcz = key.2.div_euclid(region_size);
-
-            let dx = rcx - prx;
-            let dy = rcy - pry;
-            let dz = rcz - prz;
-
-            // 圆柱形卸载判断：XZ 圆 + Y 范围
-            let in_unload_xz = dx * dx + dz * dz <= unload_xz_half * unload_xz_half;
-            let in_unload_y = dy >= -unload_y_half && dy <= unload_y_half;
-
-            if !in_unload_xz || !in_unload_y {
+            let dx = key.0 - pcx;
+            let dy = key.1 - pcy;
+            let dz = key.2 - pcz;
+            let should_unload = match shape {
+                LoadShape::Cylinder => dx * dx + dz * dz > unload_r * unload_r || dy.abs() > unload_r,
+                LoadShape::Cube => dx.abs() > unload_r || dy.abs() > unload_r || dz.abs() > unload_r,
+            };
+            if should_unload {
                 to_unload.push(key);
             }
         }
 
-        // 2. 扫描加载圆柱内的 region，生成该 region 内所有缺失的 chunk
-        let mut to_generate: Vec<(i32, i32, i32)> = Vec::new();
-        for drx in -xz_half..=xz_half {
-            for drz in -xz_half..=xz_half {
-                // XZ 圆形判断
-                if drx * drx + drz * drz > xz_half * xz_half {
-                    continue;
-                }
-                for dry in -y_half..=y_half {
-                    let rcx = prx + drx;
-                    let rcy = pry + dry;
-                    let rcz_target = prz + drz;
+        // 2. 加载：遍历 chunk 坐标范围盒，按形状精确过滤
+        let mut to_generate = Vec::new();
+        let min_cy = (pcy - load_r).max(0);
+        let max_cy = (pcy + load_r).min(world_cy - 1);
 
-                    // Y 截断到有效 world 高度（region 单位）
-                    let min_rcy = 0i32;
-                    let max_rcy = (world_cy_chunks + region_size - 1).div_euclid(region_size) - 1;
-                    if rcy < min_rcy || rcy > max_rcy {
+        for cx in (pcx - load_r)..=(pcx + load_r) {
+            for cz in (pcz - load_r)..=(pcz + load_r) {
+                for cy in min_cy..=max_cy {
+                    let dx = cx - pcx;
+                    let dy = cy - pcy;
+                    let dz = cz - pcz;
+
+                    let in_range = match shape {
+                        LoadShape::Cylinder => dx * dx + dz * dz <= load_r * load_r && dy.abs() <= load_r,
+                        LoadShape::Cube => dx.abs() <= load_r && dy.abs() <= load_r && dz.abs() <= load_r,
+                    };
+
+                    if !in_range {
                         continue;
                     }
 
-                    // 生成该 region 内所有 chunk
-                    let cx_start = rcx * region_size;
-                    let cy_start = rcy * region_size;
-                    let cz_start = rcz_target * region_size;
-
-                    for cx in cx_start..cx_start + region_size {
-                        for cy in cy_start..cy_start + region_size {
-                            for cz in cz_start..cz_start + region_size {
-                                // Y 截断到 world_cy_chunks
-                                if cy < 0 || cy >= world_cy_chunks {
-                                    continue;
-                                }
-
-                                let key = (cx, cy, cz);
-                                if !self.chunks.contains_key(&key)
-                                    && !self.pending_chunks.iter().any(|cs| {
-                                        (cs.chunk.cx, cs.chunk.cy, cs.chunk.cz) == key
-                                    })
-                                {
-                                    to_generate.push(key);
-                                }
-                            }
-                        }
+                    let key = (cx, cy, cz);
+                    if !self.chunks.contains_key(&key)
+                        && !self.pending_chunks.iter().any(|cs| {
+                            (cs.chunk.cx, cs.chunk.cy, cs.chunk.cz) == key
+                        })
+                    {
+                        to_generate.push(key);
                     }
                 }
             }

@@ -606,6 +606,29 @@ fn world_tab(
     ui.label(egui::RichText::new("加载范围:").color(egui::Color32::WHITE));
     if is_dynamic {
         ui.horizontal(|ui| {
+            ui.label("加载形状:");
+            let is_cylinder = game_state.config.world_gen.load_shape == vw_game::LoadShape::Cylinder;
+            if ui
+                .selectable_label(is_cylinder, egui::RichText::new("圆柱").color(egui::Color32::WHITE))
+                .clicked()
+                && !is_cylinder
+            {
+                game_state.config.world_gen.load_shape = vw_game::LoadShape::Cylinder;
+            }
+            if ui
+                .selectable_label(!is_cylinder, egui::RichText::new("立方体").color(egui::Color32::WHITE))
+                .clicked()
+                && is_cylinder
+            {
+                game_state.config.world_gen.load_shape = vw_game::LoadShape::Cube;
+            }
+        });
+        ui.label(
+            egui::RichText::new("圆柱=精确距离，对角线正确；立方体=无过滤，角落多加载约 27%")
+                .color(egui::Color32::GRAY)
+                .size(11.0),
+        );
+        ui.horizontal(|ui| {
             ui.label("加载半径:");
             ui.add(
                 egui::Slider::new(&mut game_state.config.world_gen.load_radius_chunks, 0..=32)
