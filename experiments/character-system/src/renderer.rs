@@ -31,11 +31,12 @@ pub struct LightUniform {
     pub _pad2: f32,
 }
 
-/// Locals Uniform（每部位的模型矩阵）
+/// Locals Uniform（角色世界位置，Z-up 坐标系）
 #[repr(C)]
 #[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct LocalsUniform {
-    pub model_mat: [[f32; 4]; 4],
+    pub model_pos: [f32; 3],
+    pub _pad: f32,
 }
 
 /// 骨骼数据（与 shader 对齐）
@@ -477,10 +478,10 @@ impl Renderer {
         }));
         self.cursor_index_count = indices.len() as u32;
 
-        // 设置游标位置到 focus 点 (0, 0.8, 0)
-        let cursor_mat = Mat4::from_translation(Vec3::new(0.0, 0.8, 0.0));
+        // 设置游标位置到 focus 点 (Z-up: 角色原点附近)
         let locals = LocalsUniform {
-            model_mat: cursor_mat.to_cols_array_2d(),
+            model_pos: [0.0, 0.0, 0.8],
+            _pad: 0.0,
         };
         self.queue.write_buffer(&self.cursor_locals_buffer, 0, bytemuck::cast_slice(&[locals]));
     }
@@ -521,23 +522,32 @@ impl Renderer {
         self.queue.write_buffer(&self.bones_buffer, 0, bytemuck::cast_slice(&[bones]));
     }
 
-    /// 更新部位模型矩阵
-    pub fn update_part_transform(&self, part_idx: usize, model_mat: Mat4) {
-        if let Some(part) = self.parts.get(part_idx) {
-            let locals = LocalsUniform {
-                model_mat: model_mat.to_cols_array_2d(),
-            };
-            self.queue.write_buffer(&part.locals_buffer, 0, bytemuck::cast_slice(&[locals]));
+    /// 更新骨骼 uniform buffer（基于计算后的骨骼）
+    pub fn update_bones(&self, computed: &ComputedCharacterSkeleton) {
+        let identity = Mat4::IDENTITY.to_cols_array_2d();
+        let mut bones = BonesUniform {
+            data: [BoneData { bone_mat: identity, normals_mat: identity }; 16],
+        };
+
+        for (i, bone_data) in bones.data.iter_mut().enumerate() {
+            let mat = computed.bone_mat(i);
+            bone_data.bone_mat = mat.to_cols_array_2d();
+            // normals_mat 是 bone_mat 的逆转置（用于正确变换法线）
+            // 对于均匀缩放，normals_mat = bone_mat 即可
+            // 对于非均匀缩放，需要计算逆转置
+            bone_data.normals_mat = mat.to_cols_array_2d();
         }
+
+        self.queue.write_buffer(&self.bones_buffer, 0, bytemuck::cast_slice(&[bones]));
     }
 
-    /// 更新所有部位的模型矩阵（基于计算后的骨骼）
-    pub fn update_parts_from_skeleton(&self, computed: &ComputedCharacterSkeleton) {
-        for (_i, part) in self.parts.iter().enumerate() {
-            let mat = computed.bone_mat(part.bone_idx as usize);
-            let locals = LocalsUniform {
-                model_mat: mat.to_cols_array_2d(),
-            };
+    /// 设置角色世界位置（Z-up）
+    pub fn set_model_pos(&self, pos: Vec3) {
+        let locals = LocalsUniform {
+            model_pos: pos.to_array(),
+            _pad: 0.0,
+        };
+        for part in &self.parts {
             self.queue.write_buffer(&part.locals_buffer, 0, bytemuck::cast_slice(&[locals]));
         }
     }

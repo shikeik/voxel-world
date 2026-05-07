@@ -1,9 +1,7 @@
 //! 角色 mesh 生成
 //!
 //! 将 .vox 体素体积转换为可渲染的三角形网格。
-//! 当前实现：逐体素逐面生成，简单可靠（角色体素数少，无需 greedy 合并）。
-
-use crate::vox_loader::{Color, VoxModel};
+//! 方案 A：完全照搬 Veloren——Z-up 坐标系，不居中，原始坐标 + offset。
 
 /// 角色顶点格式（含 bone_idx，供 GPU 骨骼动画使用）
 #[repr(C)]
@@ -28,12 +26,12 @@ impl FigureMesh {
     }
 }
 
-/// 6 个面的法线方向
+/// 6 个面的法线方向（Z-up 坐标系）
 const FACE_NORMALS: [(i32, i32, i32); 6] = [
-    (1, 0, 0),   // +X (East)
-    (-1, 0, 0),  // -X (West)
-    (0, 1, 0),   // +Y (North)
-    (0, -1, 0),  // -Y (South)
+    (1, 0, 0),   // +X
+    (-1, 0, 0),  // -X
+    (0, 1, 0),   // +Y
+    (0, -1, 0),  // -Y
     (0, 0, 1),   // +Z (Up)
     (0, 0, -1),  // -Z (Down)
 ];
@@ -52,13 +50,12 @@ fn push_face(
     bone_idx: u32,
 ) {
     let s = 0.5; // 半尺寸（体素中心在原点，边长为 1）
-    // 法线同样做 Z-up → Y-up 转换
     let nx = FACE_NORMALS[face_idx].0 as f32;
-    let ny = FACE_NORMALS[face_idx].2 as f32;
-    let nz = -FACE_NORMALS[face_idx].1 as f32;
+    let ny = FACE_NORMALS[face_idx].1 as f32;
+    let nz = FACE_NORMALS[face_idx].2 as f32;
     let normal = [nx, ny, nz];
 
-    // 根据面方向确定 4 个顶点
+    // 根据面方向确定 4 个顶点（Z-up 坐标系）
     let (p0, p1, p2, p3) = match face_idx {
         0 => ( // +X
             [cx + s, cy - s, cz - s],
@@ -84,13 +81,13 @@ fn push_face(
             [cx + s, cy - s, cz + s],
             [cx - s, cy - s, cz + s],
         ),
-        4 => ( // +Z
+        4 => ( // +Z (Up)
             [cx - s, cy - s, cz + s],
             [cx + s, cy - s, cz + s],
             [cx + s, cy + s, cz + s],
             [cx - s, cy + s, cz + s],
         ),
-        5 => ( // -Z
+        5 => ( // -Z (Down)
             [cx + s, cy - s, cz - s],
             [cx - s, cy - s, cz - s],
             [cx - s, cy + s, cz - s],
@@ -117,16 +114,16 @@ fn push_face(
 /// 将体素体积转换为 mesh
 ///
 /// - `model`: .vox 解析结果
-/// - `bone_idx`: 该部位对应的骨骼索引（写入顶点供 GPU 使用）
-/// - `scale`: 体素缩放（Veloren 使用 1/11）
-pub fn vox_model_to_mesh(model: &VoxModel, bone_idx: u32, scale: f32) -> FigureMesh {
+/// - `bone_idx`: 该部位对应的骨骼索引
+/// - `offset`: Veloren 风格的体素原点偏移（Z-up）
+/// - `scale`: 体素缩放（Veloren mesh 生成用 1.0，缩放由 bone_mat 负责）
+pub fn vox_model_to_mesh(model: &crate::vox_loader::VoxModel, bone_idx: u32, offset: [f32; 3], scale: f32) -> FigureMesh {
     let mut verts = Vec::new();
     let mut idxs = Vec::new();
 
-    // 计算中心偏移，使模型中心对齐原点
-    let cx = (model.size.0 as f32 - 1.0) * 0.5;
-    let cy = (model.size.1 as f32 - 1.0) * 0.5;
-    let cz = (model.size.2 as f32 - 1.0) * 0.5;
+    let ox = offset[0];
+    let oy = offset[1];
+    let oz = offset[2];
 
     // 构建体素占用查找表（加速邻居查询）
     let mut occupied = vec![false; (model.size.0 * model.size.1 * model.size.2) as usize];
@@ -164,11 +161,10 @@ pub fn vox_model_to_mesh(model: &VoxModel, bone_idx: u32, scale: f32) -> FigureM
             [1.0, 0.0, 1.0] // 错误颜色：紫色
         };
 
-        // MagicaVoxel 是 Z-up 坐标系，转换为 wgpu Y-up
-        // X → X, Y → -Z, Z → Y
-        let wx = (v.x as f32 - cx) * scale;
-        let wy = (v.z as f32 - cz) * scale;
-        let wz = -(v.y as f32 - cy) * scale;
+        // Veloren 风格：原始坐标 + offset，Z-up，不做居中
+        let wx = (v.x as f32 + ox) * scale;
+        let wy = (v.y as f32 + oy) * scale;
+        let wz = (v.z as f32 + oz) * scale;
 
         // 6 个方向检查邻居，暴露的面生成四边形
         if !get_occupied(vx + 1, vy, vz) {
@@ -194,8 +190,8 @@ pub fn vox_model_to_mesh(model: &VoxModel, bone_idx: u32, scale: f32) -> FigureM
     FigureMesh { vertices: verts, indices: idxs }
 }
 
-/// 生成地面网格（网格线）
-pub fn generate_grid_mesh(size: f32, divisions: u32, y: f32) -> (Vec<FigureVertex>, Vec<u32>) {
+/// 生成地面网格（网格线，Z-up 坐标系，地面在 Z=0）
+pub fn generate_grid_mesh(size: f32, divisions: u32, z: f32) -> (Vec<FigureVertex>, Vec<u32>) {
     let mut verts = Vec::new();
     let mut idxs = Vec::new();
     let half = size * 0.5;
@@ -204,22 +200,22 @@ pub fn generate_grid_mesh(size: f32, divisions: u32, y: f32) -> (Vec<FigureVerte
     let color = [0.3, 0.3, 0.3];
     let bone_idx = 0u32;
 
-    // X 方向线
+    // X 方向线（沿 Y 变化）
     for i in 0..=divisions {
-        let z = -half + i as f32 * step;
+        let y = -half + i as f32 * step;
         let base = verts.len() as u32;
-        verts.push(FigureVertex { position: [-half, y, z], normal: [0.0, 1.0, 0.0], color, bone_idx });
-        verts.push(FigureVertex { position: [half, y, z], normal: [0.0, 1.0, 0.0], color, bone_idx });
+        verts.push(FigureVertex { position: [-half, y, z], normal: [0.0, 0.0, 1.0], color, bone_idx });
+        verts.push(FigureVertex { position: [half, y, z], normal: [0.0, 0.0, 1.0], color, bone_idx });
         idxs.push(base);
         idxs.push(base + 1);
     }
 
-    // Z 方向线
+    // Y 方向线（沿 X 变化）
     for i in 0..=divisions {
         let x = -half + i as f32 * step;
         let base = verts.len() as u32;
-        verts.push(FigureVertex { position: [x, y, -half], normal: [0.0, 1.0, 0.0], color, bone_idx });
-        verts.push(FigureVertex { position: [x, y, half], normal: [0.0, 1.0, 0.0], color, bone_idx });
+        verts.push(FigureVertex { position: [x, -half, z], normal: [0.0, 0.0, 1.0], color, bone_idx });
+        verts.push(FigureVertex { position: [x, half, z], normal: [0.0, 0.0, 1.0], color, bone_idx });
         idxs.push(base);
         idxs.push(base + 1);
     }
@@ -227,7 +223,7 @@ pub fn generate_grid_mesh(size: f32, divisions: u32, y: f32) -> (Vec<FigureVerte
     (verts, idxs)
 }
 
-/// 生成焦点调试游标（红色空心立方线框）
+/// 生成焦点调试游标（红色空心立方线框，Z-up）
 pub fn generate_focus_cursor(size: f32) -> (Vec<FigureVertex>, Vec<u32>) {
     let s = size * 0.5;
     let color = [1.0, 0.0, 0.0]; // 红色
@@ -246,9 +242,9 @@ pub fn generate_focus_cursor(size: f32) -> (Vec<FigureVertex>, Vec<u32>) {
     ];
 
     let idxs = vec![
-        // 底面
+        // 底面 (Z=-s)
         0,1, 1,2, 2,3, 3,0,
-        // 顶面
+        // 顶面 (Z=s)
         4,5, 5,6, 6,7, 7,4,
         // 竖边
         0,4, 1,5, 2,6, 3,7,
