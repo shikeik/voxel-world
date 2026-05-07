@@ -1070,8 +1070,10 @@ impl App {
             game_state.player_position = game_state.camera_controller.position();
             game_state.sync_camera_to_player();
 
-            // 事件驱动：玩家 chunk/region 变动时触发动态加载/卸载
-            if game_state.config.world_gen.is_dynamic && game_state.check_player_chunk_moved() {
+            // 动态加载/卸载触发：每帧检测 或 chunk 跨越事件驱动
+            let should_update = game_state.config.world_gen.is_dynamic
+                && (game_state.config.world_gen.load_every_frame || game_state.check_player_chunk_moved());
+            if should_update {
                 let region_size = game_state.config.region_size as i32;
                 let (to_generate, to_unload) = game_state.update_region_loading();
 

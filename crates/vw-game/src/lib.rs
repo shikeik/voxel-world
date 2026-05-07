@@ -144,6 +144,9 @@ pub struct WorldGenConfig {
     /// 卸载缓冲（单位：chunks）。卸载半径 = 加载半径 + 缓冲。
     /// 避免玩家小幅移动时频繁加载/卸载。仅在 `is_dynamic = true` 时有效。
     pub unload_buffer_chunks: i32,
+    /// 加载触发模式：true = 每帧都执行完整加载/卸载扫描（跳过 region 边界优化，便于诊断）；
+    /// false = 仅在玩家跨 region 边界时触发（性能更好）。
+    pub load_every_frame: bool,
 }
 
 impl Default for WorldGenConfig {
@@ -160,6 +163,7 @@ impl Default for WorldGenConfig {
             is_dynamic: false,
             load_radius_chunks: 4,
             unload_buffer_chunks: 8,
+            load_every_frame: true,
         }
     }
 }
@@ -541,9 +545,9 @@ impl GameState {
         }
         let load_radius = self.config.world_gen.load_radius_chunks;
 
-        // 玩家跨 region 边界时才触发（region 级判定）
+        // region 级判定：非每帧模式下，跨 region 才触发（性能优化）
         let player_region = (prx, pry, prz);
-        if player_region == self.player_last_region {
+        if !self.config.world_gen.load_every_frame && player_region == self.player_last_region {
             return (Vec::new(), Vec::new());
         }
         self.player_last_region = player_region;
