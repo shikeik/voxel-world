@@ -125,6 +125,15 @@ pub enum LoadShape {
     Cube,
 }
 
+/// 渲染模式：决定加载/卸载的粒度与视觉效果。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RenderMode {
+    /// 逐 chunk 视觉：chunk 级别扫描，边缘精确，region mesh 逐步增减。
+    PerChunk,
+    /// 逐 region 视觉：region 级别扫描，边缘锯齿，整 region 一起出现/消失。
+    PerRegion,
+}
+
 /// 世界生成配置（独立配置结构）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WorldGenConfig {
@@ -159,6 +168,8 @@ pub struct WorldGenConfig {
     /// 动态加载形状：Cylinder（精确圆柱）或 Cube（纯立方体）。
     /// Cylinder 对角线距离正确；Cube 无过滤问题但角落多加载。
     pub load_shape: LoadShape,
+    /// 渲染模式：PerChunk（逐 chunk 视觉）或 PerRegion（逐 region 视觉）。
+    pub render_mode: RenderMode,
 }
 
 impl Default for WorldGenConfig {
@@ -177,6 +188,7 @@ impl Default for WorldGenConfig {
             unload_buffer_chunks: 8,
             load_every_frame: false,
             load_shape: LoadShape::Cylinder,
+            render_mode: RenderMode::PerChunk,
         }
     }
 }
@@ -540,7 +552,8 @@ impl GameState {
 
     /// 动态加载/卸载检测。
     /// 根据玩家当前位置，返回 `(待生成 chunk 列表, 待卸载 chunk 列表)`。
-    /// 直接在 chunk 级别扫描，支持 Cylinder（精确圆柱）和 Cube（纯立方体）两种形状。
+    /// PerChunk 模式：chunk 级别扫描，边缘精确。
+    /// PerRegion 模式：region 级别扫描，整 region 一起变动。
     pub fn update_region_loading(&mut self) -> (Vec<(i32, i32, i32)>, Vec<(i32, i32, i32)>) {
         if !self.config.world_gen.is_dynamic {
             return (Vec::new(), Vec::new());
@@ -555,50 +568,122 @@ impl GameState {
         let unload_r = load_r + self.config.world_gen.unload_buffer_chunks;
         let world_cy = self.config.world_height_blocks.div_euclid(CHUNK_SIZE as i32);
         let shape = self.config.world_gen.load_shape;
+        let mode = self.config.world_gen.render_mode;
 
-        // 1. 卸载：遍历所有已加载 chunk，按形状判断是否超出范围
         let mut to_unload = Vec::new();
-        for &key in self.chunks.keys() {
-            let dx = key.0 - pcx;
-            let dy = key.1 - pcy;
-            let dz = key.2 - pcz;
-            let should_unload = match shape {
-                LoadShape::Cylinder => dx * dx + dz * dz > unload_r * unload_r || dy.abs() > unload_r,
-                LoadShape::Cube => dx.abs() > unload_r || dy.abs() > unload_r || dz.abs() > unload_r,
-            };
-            if should_unload {
-                to_unload.push(key);
-            }
-        }
-
-        // 2. 加载：遍历 chunk 坐标范围盒，按形状精确过滤
         let mut to_generate = Vec::new();
-        let min_cy = (pcy - load_r).max(0);
-        let max_cy = (pcy + load_r).min(world_cy - 1);
 
-        for cx in (pcx - load_r)..=(pcx + load_r) {
-            for cz in (pcz - load_r)..=(pcz + load_r) {
-                for cy in min_cy..=max_cy {
-                    let dx = cx - pcx;
-                    let dy = cy - pcy;
-                    let dz = cz - pcz;
-
-                    let in_range = match shape {
-                        LoadShape::Cylinder => dx * dx + dz * dz <= load_r * load_r && dy.abs() <= load_r,
-                        LoadShape::Cube => dx.abs() <= load_r && dy.abs() <= load_r && dz.abs() <= load_r,
+        match mode {
+            RenderMode::PerChunk => {
+                // 1. 卸载：chunk 级别
+                for &key in self.chunks.keys() {
+                    let dx = key.0 - pcx;
+                    let dy = key.1 - pcy;
+                    let dz = key.2 - pcz;
+                    let should_unload = match shape {
+                        LoadShape::Cylinder => dx * dx + dz * dz > unload_r * unload_r || dy.abs() > unload_r,
+                        LoadShape::Cube => dx.abs() > unload_r || dy.abs() > unload_r || dz.abs() > unload_r,
                     };
-
-                    if !in_range {
-                        continue;
+                    if should_unload {
+                        to_unload.push(key);
                     }
+                }
 
-                    let key = (cx, cy, cz);
-                    if !self.chunks.contains_key(&key)
-                        && !self.pending_chunks.iter().any(|cs| {
-                            (cs.chunk.cx, cs.chunk.cy, cs.chunk.cz) == key
-                        })
-                    {
-                        to_generate.push(key);
+                // 2. 加载：chunk 级别扫描
+                let min_cy = (pcy - load_r).max(0);
+                let max_cy = (pcy + load_r).min(world_cy - 1);
+                for cx in (pcx - load_r)..=(pcx + load_r) {
+                    for cz in (pcz - load_r)..=(pcz + load_r) {
+                        for cy in min_cy..=max_cy {
+                            let dx = cx - pcx;
+                            let dy = cy - pcy;
+                            let dz = cz - pcz;
+                            let in_range = match shape {
+                                LoadShape::Cylinder => dx * dx + dz * dz <= load_r * load_r && dy.abs() <= load_r,
+                                LoadShape::Cube => dx.abs() <= load_r && dy.abs() <= load_r && dz.abs() <= load_r,
+                            };
+                            if !in_range {
+                                continue;
+                            }
+                            let key = (cx, cy, cz);
+                            if !self.chunks.contains_key(&key)
+                                && !self.pending_chunks.iter().any(|cs| {
+                                    (cs.chunk.cx, cs.chunk.cy, cs.chunk.cz) == key
+                                })
+                            {
+                                to_generate.push(key);
+                            }
+                        }
+                    }
+                }
+            }
+            RenderMode::PerRegion => {
+                let region_size = self.config.region_size as i32;
+                let prx = pcx.div_euclid(region_size);
+                let pry = pcy.div_euclid(region_size);
+                let prz = pcz.div_euclid(region_size);
+
+                let xz_half = (load_r + region_size - 1) / region_size;
+                let y_half = (load_r + region_size - 1) / region_size;
+                let unload_xz_half = (unload_r + region_size - 1) / region_size;
+                let unload_y_half = (unload_r + region_size - 1) / region_size;
+
+                // 1. 卸载：region 级别
+                for &key in self.chunks.keys() {
+                    let rcx = key.0.div_euclid(region_size);
+                    let rcy = key.1.div_euclid(region_size);
+                    let rcz = key.2.div_euclid(region_size);
+                    let dx = rcx - prx;
+                    let dy = rcy - pry;
+                    let dz = rcz - prz;
+                    let should_unload = match shape {
+                        LoadShape::Cylinder => dx * dx + dz * dz > unload_xz_half * unload_xz_half || dy.abs() > unload_y_half,
+                        LoadShape::Cube => dx.abs() > unload_xz_half || dy.abs() > unload_y_half || dz.abs() > unload_xz_half,
+                    };
+                    if should_unload {
+                        to_unload.push(key);
+                    }
+                }
+
+                // 2. 加载：region 级别扫描
+                for drx in -xz_half..=xz_half {
+                    for drz in -xz_half..=xz_half {
+                        if drx * drx + drz * drz > xz_half * xz_half {
+                            continue;
+                        }
+                        for dry in -y_half..=y_half {
+                            let rcx = prx + drx;
+                            let rcy = pry + dry;
+                            let rcz = prz + drz;
+
+                            let min_rcy = 0i32;
+                            let max_rcy = (world_cy + region_size - 1).div_euclid(region_size) - 1;
+                            if rcy < min_rcy || rcy > max_rcy {
+                                continue;
+                            }
+
+                            let cx_start = rcx * region_size;
+                            let cy_start = rcy * region_size;
+                            let cz_start = rcz * region_size;
+
+                            for cx in cx_start..cx_start + region_size {
+                                for cy in cy_start..cy_start + region_size {
+                                    for cz in cz_start..cz_start + region_size {
+                                        if cy < 0 || cy >= world_cy {
+                                            continue;
+                                        }
+                                        let key = (cx, cy, cz);
+                                        if !self.chunks.contains_key(&key)
+                                            && !self.pending_chunks.iter().any(|cs| {
+                                                (cs.chunk.cx, cs.chunk.cy, cs.chunk.cz) == key
+                                            })
+                                        {
+                                            to_generate.push(key);
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

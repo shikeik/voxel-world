@@ -606,6 +606,29 @@ fn world_tab(
     ui.label(egui::RichText::new("加载范围:").color(egui::Color32::WHITE));
     if is_dynamic {
         ui.horizontal(|ui| {
+            ui.label("渲染模式:");
+            let is_per_chunk = game_state.config.world_gen.render_mode == vw_game::RenderMode::PerChunk;
+            if ui
+                .selectable_label(is_per_chunk, egui::RichText::new("逐区块").color(egui::Color32::WHITE))
+                .clicked()
+                && !is_per_chunk
+            {
+                game_state.config.world_gen.render_mode = vw_game::RenderMode::PerChunk;
+            }
+            if ui
+                .selectable_label(!is_per_chunk, egui::RichText::new("逐区域").color(egui::Color32::WHITE))
+                .clicked()
+                && is_per_chunk
+            {
+                game_state.config.world_gen.render_mode = vw_game::RenderMode::PerRegion;
+            }
+        });
+        ui.label(
+            egui::RichText::new("逐区块=边缘精确，region mesh 逐步增减；逐区域=整 region 一起出现/消失")
+                .color(egui::Color32::GRAY)
+                .size(11.0),
+        );
+        ui.horizontal(|ui| {
             ui.label("加载形状:");
             let is_cylinder = game_state.config.world_gen.load_shape == vw_game::LoadShape::Cylinder;
             if ui

@@ -3,6 +3,7 @@
 //! 被 vw-web（WebAssembly）、vw-client（桌面端）和 vw-android（Android）共用。
 //! 平台特定代码（入口、canvas 挂载）由调用方处理。
 
+use std::collections::VecDeque;
 use std::sync::Arc;
 use vw_core::WorldType;
 use vw_game::{GameConfig, GameState, WindowMode};
@@ -189,6 +190,10 @@ pub struct App {
     memory_refresh_timer: f32,
     /// 上一帧的加载形状（用于检测 UI 切换后强制刷新）。
     last_load_shape: vw_game::LoadShape,
+    /// 上一帧的渲染模式（用于检测 UI 切换后强制刷新）。
+    last_render_mode: vw_game::RenderMode,
+    /// PerChunk 模式下待卸载的 chunk 队列（限流卸载用）。
+    pending_unload: VecDeque<(i32, i32, i32)>,
 }
 
 /// 帧时间诊断累加器。
@@ -310,6 +315,8 @@ impl App {
             memory_mb: 0,
             memory_refresh_timer: 0.0,
             last_load_shape: vw_game::LoadShape::Cylinder,
+            last_render_mode: vw_game::RenderMode::PerChunk,
+            pending_unload: VecDeque::new(),
         }
     }
 
@@ -874,14 +881,19 @@ impl App {
         let mut total_meshes = 0usize;
         let mut player_in_dirty_region = false;
 
+        let is_per_region = game_state.config.world_gen.render_mode == vw_game::RenderMode::PerRegion;
+
         for (rx, ry, rz) in &dirty {
             let pending = self.pending_region_count.get(&(*rx, *ry, *rz)).copied().unwrap_or(0);
-            // 玩家所在 region 严格要求稳定（避免闪烁）
-            if pending > 0 && *rx == player_rx && *ry == player_ry && *rz == player_rz {
-                self.dirty_regions.insert((*rx, *ry, *rz));
-                continue;
+            // PerRegion 模式：所有 region 都必须等 pending 为 0 才上传（整 region 一起出现）
+            // PerChunk 模式：仅玩家所在 region 严格要求稳定，其他 region 允许提前上传
+            if pending > 0 {
+                if is_per_region || (*rx == player_rx && *ry == player_ry && *rz == player_rz) {
+                    self.dirty_regions.insert((*rx, *ry, *rz));
+                    continue;
+                }
             }
-            // 其他 region 允许有少量 pending 时上传（避免永远延迟）
+            // PerChunk 模式：其他 region 允许有少量 pending 时上传（避免永远延迟）
 
             let mut meshes = Vec::new();
             // 通过 region_index 直接获取该 region 的 chunk 坐标列表
@@ -1073,35 +1085,81 @@ impl App {
             game_state.player_position = game_state.camera_controller.position();
             game_state.sync_camera_to_player();
 
-            // 动态加载/卸载触发：每帧检测 / chunk 跨越事件驱动 / 加载形状切换
+            // 动态加载/卸载触发：每帧检测 / chunk 跨越事件驱动 / 配置切换
             let shape_changed = game_state.config.world_gen.load_shape != self.last_load_shape;
             if shape_changed {
                 self.last_load_shape = game_state.config.world_gen.load_shape;
             }
+            let mode_changed = game_state.config.world_gen.render_mode != self.last_render_mode;
+            if mode_changed {
+                self.last_render_mode = game_state.config.world_gen.render_mode;
+                // 渲染模式切换时清空所有 GPU mesh，下帧按新模式重建
+                if let Some(renderer) = &mut self.renderer {
+                    renderer.clear_region_meshes();
+                }
+                self.dirty_regions.clear();
+                // 切换后强制触发一次完整重新计算
+            }
             let should_update = game_state.config.world_gen.is_dynamic
                 && (game_state.config.world_gen.load_every_frame
                     || game_state.check_player_chunk_moved()
-                    || shape_changed);
+                    || shape_changed
+                    || mode_changed);
             if should_update {
                 let region_size = game_state.config.region_size as i32;
                 let (to_generate, to_unload) = game_state.update_region_loading();
 
                 // 执行卸载
-                if !to_unload.is_empty() {
-                    for key in &to_unload {
-                        game_state.chunks.remove(key);
-                        self.loaded_chunk_keys.remove(key);
+                let is_per_chunk = game_state.config.world_gen.render_mode == vw_game::RenderMode::PerChunk;
+                if is_per_chunk {
+                    // PerChunk 模式：待卸载 chunk 加入队列，限流逐帧处理
+                    for key in to_unload {
+                        if !self.pending_unload.contains(&key) {
+                            self.pending_unload.push_back(key);
+                        }
+                    }
+                    // 每帧最多卸载 unload_limit 个 chunk（与快轨对称）
+                    let unload_limit = game_state.config.world_gen.fast_track_max_per_frame as usize;
+                    let mut unloaded = 0usize;
+                    while unloaded < unload_limit {
+                        let Some(key) = self.pending_unload.pop_front() else { break; };
+                        if !game_state.chunks.contains_key(&key) {
+                            continue; // 可能已经通过其他途径移除了
+                        }
+                        game_state.chunks.remove(&key);
+                        self.loaded_chunk_keys.remove(&key);
                         let rx = key.0.div_euclid(region_size);
                         let ry = key.1.div_euclid(region_size);
                         let rz = key.2.div_euclid(region_size);
                         if let Some(list) = game_state.region_index.get_mut(&(rx, ry, rz)) {
-                            list.retain(|k| k != key);
+                            list.retain(|k| *k != key);
                             if list.is_empty() {
                                 game_state.region_index.remove(&(rx, ry, rz));
                             }
                         }
                         self.dirty_regions.insert((rx, ry, rz));
+                        unloaded += 1;
                     }
+                } else {
+                    // PerRegion 模式：一次性卸载所有待卸载 chunk
+                    if !to_unload.is_empty() {
+                        for key in &to_unload {
+                            game_state.chunks.remove(key);
+                            self.loaded_chunk_keys.remove(key);
+                            let rx = key.0.div_euclid(region_size);
+                            let ry = key.1.div_euclid(region_size);
+                            let rz = key.2.div_euclid(region_size);
+                            if let Some(list) = game_state.region_index.get_mut(&(rx, ry, rz)) {
+                                list.retain(|k| k != key);
+                                if list.is_empty() {
+                                    game_state.region_index.remove(&(rx, ry, rz));
+                                }
+                            }
+                            self.dirty_regions.insert((rx, ry, rz));
+                        }
+                    }
+                    // 清空残留的 pending_unload（模式切换时可能有遗留）
+                    self.pending_unload.retain(|k| game_state.chunks.contains_key(k));
                 }
 
                 // 触发新 chunk 生成（若后台线程空闲）
