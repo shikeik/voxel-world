@@ -1,7 +1,7 @@
 //! 角色 mesh 生成
 //!
-//! 将 .vox 体素体积转换为可渲染的三角形网格。
-//! 方案 A：完全照搬 Veloren——Z-up 坐标系，不居中，原始坐标 + offset。
+//! 方案 B：保持 Y-up 相机，但 mesh 不居中 + 原始坐标 + Veloren offset + Z-up→Y-up。
+//! 这和 Veloren 数学等价，但相机用标准 Y-up。
 
 /// 角色顶点格式（含 bone_idx，供 GPU 骨骼动画使用）
 #[repr(C)]
@@ -36,9 +36,17 @@ const FACE_NORMALS: [(i32, i32, i32); 6] = [
     (0, 0, -1),  // -Z (Down)
 ];
 
+/// Z-up → Y-up 坐标转换
+/// Veloren 内部 Z-up (X=右, Y=前, Z=上) → wgpu Y-up (X=右, Y=上, Z=后)
+fn zup_to_yup_point(p: [f32; 3]) -> [f32; 3] {
+    [p[0], p[2], -p[1]]
+}
+
+fn zup_to_yup_normal(n: [f32; 3]) -> [f32; 3] {
+    [n[0], n[2], -n[1]]
+}
+
 /// 为单个面的四边形生成顶点和索引
-///
-/// face_idx: 0=+X, 1=-X, 2=+Y, 3=-Y, 4=+Z, 5=-Z
 fn push_face(
     verts: &mut Vec<FigureVertex>,
     idxs: &mut Vec<u32>,
@@ -49,45 +57,43 @@ fn push_face(
     color: [f32; 3],
     bone_idx: u32,
 ) {
-    let s = 0.5; // 半尺寸（体素中心在原点，边长为 1）
+    let s = 0.5;
     let nx = FACE_NORMALS[face_idx].0 as f32;
     let ny = FACE_NORMALS[face_idx].1 as f32;
     let nz = FACE_NORMALS[face_idx].2 as f32;
-    let normal = [nx, ny, nz];
 
-    // 根据面方向确定 4 个顶点（Z-up 坐标系）
     let (p0, p1, p2, p3) = match face_idx {
-        0 => ( // +X
+        0 => (
             [cx + s, cy - s, cz - s],
             [cx + s, cy + s, cz - s],
             [cx + s, cy + s, cz + s],
             [cx + s, cy - s, cz + s],
         ),
-        1 => ( // -X
+        1 => (
             [cx - s, cy - s, cz + s],
             [cx - s, cy + s, cz + s],
             [cx - s, cy + s, cz - s],
             [cx - s, cy - s, cz - s],
         ),
-        2 => ( // +Y
+        2 => (
             [cx + s, cy + s, cz - s],
             [cx - s, cy + s, cz - s],
             [cx - s, cy + s, cz + s],
             [cx + s, cy + s, cz + s],
         ),
-        3 => ( // -Y
+        3 => (
             [cx - s, cy - s, cz - s],
             [cx + s, cy - s, cz - s],
             [cx + s, cy - s, cz + s],
             [cx - s, cy - s, cz + s],
         ),
-        4 => ( // +Z (Up)
+        4 => (
             [cx - s, cy - s, cz + s],
             [cx + s, cy - s, cz + s],
             [cx + s, cy + s, cz + s],
             [cx - s, cy + s, cz + s],
         ),
-        5 => ( // -Z (Down)
+        5 => (
             [cx + s, cy - s, cz - s],
             [cx - s, cy - s, cz - s],
             [cx - s, cy + s, cz - s],
@@ -97,12 +103,12 @@ fn push_face(
     };
 
     let base = verts.len() as u32;
-    verts.push(FigureVertex { position: p0, normal, color, bone_idx });
-    verts.push(FigureVertex { position: p1, normal, color, bone_idx });
-    verts.push(FigureVertex { position: p2, normal, color, bone_idx });
-    verts.push(FigureVertex { position: p3, normal, color, bone_idx });
+    let n = zup_to_yup_normal([nx, ny, nz]);
+    verts.push(FigureVertex { position: zup_to_yup_point(p0), normal: n, color, bone_idx });
+    verts.push(FigureVertex { position: zup_to_yup_point(p1), normal: n, color, bone_idx });
+    verts.push(FigureVertex { position: zup_to_yup_point(p2), normal: n, color, bone_idx });
+    verts.push(FigureVertex { position: zup_to_yup_point(p3), normal: n, color, bone_idx });
 
-    // 两个三角形组成四边形
     idxs.push(base);
     idxs.push(base + 1);
     idxs.push(base + 2);
@@ -125,7 +131,6 @@ pub fn vox_model_to_mesh(model: &crate::vox_loader::VoxModel, bone_idx: u32, off
     let oy = offset[1];
     let oz = offset[2];
 
-    // 构建体素占用查找表（加速邻居查询）
     let mut occupied = vec![false; (model.size.0 * model.size.1 * model.size.2) as usize];
     for v in &model.voxels {
         let idx = (v.z as u32 * model.size.1 * model.size.0 + v.y as u32 * model.size.0 + v.x as u32) as usize;
@@ -153,20 +158,18 @@ pub fn vox_model_to_mesh(model: &crate::vox_loader::VoxModel, bone_idx: u32, off
         let vy = v.y as i32;
         let vz = v.z as i32;
 
-        // 获取颜色（dot_vox 已将 palette 索引转为 0-based）
         let color = if (v.color_index as usize) < model.palette.len() {
             let c = model.palette[v.color_index as usize];
             [c.r as f32 / 255.0, c.g as f32 / 255.0, c.b as f32 / 255.0]
         } else {
-            [1.0, 0.0, 1.0] // 错误颜色：紫色
+            [1.0, 0.0, 1.0]
         };
 
-        // Veloren 风格：原始坐标 + offset，Z-up，不做居中
+        // Veloren 风格：原始坐标 + offset（Z-up），然后整体转换到 Y-up
         let wx = (v.x as f32 + ox) * scale;
         let wy = (v.y as f32 + oy) * scale;
         let wz = (v.z as f32 + oz) * scale;
 
-        // 6 个方向检查邻居，暴露的面生成四边形
         if !get_occupied(vx + 1, vy, vz) {
             push_face(&mut verts, &mut idxs, wx, wy, wz, 0, color, bone_idx);
         }
@@ -190,8 +193,8 @@ pub fn vox_model_to_mesh(model: &crate::vox_loader::VoxModel, bone_idx: u32, off
     FigureMesh { vertices: verts, indices: idxs }
 }
 
-/// 生成地面网格（网格线，Z-up 坐标系，地面在 Z=0）
-pub fn generate_grid_mesh(size: f32, divisions: u32, z: f32) -> (Vec<FigureVertex>, Vec<u32>) {
+/// 生成地面网格（Y-up 坐标系，地面在 Y=0）
+pub fn generate_grid_mesh(size: f32, divisions: u32, y: f32) -> (Vec<FigureVertex>, Vec<u32>) {
     let mut verts = Vec::new();
     let mut idxs = Vec::new();
     let half = size * 0.5;
@@ -200,22 +203,20 @@ pub fn generate_grid_mesh(size: f32, divisions: u32, z: f32) -> (Vec<FigureVerte
     let color = [0.3, 0.3, 0.3];
     let bone_idx = 0u32;
 
-    // X 方向线（沿 Y 变化）
     for i in 0..=divisions {
-        let y = -half + i as f32 * step;
+        let z = -half + i as f32 * step;
         let base = verts.len() as u32;
-        verts.push(FigureVertex { position: [-half, y, z], normal: [0.0, 0.0, 1.0], color, bone_idx });
-        verts.push(FigureVertex { position: [half, y, z], normal: [0.0, 0.0, 1.0], color, bone_idx });
+        verts.push(FigureVertex { position: [-half, y, z], normal: [0.0, 1.0, 0.0], color, bone_idx });
+        verts.push(FigureVertex { position: [half, y, z], normal: [0.0, 1.0, 0.0], color, bone_idx });
         idxs.push(base);
         idxs.push(base + 1);
     }
 
-    // Y 方向线（沿 X 变化）
     for i in 0..=divisions {
         let x = -half + i as f32 * step;
         let base = verts.len() as u32;
-        verts.push(FigureVertex { position: [x, -half, z], normal: [0.0, 0.0, 1.0], color, bone_idx });
-        verts.push(FigureVertex { position: [x, half, z], normal: [0.0, 0.0, 1.0], color, bone_idx });
+        verts.push(FigureVertex { position: [x, y, -half], normal: [0.0, 1.0, 0.0], color, bone_idx });
+        verts.push(FigureVertex { position: [x, y, half], normal: [0.0, 1.0, 0.0], color, bone_idx });
         idxs.push(base);
         idxs.push(base + 1);
     }
@@ -223,10 +224,10 @@ pub fn generate_grid_mesh(size: f32, divisions: u32, z: f32) -> (Vec<FigureVerte
     (verts, idxs)
 }
 
-/// 生成焦点调试游标（红色空心立方线框，Z-up）
+/// 生成焦点调试游标（红色空心立方线框，Y-up）
 pub fn generate_focus_cursor(size: f32) -> (Vec<FigureVertex>, Vec<u32>) {
     let s = size * 0.5;
-    let color = [1.0, 0.0, 0.0]; // 红色
+    let color = [1.0, 0.0, 0.0];
     let bone_idx = 0u32;
     let normal = [0.0, 0.0, 0.0];
 
@@ -242,11 +243,8 @@ pub fn generate_focus_cursor(size: f32) -> (Vec<FigureVertex>, Vec<u32>) {
     ];
 
     let idxs = vec![
-        // 底面 (Z=-s)
         0,1, 1,2, 2,3, 3,0,
-        // 顶面 (Z=s)
         4,5, 5,6, 6,7, 7,4,
-        // 竖边
         0,4, 1,5, 2,6, 3,7,
     ];
 

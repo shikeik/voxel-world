@@ -1,5 +1,5 @@
-// 角色系统渲染管线 — 方案 A：完全照搬 Veloren
-// Z-up 坐标系，bone_mat 变换顶点 + model_pos 世界偏移
+// 角色系统渲染管线 — 完全按 Veloren 方式
+// bone_mat 变换顶点 + model_pos 世界偏移
 
 struct CameraUniform {
     view_proj: mat4x4<f32>,
@@ -17,6 +17,7 @@ struct LightUniform {
 };
 
 struct Locals {
+    model_mat: mat4x4<f32>,
     model_pos: vec3<f32>,
     _pad: f32,
 };
@@ -24,6 +25,10 @@ struct Locals {
 struct BoneData {
     bone_mat: mat4x4<f32>,
     normals_mat: mat4x4<f32>,
+};
+
+struct BonesUniform {
+    data: array<BoneData, 16>,
 };
 
 @group(0) @binding(0)
@@ -37,10 +42,6 @@ var<uniform> locals: Locals;
 
 @group(1) @binding(1)
 var<uniform> bones: BonesUniform;
-
-struct BonesUniform {
-    data: array<BoneData, 16>,
-};
 
 struct VertexInput {
     @location(0) position: vec3<f32>,
@@ -60,12 +61,16 @@ struct VertexOutput {
 fn vs_main(in: VertexInput) -> VertexOutput {
     var out: VertexOutput;
 
+    // model_mat 先变换局部坐标（用于 vox 模型旋转）
+    let local_pos = locals.model_mat * vec4<f32>(in.position, 1.0);
+    let local_normal = locals.model_mat * vec4<f32>(in.normal, 0.0);
+
     // Veloren 风格：bone_mat 将局部坐标转换到角色原点相对坐标
     let bone = bones.data[in.bone_idx];
-    var bone_pos = bone.bone_mat * vec4<f32>(in.position, 1.0);
+    var bone_pos = bone.bone_mat * local_pos;
     var world_pos = vec4<f32>(bone_pos.xyz + locals.model_pos, 1.0);
 
-    var world_normal = (bone.normals_mat * vec4<f32>(in.normal, 0.0)).xyz;
+    var world_normal = (bone.normals_mat * local_normal).xyz;
 
     out.clip_position = camera.view_proj * world_pos;
     out.world_normal = normalize(world_normal);

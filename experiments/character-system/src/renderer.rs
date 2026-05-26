@@ -1,6 +1,7 @@
 //! wgpu 渲染器
 //!
-//! 管理渲染管线、uniform buffer、mesh buffer 和每帧绘制。
+//! 完全按 Veloren 方式：LocalsUniform = model_mat + model_pos，BonesUniform = 16 个 bone 矩阵。
+//! Shader 中：world_pos = bone_mat * vertex + model_pos
 
 use glam::{Mat4, Vec3};
 use std::sync::Arc;
@@ -31,10 +32,11 @@ pub struct LightUniform {
     pub _pad2: f32,
 }
 
-/// Locals Uniform（角色世界位置，Z-up 坐标系）
+/// Locals Uniform（Veloren 风格：model_mat + model_pos）
 #[repr(C)]
 #[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct LocalsUniform {
+    pub model_mat: [[f32; 4]; 4],
     pub model_pos: [f32; 3],
     pub _pad: f32,
 }
@@ -84,6 +86,8 @@ pub struct Renderer {
     grid_vertex_buffer: Option<wgpu::Buffer>,
     grid_index_buffer: Option<wgpu::Buffer>,
     grid_index_count: u32,
+    identity_bind_group: wgpu::BindGroup,
+
     cursor_vertex_buffer: Option<wgpu::Buffer>,
     cursor_index_buffer: Option<wgpu::Buffer>,
     cursor_index_count: u32,
@@ -162,6 +166,7 @@ impl Renderer {
             ],
         });
 
+        // Veloren 风格：locals (binding 0) + bones (binding 1)
         let locals_bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("locals_bind_group_layout"),
             entries: &[
@@ -331,6 +336,35 @@ impl Renderer {
             cache: None,
         });
 
+        // 网格用的 identity bind group（model_mat = identity, model_pos = 0）
+        let identity_locals_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("identity_locals"),
+            size: std::mem::size_of::<LocalsUniform>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let identity_locals = LocalsUniform {
+            model_mat: Mat4::IDENTITY.to_cols_array_2d(),
+            model_pos: [0.0, 0.0, 0.0],
+            _pad: 0.0,
+        };
+        queue.write_buffer(&identity_locals_buffer, 0, bytemuck::cast_slice(&[identity_locals]));
+        let identity_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("identity_bind_group"),
+            layout: &locals_bind_group_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: identity_locals_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: bones_buffer.as_entire_binding(),
+                },
+            ],
+        });
+
+        // 游标 bind group
         let cursor_locals_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("cursor_locals"),
             size: std::mem::size_of::<LocalsUniform>() as u64,
@@ -368,6 +402,7 @@ impl Renderer {
             grid_vertex_buffer: None,
             grid_index_buffer: None,
             grid_index_count: 0,
+            identity_bind_group,
             cursor_vertex_buffer: None,
             cursor_index_buffer: None,
             cursor_index_count: 0,
@@ -375,7 +410,7 @@ impl Renderer {
             cursor_bind_group,
         };
 
-        // 初始化默认光源
+        // 初始化默认光源和 identity 骨骼
         renderer.update_light(Vec3::new(0.3, -0.8, 0.5).normalize(), Vec3::new(1.0, 0.95, 0.8), 0.3);
         renderer.update_identity_bones();
 
@@ -464,8 +499,8 @@ impl Renderer {
         self.grid_index_count = indices.len() as u32;
     }
 
-    /// 设置焦点调试游标
-    pub fn set_focus_cursor(&mut self, vertices: Vec<FigureVertex>, indices: Vec<u32>) {
+    /// 设置焦点调试游标（红色空心立方线框）
+    pub fn set_focus_cursor(&mut self, vertices: Vec<FigureVertex>, indices: Vec<u32>, pos: Vec3) {
         self.cursor_vertex_buffer = Some(self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("cursor_vertices"),
             contents: bytemuck::cast_slice(&vertices),
@@ -478,9 +513,14 @@ impl Renderer {
         }));
         self.cursor_index_count = indices.len() as u32;
 
-        // 设置游标位置到 focus 点 (Z-up: 角色原点附近)
+        self.update_focus_cursor_pos(pos);
+    }
+
+    /// 更新游标位置
+    pub fn update_focus_cursor_pos(&self, pos: Vec3) {
         let locals = LocalsUniform {
-            model_pos: [0.0, 0.0, 0.8],
+            model_mat: Mat4::IDENTITY.to_cols_array_2d(),
+            model_pos: pos.to_array(),
             _pad: 0.0,
         };
         self.queue.write_buffer(&self.cursor_locals_buffer, 0, bytemuck::cast_slice(&[locals]));
@@ -509,7 +549,7 @@ impl Renderer {
         self.queue.write_buffer(&self.light_buffer, 0, bytemuck::cast_slice(&[uniform]));
     }
 
-    /// 更新骨骼为 identity（Step 2 静态渲染用）
+    /// 更新骨骼为 identity
     pub fn update_identity_bones(&self) {
         let identity = Mat4::IDENTITY.to_cols_array_2d();
         let bone = BoneData {
@@ -522,7 +562,7 @@ impl Renderer {
         self.queue.write_buffer(&self.bones_buffer, 0, bytemuck::cast_slice(&[bones]));
     }
 
-    /// 更新骨骼 uniform buffer（基于计算后的骨骼）
+    /// 更新骨骼 uniform buffer
     pub fn update_bones(&self, computed: &ComputedCharacterSkeleton) {
         let identity = Mat4::IDENTITY.to_cols_array_2d();
         let mut bones = BonesUniform {
@@ -532,22 +572,32 @@ impl Renderer {
         for (i, bone_data) in bones.data.iter_mut().enumerate() {
             let mat = computed.bone_mat(i);
             bone_data.bone_mat = mat.to_cols_array_2d();
-            // normals_mat 是 bone_mat 的逆转置（用于正确变换法线）
-            // 对于均匀缩放，normals_mat = bone_mat 即可
-            // 对于非均匀缩放，需要计算逆转置
             bone_data.normals_mat = mat.to_cols_array_2d();
         }
 
         self.queue.write_buffer(&self.bones_buffer, 0, bytemuck::cast_slice(&[bones]));
     }
 
-    /// 设置角色世界位置（Z-up）
+    /// 设置角色世界位置（Y-up）
     pub fn set_model_pos(&self, pos: Vec3) {
         let locals = LocalsUniform {
+            model_mat: Mat4::IDENTITY.to_cols_array_2d(),
             model_pos: pos.to_array(),
             _pad: 0.0,
         };
         for part in &self.parts {
+            self.queue.write_buffer(&part.locals_buffer, 0, bytemuck::cast_slice(&[locals]));
+        }
+    }
+
+    /// 单独设置某个 part 的 model_mat 和 model_pos
+    pub fn set_part_transform(&self, idx: usize, model_mat: Mat4, pos: Vec3) {
+        if let Some(part) = self.parts.get(idx) {
+            let locals = LocalsUniform {
+                model_mat: model_mat.to_cols_array_2d(),
+                model_pos: pos.to_array(),
+                _pad: 0.0,
+            };
             self.queue.write_buffer(&part.locals_buffer, 0, bytemuck::cast_slice(&[locals]));
         }
     }
@@ -611,27 +661,23 @@ impl Renderer {
             render_pass.set_bind_group(0, &self.camera_bind_group, &[]);
 
             for part in &self.parts {
-                // Step 2 不处理第一人称隐藏，Step 4 再添加
                 render_pass.set_bind_group(1, &part.bind_group, &[]);
                 render_pass.set_vertex_buffer(0, part.vertex_buffer.slice(..));
                 render_pass.set_index_buffer(part.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
                 render_pass.draw_indexed(0..part.index_count, 0, 0..1);
             }
 
-            // 绘制地面网格
+            // 绘制地面网格（identity model_mat + model_pos = 0）
             if let (Some(vb), Some(ib)) = (&self.grid_vertex_buffer, &self.grid_index_buffer) {
                 render_pass.set_pipeline(&self.line_pipeline);
                 render_pass.set_bind_group(0, &self.camera_bind_group, &[]);
-                // 网格使用 identity model_mat
-                if let Some(last) = self.parts.last() {
-                    render_pass.set_bind_group(1, &last.bind_group, &[]);
-                }
+                render_pass.set_bind_group(1, &self.identity_bind_group, &[]);
                 render_pass.set_vertex_buffer(0, vb.slice(..));
                 render_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
                 render_pass.draw_indexed(0..self.grid_index_count, 0, 0..1);
             }
 
-            // 绘制焦点调试游标（红色空心立方）
+            // 绘制焦点调试游标
             if let (Some(vb), Some(ib)) = (&self.cursor_vertex_buffer, &self.cursor_index_buffer) {
                 render_pass.set_pipeline(&self.line_pipeline);
                 render_pass.set_bind_group(0, &self.camera_bind_group, &[]);

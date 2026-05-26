@@ -2,6 +2,8 @@
 //!
 //! 参考 Veloren 的 CharacterSkeleton，使用 glam 实现。
 //! 16 根 mesh 骨骼 + 4 根逻辑骨骼，层级矩阵计算。
+//!
+//! 方案 B：输出 Y-up 矩阵（mesh 和相机都用 Y-up）
 
 use glam::{Mat4, Quat, Vec3};
 
@@ -28,6 +30,20 @@ impl Transform {
     pub fn to_mat4(&self) -> Mat4 {
         Mat4::from_scale_rotation_translation(self.scale, self.rotation, self.position)
     }
+}
+
+/// Z-up → Y-up 矩阵转换
+///
+/// Veloren 内部 Z-up (X=右, Y=前, Z=上) → wgpu Y-up (X=右, Y=上, Z=后)
+pub fn zup_to_yup(mat: Mat4) -> Mat4 {
+    let c = Mat4::from_cols_array_2d(&[
+        [1.0,  0.0, 0.0, 0.0],
+        [0.0,  0.0, 1.0, 0.0],
+        [0.0, -1.0, 0.0, 0.0],
+        [0.0,  0.0, 0.0, 1.0],
+    ]);
+    let c_inv = c.transpose();
+    c * mat * c_inv
 }
 
 /// 角色骨骼（完整定义）
@@ -87,7 +103,7 @@ impl Default for CharacterSkeleton {
     }
 }
 
-/// 计算后的角色骨骼（仅含 mesh 骨骼的世界矩阵）
+/// 计算后的角色骨骼（仅含 mesh 骨骼的世界矩阵，Y-up）
 #[derive(Debug, Clone)]
 pub struct ComputedCharacterSkeleton {
     pub head: Mat4,
@@ -109,7 +125,7 @@ pub struct ComputedCharacterSkeleton {
 }
 
 impl ComputedCharacterSkeleton {
-    /// 获取指定骨骼索引的矩阵（用于 GPU uniform）
+    /// 获取指定骨骼索引的矩阵（Y-up）
     pub fn bone_mat(&self, idx: usize) -> Mat4 {
         match idx {
             0 => self.head,
@@ -136,6 +152,7 @@ impl ComputedCharacterSkeleton {
 /// 骨骼属性（尺寸/偏移参数）
 ///
 /// 参考 Veloren 的 SkeletonAttr，根据身体类型调整。
+/// 这些值在 Z-up 坐标系下定义，最终通过 zup_to_yup 转换。
 #[derive(Debug, Clone)]
 pub struct SkeletonAttr {
     pub scaler: f32,
@@ -170,32 +187,9 @@ impl Default for SkeletonAttr {
     }
 }
 
-/// 计算骨骼世界矩阵（Z-up 坐标系，与 Veloren 一致）
+/// 计算骨骼世界矩阵（Y-up 坐标系）
 ///
-/// 层级结构（与 Veloren 一致）：
-/// ```text
-/// base_mat (缩放 scaler/11)
-///   └── torso
-///       └── chest
-///           ├── head
-///           ├── belt
-///           ├── back
-///           ├── shorts
-///           ├── shoulder_l
-///           ├── shoulder_r
-///           ├── glider
-///           └── control
-///               ├── control_l
-///               │   └── hand_l
-///               ├── control_r
-///               │   └── hand_r
-///               ├── main
-///               ├── second
-///               └── hold
-///       └── foot_l
-///       └── foot_r
-///       └── lantern (conditional)
-/// ```
+/// 先按 Veloren 的 Z-up 层级计算，最后统一通过 zup_to_yup 转换到 Y-up。
 pub fn compute_skeleton(
     skeleton: &CharacterSkeleton,
     base_mat: Mat4,
@@ -211,29 +205,29 @@ pub fn compute_skeleton(
     let control_r_mat = control_mat * skeleton.control_r.to_mat4();
 
     ComputedCharacterSkeleton {
-        head: chest_mat * skeleton.head.to_mat4(),
-        chest: chest_mat,
-        belt: chest_mat * skeleton.belt.to_mat4(),
-        back: chest_mat * skeleton.back.to_mat4(),
-        shorts: chest_mat * skeleton.shorts.to_mat4(),
-        hand_l: control_l_mat * skeleton.hand_l.to_mat4(),
-        hand_r: control_r_mat * skeleton.hand_r.to_mat4(),
-        foot_l: torso_mat * skeleton.foot_l.to_mat4(),
-        foot_r: torso_mat * skeleton.foot_r.to_mat4(),
-        shoulder_l: chest_mat * skeleton.shoulder_l.to_mat4(),
-        shoulder_r: chest_mat * skeleton.shoulder_r.to_mat4(),
-        glider: chest_mat * skeleton.glider.to_mat4(),
-        main: control_l_mat * skeleton.main.to_mat4(),
-        second: control_r_mat * skeleton.second.to_mat4(),
-        lantern: torso_mat * skeleton.lantern.to_mat4(),
-        hold: control_l_mat * skeleton.hold.to_mat4(),
+        head: zup_to_yup(chest_mat * skeleton.head.to_mat4()),
+        chest: zup_to_yup(chest_mat),
+        belt: zup_to_yup(chest_mat * skeleton.belt.to_mat4()),
+        back: zup_to_yup(chest_mat * skeleton.back.to_mat4()),
+        shorts: zup_to_yup(chest_mat * skeleton.shorts.to_mat4()),
+        hand_l: zup_to_yup(control_l_mat * skeleton.hand_l.to_mat4()),
+        hand_r: zup_to_yup(control_r_mat * skeleton.hand_r.to_mat4()),
+        foot_l: zup_to_yup(torso_mat * skeleton.foot_l.to_mat4()),
+        foot_r: zup_to_yup(torso_mat * skeleton.foot_r.to_mat4()),
+        shoulder_l: zup_to_yup(chest_mat * skeleton.shoulder_l.to_mat4()),
+        shoulder_r: zup_to_yup(chest_mat * skeleton.shoulder_r.to_mat4()),
+        glider: zup_to_yup(chest_mat * skeleton.glider.to_mat4()),
+        main: zup_to_yup(control_l_mat * skeleton.main.to_mat4()),
+        second: zup_to_yup(control_r_mat * skeleton.second.to_mat4()),
+        lantern: zup_to_yup(torso_mat * skeleton.lantern.to_mat4()),
+        hold: zup_to_yup(control_l_mat * skeleton.hold.to_mat4()),
     }
 }
 
 /// 创建默认 idle 姿势的骨骼（所有本地变换归零）
 pub fn default_idle_skeleton() -> CharacterSkeleton {
     let mut sk = CharacterSkeleton::default();
-    // 应用 SkeletonAttr 的基础偏移到各个部位
+    // 应用 SkeletonAttr 的基础偏移到各个部位（Z-up 坐标）
     let s_a = SkeletonAttr::default();
 
     sk.head.position = Vec3::new(0.0, s_a.head.0, s_a.head.1);
