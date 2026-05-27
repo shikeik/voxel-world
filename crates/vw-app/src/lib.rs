@@ -502,7 +502,7 @@ impl App {
         };
         let size = window.inner_size();
         self.input_manager.on_resized(size);
-        pollster::block_on(self.init_async(window));
+        pollster::block_on(self.init_async(window, false));
     }
 }
 

@@ -19,10 +19,10 @@ set APK_PATH=.\target\debug\apk\vw-android.apk
 if /I "%~1"=="release" (
     set APK_PATH=.\target\release\apk\vw-android.apk
     echo [模式] Release
-    cargo apk build --package vw-android --release
+    cargo apk2 build --package vw-android --release
 ) else (
     echo [模式] Debug
-    cargo apk build --package vw-android
+    cargo apk2 build --package vw-android
 )
 if %ERRORLEVEL% neq 0 (
     echo [错误] 编译失败

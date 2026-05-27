@@ -10,8 +10,8 @@ rust-version.workspace = true
 [package.metadata.android]
 assets = "../../data"
 strip = "strip"
-label = "Voxel World"
-fullscreen = true
+build_targets = ["aarch64-linux-android"]
+include_cplusplus_shared = true
 
 [package.metadata.android.signing.dev]
 path = "app-release.jks"
@@ -23,11 +23,17 @@ keystore_password = "123789456"
 
 [package.metadata.android.application]
 label = "Voxel World"
+theme = "@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen"
 
-[package.metadata.android.application.activity]
+[[package.metadata.android.application.activity]]
+name = "android.app.NativeActivity"
 label = "Voxel World"
 orientation = "landscape"
 config_changes = "orientation|screenSize|smallestScreenSize"
+
+[[package.metadata.android.application.activity.meta_data]]
+name = "android.app.lib_name"
+value = "vw_android"
 
 [lib]
 crate-type = ["cdylib"]
